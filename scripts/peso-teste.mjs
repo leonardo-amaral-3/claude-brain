@@ -337,7 +337,7 @@ try {
   });
   const proj = await gh.projeto("org-z", "Organization", 7);
   afirmar(proj.id === "P_1" && proj.campos.length === 2, "PesoProjeto devolve id e campos");
-  const lista = await gh.itens(proj.id, "Tipo");
+  const { lista } = await gh.itens(proj.id, "Tipo");
   afirmar(lista.length === 2 && lista[0].card === "org-z/loja#4242" && lista[0].tipo === "Bug" && lista[0].peso === 3 && lista[0].previsto === null, "PesoItens: card em minúsculas, tipo, valores vazios como null, item sem Issue ignorado");
   const campo = await gh.criarCampo(proj.id, "Peso entregue");
   await gh.gravar(proj.id, "I_2", campo.id, 2.5);
@@ -756,7 +756,223 @@ try {
   afirmar(escritas.slice(1).every((e, i) => e.inicio >= escritas[i].fim), "nenhuma escrita se sobrepõe a outra");
   afirmar(escritas.slice(1).every((e, i) => e.inicio - escritas[i].fim >= 40), "o intervalo entre o fim de uma e o início da seguinte é ≥ 40 ms");
 
+  console.log("erro parcial — itens e cards");
+  const fixo = (nome, json) => {
+    const pasta = join(raiz, nome);
+    mkdirSync(pasta);
+    writeFileSync(join(pasta, "gh"), `#!/bin/sh\ncat <<'FIM'\n${JSON.stringify(json)}\nFIM\nexit 1\n`);
+    chmodSync(join(pasta, "gh"), 0o755);
+    return pasta;
+  };
+  const comPath = async (pasta, fn) => {
+    const antigo = process.env.PATH;
+    process.env.PATH = `${pasta}:${antigo}`;
+    try {
+      return await fn();
+    } finally {
+      process.env.PATH = antigo;
+    }
+  };
+  const noItem = (id, n) => ({ id, content: n ? { number: n, repository: { name: "loja", owner: { login: "org-z" } } } : null, tipo: null, peso: null, previsto: null, entregue: null });
+  const erroItem = (i, campo, msg = "x") => ({ type: "FORBIDDEN", path: ["node", "items", "nodes", i, campo], message: msg });
+  const pagina1 = { pageInfo: { hasNextPage: false, endCursor: null } };
+  const doisErros = fixo("gh-itens-dois-erros", {
+    data: { node: { items: { ...pagina1, nodes: [noItem("I_a", null), noItem("I_b", 5), null] } } },
+    errors: [erroItem(0, "content"), erroItem(0, "peso")],
+  });
+  const lido2 = await comPath(doisErros, () => gh.itens("P_1", "Tipo"));
+  afirmar(lido2.lista.length === 1 && lido2.lista[0].id === "I_b" && lido2.ilegiveis === 1, "item com dois erros no mesmo nó conta 1; nó null é pulado sem TypeError");
+  const semPath = fixo("gh-itens-sem-path", {
+    data: { node: { items: { ...pagina1, nodes: [] } } },
+    errors: [{ type: "FORBIDDEN", message: "Could not resolve repo segredo-repo" }],
+  });
+  await comPath(semPath, () => erroGh(() => gh.itens("P_1", "Tipo"), "peso: gh falhou (código 1) em PesoItens", ["segredo-repo"], "erro parcial sem path → código 2, sem o texto do erro"));
+  const outroPath = fixo("gh-itens-outro-path", {
+    data: { node: { items: { ...pagina1, nodes: [] } } },
+    errors: [{ type: "FORBIDDEN", path: ["node", "id"], message: "x" }],
+  });
+  await comPath(outroPath, () => erroGh(() => gh.itens("P_1", "Tipo"), "em PesoItens", [], "erro parcial fora dos itens → código 2"));
+
+  mundo({
+    projeto: projetoCom([item(40), item(41), item(42), item(99, {}, { ilegivel: true })]),
+    prs: [prDoCard(40, ARQ_3), prDoCard(41, ARQ_3), prDoCard(42, ARQ_3)],
+    comentarios: { "org-z/loja#40": [comentario(SPEC_2)], "org-z/loja#41": [comentario(SPEC_2)], "org-z/loja#42": [comentario(SPEC_5)] },
+    ilegiveis: ["org-z/loja#41"],
+  });
+  x = calcular(["--gravar", "--detalhe"]);
+  const itensGravados = new Set(chamadas("PesoGravar").map((g) => g.variaveis.item));
+  afirmar(x.r.status === 0 && x.c.itensIlegiveis === 2, `item do Project ilegível e card ilegível: código 0, itensIlegiveis 2 (${x.c?.itensIlegiveis})`);
+  afirmar(itensGravados.has("I_40") && itensGravados.has("I_42") && !itensGravados.has("I_41") && !itensGravados.has("I_99"), "os outros são gravados; o card ilegível não recebe nenhuma PesoGravar");
+  afirmar(x.c.cards === 3 && x.c.noProject === 3 && x.c.foraDoProject === 0, "o card ilegível continua contado em noProject");
+  const d41 = x.detalhe.find((d) => d.card === "org-z/loja#41");
+  afirmar(d41.previsto === null && d41.peso === 3 && d41.entregue === 3, "card ilegível: Peso = entregue do intervalo, sem previsto (o gm:spec diria 2)");
+  const rj = JSON.parse(relatorio(["--formato", "json"]).stdout);
+  afirmar(rj.pessoas[0].login === "pessoa-alfa" && rj.pessoas[0].peso === 8 && rj.pessoas[0].prs === 3, "relatorio inclui o card ilegível com o entregue");
+
+  const edEd = [{ editedAt: "2026-10-25T00:00:00Z", deletedAt: null, diff: SPEC_5 }, { editedAt: "2026-10-20T00:00:00Z", deletedAt: null, diff: SPEC_2 }];
+  mundo({
+    projeto: projetoCom([item(43), item(44)]),
+    prs: [prDoCard(43, ARQ_3), prDoCard(44, ARQ_3)],
+    comentarios: {
+      "org-z/loja#43": [comentario(SPEC_5, { id: "C_ED43", lastEditedAt: "2026-10-25T00:00:00Z", edicoes: edEd })],
+      "org-z/loja#44": [comentario(SPEC_5, { id: "C_ED44", lastEditedAt: "2026-10-25T00:00:00Z", edicoes: edEd })],
+    },
+    ilegiveis: ["C_ED43"],
+  });
+  x = calcular(["--gravar"]);
+  const gravados2 = new Set(chamadas("PesoGravar").map((g) => g.variaveis.item));
+  afirmar(x.r.status === 0 && x.c.itensIlegiveis === 1 && !gravados2.has("I_43") && gravados2.has("I_44") && valores("I_44")["Peso previsto"] === 2, "comentário escolhido ilegível em PesoEdicoesLote → card sem escrita, o outro gravado");
+
   console.log("erro parcial — o que para");
+  mundo({ projeto: projetoCom([item(1)]), prs: [prDoCard(1, ARQ_3)], comentarios: { "org-z/loja#1": [comentario(SPEC_2)] }, parcialSemPath: "PesoComentariosLote" });
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 2 && x.saida.includes("em PesoComentariosLote") && chamadas("PesoGravar").length === 0, "erro parcial sem path no lote → código 2 e nenhuma PesoGravar");
+  mundo({ projeto: projetoCom([item(1)]), prs: [prDoCard(1, ARQ_3)], parcialSemPath: "PesoBusca" });
+  afirmar(calcular().r.status === 2, "erro parcial na busca → código 2");
+  mundo({ projeto: projetoCom([item(1)]), prs: [prDoCard(1, ARQ_3)], ilegiveis: [{ alvo: "org-z/loja#1", operacao: "PesoReferenciasLote" }] });
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 0 && x.c.itensIlegiveis === 1 && chamadas("PesoGravar").length === 0, "só as referências ilegíveis também deixam o card sem escrita");
+
+  console.log("lotes — continuação da paginação");
+  const antigas = Array.from({ length: 51 }, (_, k) => umaPr(1000 + k, "2026-10-01T10:00:00Z", { body: "Card: #60", files: ARQ_1 }));
+  const muitos = [...Array.from({ length: 100 }, () => comentario("oi")), comentario(SPEC_2)];
+  const mundoLote = (extra = {}) =>
+    mundo({
+      projeto: projetoCom([item(60), item(61), item(62), item(63)]),
+      prs: [...antigas, prDoCard(60, ARQ_3), prDoCard(61, ARQ_3), prDoCard(62, ARQ_3), prDoCard(63, ARQ_3)],
+      referencias: { "org-z/loja#60": antigas.map((p) => p.number) },
+      comentarios: { "org-z/loja#61": muitos, "org-z/loja#62": [comentario(SPEC_5)] },
+      ...extra,
+    });
+  mundoLote();
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 0 && chamadas("PesoReferencias").length === 1 && chamadas("PesoReferencias")[0].variaveis.cursor === "50", "51 referências → uma PesoReferencias com cursor 50");
+  afirmar(chamadas("PesoComentarios").length === 1 && chamadas("PesoComentarios")[0].variaveis.cursor === "100", "101 comentários → uma PesoComentarios com cursor 100");
+  afirmar(chamadas("PesoComentariosLote").length === 1 && chamadas("PesoReferenciasLote").length === 1, "os 4 cards cabem num lote de cada");
+  afirmar(x.c.prsAnteriores === 51, `as 51 PRs anteriores foram consideradas (${x.c.prsAnteriores})`);
+  afirmar(valores("I_61")["Peso previsto"] === 2 && valores("I_61").Peso === 2, "o gm:spec era o 101º comentário e foi lido");
+  mundoLote({ ilegiveis: [{ alvo: "org-z/loja#61", operacao: "PesoComentarios" }] });
+  x = calcular(["--gravar"]);
+  const gravados3 = new Set(chamadas("PesoGravar").map((g) => g.variaveis.item));
+  afirmar(x.r.status === 0 && x.c.itensIlegiveis === 1 && !gravados3.has("I_61") && gravados3.has("I_60") && gravados3.has("I_62") && gravados3.has("I_63"), "ilegível na continuação → só esse card sem escrita");
+
+  // Mundo gerado: 2 PRs por card, cards `loja#1001…`, números de PR únicos; rodízio de spec e de arquivos.
+  const PRIMEIRO_DIA = Date.parse("2026-09-07T06:00:00Z");
+  const ARQUIVOS_DO_RODIZIO = [ARQ_1, ARQ_3, ARQ_5];
+  const SPECS_DO_RODIZIO = [SPEC_2, SPEC_5];
+  const gerar = (nCards) => {
+    const projetoItens = [], prsGeradas = [], comentariosG = {}, compareG = {}, blameG = {};
+    for (let k = 0; k < nCards; k++) {
+      const n = 1001 + k;
+      const bug = k % 10 === 0;
+      const editado = k % 4 === 1;
+      const primeira = SPECS_DO_RODIZIO[k % 2];
+      projetoItens.push(item(n, {}, bug ? { tipo: "Bug" } : {}));
+      const corpo = editado ? SPECS_DO_RODIZIO[(k + 1) % 2] : primeira;
+      const edicoesG = editado
+        ? [{ editedAt: "2026-10-25T00:00:00Z", deletedAt: null, diff: corpo }, { editedAt: "2026-10-20T00:00:00Z", deletedAt: null, diff: primeira }]
+        : null;
+      comentariosG[`org-z/loja#${n}`] = [comentario(corpo, editado ? { lastEditedAt: "2026-10-25T00:00:00Z", edicoes: edicoesG } : {})];
+      for (const j of [0, 1]) {
+        const numero = 2 * k + j + 1;
+        const dia = Math.floor(((numero - 1) * 56) / 800);
+        const mergedAt = new Date(PRIMEIRO_DIA + dia * 86400000 + (numero % 7) * 3600000).toISOString();
+        prsGeradas.push(umaPr(numero, mergedAt, { body: `Card: #${n}`, files: ARQUIVOS_DO_RODIZIO[k % 3], baseRefOid: `b${numero}`, headRefOid: `h${numero}`, author: j === 0 ? "pessoa-alfa" : "pessoa-beta" }));
+        if (bug) {
+          compareG[`org-z/loja:b${numero}...h${numero}`] = { merge_base_commit: { sha: `m${numero}` }, files: [mod("web/a.js", PATCH_1)] };
+          blameG[`org-z/loja@m${numero}:web/a.js`] = [faixa(1, 20, origem(5000 + numero, "2026-09-05T00:00:00Z", "pessoa-gama"))];
+        }
+      }
+    }
+    return { projeto: projetoCom(projetoItens), prs: prsGeradas, comentarios: comentariosG, compare: compareG, blame: blameG };
+  };
+  const ATE_GERADO = "2026-11-01";
+  const DESDE_GERADO = "2026-09-07";
+  const calcularGerado = (extra = []) => {
+    const args = BASE.map((v) => (v === "2026-11-02" ? DESDE_GERADO : v === "2026-11-08" ? ATE_GERADO : v));
+    const r = rodar(["calcular", ...args, ...extra]);
+    const j = JSON.parse(r.stdout || "{}");
+    return { r, c: j.contagens, detalhe: j.detalhe };
+  };
+
+  console.log("paralelo não muda o resultado");
+  const pequeno = gerar(120);
+  mundo(pequeno);
+  const seis = calcularGerado(["--detalhe", "--paralelo", "6"]);
+  mundo(pequeno);
+  const um = calcularGerado(["--detalhe", "--paralelo", "1"]);
+  const semChamadas = (c) => ({ ...c, chamadasGh: 0 });
+  afirmar(seis.r.status === 0 && um.r.status === 0 && seis.detalhe.length === 120, `120 cards nas duas rodadas (${seis.r.status}/${um.r.status})`);
+  afirmar(igual(seis.detalhe, um.detalhe) && igual(semChamadas(seis.c), semChamadas(um.c)), "detalhe e contagens idênticos com --paralelo 6 e --paralelo 1");
+  const esperado = seis.detalhe.every((d) => {
+    const k = Number(d.card.split("#")[1]) - 1001;
+    const prev = pesoDe(arquivosDaSpec(SPECS_DO_RODIZIO[k % 2], "loja"), regras).peso;
+    const entregue = deArq(ARQUIVOS_DO_RODIZIO[k % 3]).peso;
+    return d.previsto === prev && d.entregue === entregue && d.peso === Math.min(prev, entregue);
+  });
+  afirmar(esperado, "cada card tem o previsto, o entregue e o Peso dele (nenhum alias trocado)");
+  afirmar(seis.c.bugs === 12 && seis.c.prsComBugRecente > 0 && seis.c.blameIndisponivel === 0, `12 bugs com desconto e sem blame indisponível (${seis.c.bugs}/${seis.c.prsComBugRecente}/${seis.c.blameIndisponivel})`);
+  const comPesos = (modo) => {
+    mundo(pequeno);
+    const r = rodar(["relatorio", ...BASE.map((v) => (v === "2026-11-02" ? DESDE_GERADO : v === "2026-11-08" ? ATE_GERADO : v)), "--formato", "json", "--paralelo", modo]);
+    return r.stdout;
+  };
+  afirmar(comPesos("6") === comPesos("1"), "o relatório por pessoa, com os descontos, é idêntico nos dois paralelos");
+
+  console.log("desconto de bug — nada antes de --desde");
+  const anteriorBug = umaPr(201, "2026-10-20T10:00:00Z", { body: "Card: #70", files: ARQ_3, baseRefOid: "ab1", headRefOid: "ah1" });
+  const noIntervaloBug = prDoCard(70, ARQ_3, { baseRefOid: "cb1", headRefOid: "ch1", number: 202 });
+  mundo({
+    projeto: projetoCom([item(70, {}, { tipo: "Bug" })]),
+    prs: [anteriorBug, noIntervaloBug],
+    referencias: { "org-z/loja#70": [201] },
+    compare: {
+      "org-z/loja:ab1...ah1": { merge_base_commit: { sha: "mm0" }, files: [mod("web/a.js", PATCH_1)] },
+      "org-z/loja:cb1...ch1": { merge_base_commit: { sha: "mm1" }, files: [mod("web/a.js", PATCH_1)] },
+    },
+    blame: {
+      "org-z/loja@mm0:web/a.js": [faixa(1, 20, origem(200, "2026-10-10T10:00:00Z", "pessoa-beta"))],
+      "org-z/loja@mm1:web/a.js": [faixa(1, 20, origem(200, "2026-10-20T10:00:00Z", "pessoa-beta"))],
+    },
+  });
+  x = calcular(["--detalhe"]);
+  afirmar(x.r.status === 0 && x.c.prsAnteriores === 1 && x.detalhe[0].prs.length === 2 && x.c.bugs === 1, "a PR anterior entra no entregue e no crédito");
+  afirmar(chamadas("Compare").length === 1 && chamadas("Compare")[0].caminho.includes("cb1...ch1") && !chamadas("Compare").some((c) => c.caminho.includes("ab1")), "compare só da PR do intervalo");
+  afirmar(chamadas("PesoBlame").length === 1 && chamadas("PesoBlame")[0].variaveis.oid === "mm1", "blame só com o merge-base da PR do intervalo");
+  afirmar(x.c.prsComBugRecente === 1 && x.c.blameIndisponivel === 0, "o desconto da PR do intervalo vale (prsComBugRecente 1)");
+
+  console.log("desempenho — 800 PRs com latência");
+  const grande800 = gerar(400);
+  const latencia = { padrao: 50, PesoBusca: 350, PesoReferenciasLote: 350, PesoComentariosLote: 170, PesoEdicoesLote: 170, PesoBlame: 115, Compare: 80 };
+  mundo({ ...grande800, latencia });
+  const t0 = Date.now();
+  const gr = calcularGerado();
+  const parede = Date.now() - t0;
+  afirmar(gr.r.status === 0 && gr.c.prs === 800 && gr.c.noProject === 400 && gr.c.bugs === 40, `800 PRs, 400 cards no Project, 40 bugs (${gr.r.status}/${gr.c?.prs}/${gr.c?.noProject}/${gr.c?.bugs})`);
+  afirmar(parede <= 30000, `tempo de parede ≤ 30 s (${(parede / 1000).toFixed(1)} s)`);
+  const eventos = log().flatMap((l) => [[l.inicio, 1], [l.fim, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let vivosAgora = 0;
+  let maximo = 0;
+  for (const [, delta] of eventos) {
+    vivosAgora += delta;
+    maximo = Math.max(maximo, vivosAgora);
+  }
+  afirmar(maximo >= 2 && maximo <= 6, `máximo de chamadas simultâneas entre 2 e 6 (${maximo})`);
+  afirmar(chamadas("PesoComentariosLote").length === 16 && chamadas("PesoReferenciasLote").length === 40 && chamadas("PesoComentarios").length === 0 && chamadas("PesoReferencias").length === 0, `16 lotes de comentários e 40 de referências, sem consulta por issue (${chamadas("PesoComentariosLote").length}/${chamadas("PesoReferenciasLote").length})`);
+  afirmar(chamadas("PesoEdicoesLote").length === 10, `10 lotes de edições (${chamadas("PesoEdicoesLote").length})`);
+  afirmar(chamadas("Compare").length === 80 && chamadas("PesoBlame").length === 80 && gr.c.blameIndisponivel === 0, "80 compare e 80 blame, nenhum indisponível");
+  afirmar(gr.c.chamadasGh === log().length, `chamadasGh = linhas do log (${gr.c.chamadasGh}/${log().length})`);
+  mundo({ ...gerar(10), latencia });
+  const serial = calcularGerado(["--paralelo", "1"]);
+  const eventosSerial = log().flatMap((l) => [[l.inicio, 1], [l.fim, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let vivosSerial = 0;
+  let maximoSerial = 0;
+  for (const [, delta] of eventosSerial) {
+    vivosSerial += delta;
+    maximoSerial = Math.max(maximoSerial, vivosSerial);
+  }
+  afirmar(serial.r.status === 0 && serial.c.noProject === 10 && maximoSerial === 1, `--paralelo 1: no máximo 1 chamada simultânea (${maximoSerial})`);
+
   mundo({ projeto: projetoCom([]), errosComSaidaZero: "PesoDono" });
   x = calcular();
   afirmar(x.r.status === 2 && x.saida.includes("em PesoDono") && !x.saida.includes("loja"), "errors com saída 0 sem `parcial` → código 2");

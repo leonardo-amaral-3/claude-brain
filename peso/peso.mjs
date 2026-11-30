@@ -122,8 +122,8 @@ export function passaNosFiltros(pr, regras) {
 
 // --- Project e campos ---------------------------------------------------------------------------------
 
-async function lerProjeto(o, regras) {
-  const tipo = await gh.dono(o.org);
+// Project, validação dos campos e itens, dado o tipo do dono.
+async function lerProjeto(o, regras, tipo) {
   const projeto = await gh.projeto(o.org, tipo, o.projeto);
   const campos = new Map(projeto.campos.map((c) => [c.name, c]));
   for (const nome of Object.values(CAMPOS_PESO)) {
@@ -135,27 +135,27 @@ async function lerProjeto(o, regras) {
   if (campoBug.dataType !== "SINGLE_SELECT") throw new ErroDeUso("peso: campo de tipo de bug (bug.campo) não é SINGLE_SELECT");
   const faltam = Object.values(CAMPOS_PESO).filter((n) => !campos.has(n));
   if (o.gravar && faltam.length > 0 && !o.criarCampos) throw new ErroDeUso(`peso: faltam campos: ${faltam.join(", ")}`);
-  return { tipo, projeto, campos, faltam };
+  const itens = await gh.itens(projeto.id, regras.bug.campo);
+  return { projeto, campos, faltam, itens };
 }
 
 // --- previsto -----------------------------------------------------------------------------------------
 
 const chavePr = (pr) => `${pr.owner}/${pr.repo}#${pr.number}`.toLowerCase();
 
-// Previsto pela primeira versão do `gm:spec` do card. `{ valor, origem }`: `origem` "comentario" quando saiu
-// do comentário, "gravado" quando vale o que já estava em Peso previsto, "nenhuma" quando é indeterminado.
-async function preverCard(card, item, regras, c) {
-  const alvo = (await gh.comentarios(card.owner, card.repo, card.numero))
-    .filter((x) => (x.body ?? "").startsWith(MARCA_SPEC))
-    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0];
+// Previsto pela primeira versão do `gm:spec` do card, a partir do que já foi lido: `lido = { spec, edicoes,
+// referenciado }` (`spec` é o comentário escolhido ou `null`, `edicoes` o histórico dele ou `null`,
+// `referenciado` o card de onde a spec saiu). `{ valor, origem }`: `origem` "comentario" quando saiu do
+// comentário, "gravado" quando vale o que já estava em Peso previsto, "nenhuma" quando é indeterminado.
+function preverCard(card, item, regras, c, lido) {
+  const alvo = lido.spec;
   let motivo = null;
   if (!alvo) motivo = "semSpec";
   else {
-    const edicoes = alvo.lastEditedAt ? await gh.edicoes(alvo.id) : null;
-    const texto = primeiraVersao({ ...alvo, edicoes });
+    const texto = primeiraVersao({ ...alvo, edicoes: lido.edicoes });
     if (texto === null) motivo = "semHistorico";
     else {
-      const arquivos = arquivosDaSpec(texto, card.repo);
+      const arquivos = arquivosDaSpec(texto, lido.referenciado.repo);
       if (arquivos.length === 0) motivo = "specSemArquivos";
       else return { valor: pesoDe(arquivos, regras).peso, origem: "comentario" };
     }
@@ -175,22 +175,26 @@ async function preverCard(card, item, regras, c) {
 const JANELA_BUG_MS = 30 * 86_400_000;
 const STATUS_COM_LINHAS_ANTIGAS = ["modified", "removed", "renamed", "changed"];
 
-// Autores das linhas recentes que o conserto `pr` apaga ou altera: `Map<login, nº de linhas>`.
+// Autores das linhas recentes que o conserto `pr` apaga ou altera: `Map<login, nº de linhas>`. Os `blame` dos
+// arquivos correm em paralelo; a soma segue a ordem dos arquivos do compare e das linhas.
 // Qualquer falha do compare ou do blame lança ErroDeUso (quem chama conta `blameIndisponivel`).
 async function origensRecentes(pr, card, regras, org) {
   const cmp = await gh.compare(pr.owner, pr.repo, pr.baseRefOid, pr.headRefOid);
   if (!cmp.base) throw new ErroDeUso("peso: compare sem merge_base");
   const consertoMs = Date.parse(pr.mergedAt);
-  const origens = new Map();
+  const alvos = [];
   for (const arq of cmp.arquivos) {
     if (!STATUS_COM_LINHAS_ANTIGAS.includes(arq.status) || !arq.patch) continue;
     const caminho = arq.previous_filename ?? arq.filename;
     if (ignorado(caminho, regras)) continue;
     const linhas = linhasAntigas(arq.patch);
-    if (linhas.length === 0) continue;
-    const faixas = await gh.blame(pr.owner, pr.repo, cmp.base, caminho);
+    if (linhas.length > 0) alvos.push({ caminho, linhas });
+  }
+  const todasAsFaixas = await Promise.all(alvos.map((a) => gh.blame(pr.owner, pr.repo, cmp.base, a.caminho)));
+  const origens = new Map();
+  alvos.forEach(({ linhas }, i) => {
     for (const linha of linhas) {
-      const faixa = faixas.find((f) => f.inicio <= linha && linha <= f.fim);
+      const faixa = todasAsFaixas[i].find((f) => f.inicio <= linha && linha <= f.fim);
       const origem = (faixa?.prs ?? [])
         .filter((p) => p.mergedAt && passaNosFiltros(p, regras) && cardDaPr(p, org).chave !== card.chave)
         .sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt))[0];
@@ -199,46 +203,57 @@ async function origensRecentes(pr, card, regras, org) {
       if (idade < 0 || idade >= JANELA_BUG_MS) continue;
       origens.set(origem.autor, (origens.get(origem.autor) ?? 0) + 1);
     }
-  }
+  });
   return origens;
 }
 
 // Marca em cada parte do card de bug o desconto: `parte.descontos = [{ autor, valor }]` (valores
-// negativos) e `parte.parteDoAutor` (o que quem conserta recebe). Só mexe no crédito por pessoa.
-async function descontarBug(card, regras, org, c) {
-  for (const parte of card.partes) {
-    let origens;
-    try {
-      origens = await origensRecentes(parte.pr, card, regras, org);
-    } catch (erro) {
-      if (!(erro instanceof ErroDeUso)) throw erro;
-      c.blameIndisponivel++;
-      continue;
-    }
-    if (origens.size === 0) continue;
-    c.prsComBugRecente++;
-    const total = [...origens.values()].reduce((a, b) => a + b, 0);
-    parte.descontos = [...origens].map(([autor, n]) => ({ autor, valor: (-parte.parte * n) / total }));
-    parte.parteDoAutor = origens.has(parte.autor) ? 0 : parte.parte;
-  }
+// negativos) e `parte.parteDoAutor` (o que quem conserta recebe). Só mexe no crédito por pessoa. As partes
+// correm em paralelo; a PR mergeada antes de `desde` é pulada (nem compare, nem blame: ela já não entra no
+// relatório).
+async function descontarBug(card, regras, org, desdeMs, c) {
+  await Promise.all(
+    card.partes
+      .filter((parte) => Date.parse(parte.pr.mergedAt) >= desdeMs)
+      .map(async (parte) => {
+        let origens;
+        try {
+          origens = await origensRecentes(parte.pr, card, regras, org);
+        } catch (erro) {
+          if (!(erro instanceof ErroDeUso)) throw erro;
+          c.blameIndisponivel++;
+          return;
+        }
+        if (origens.size === 0) return;
+        c.prsComBugRecente++;
+        const total = [...origens.values()].reduce((a, b) => a + b, 0);
+        parte.descontos = [...origens].map(([autor, n]) => ({ autor, valor: (-parte.parte * n) / total }));
+        parte.parteDoAutor = origens.has(parte.autor) ? 0 : parte.parte;
+      }),
+  );
 }
 
 // --- apuração (o que `calcular` e `relatorio` dividem) -----------------------------------------------
 
 // Devolve `{ contagens, cards, projeto, campos, faltam }`. `cards`: `[{ chave, owner, repo, numero, avulso,
-// item, prs, entregue, previsto, origemPrevisto, peso, partes:[{pr, autor, parte, semana}] }]`.
+// item, ilegivel, prs, entregue, previsto, origemPrevisto, peso, partes:[{pr, autor, parte, semana}] }]`.
+// Ordem: dono; Project+itens e busca em paralelo; agrupa por card; referências e comentários dos cards do
+// Project em lote; edições dos `gm:spec` escolhidos em lote; card ilegível vira card fora do Project; entregue,
+// previsto e crédito por card; desconto de bug em paralelo. Nenhuma escrita aqui.
 export async function apurar(o, regras) {
   const c = {
     prs: 0, prsDescartadas: 0, cards: 0, cardsAvulsos: 0, noProject: 0, foraDoProject: 0, prsAnteriores: 0,
     semSpec: 0, semHistorico: 0, specSemArquivos: 0, previstoInvalido: 0, previstoDivergente: 0,
-    bugs: 0, prsComBugRecente: 0, blameIndisponivel: 0, camposCriados: 0, gravados: 0, iguais: 0, gravar: o.gravar, chamadasGh: 0,
+    bugs: 0, prsComBugRecente: 0, blameIndisponivel: 0, itensIlegiveis: 0, camposCriados: 0, gravados: 0, iguais: 0, gravar: o.gravar, chamadasGh: 0,
   };
-  const { tipo, projeto, campos, faltam } = await lerProjeto(o, regras);
-  const [listaItens, busca] = await Promise.all([
-    gh.itens(projeto.id, regras.bug.campo),
+  const tipo = await gh.dono(o.org);
+  const [lido, busca] = await Promise.all([
+    lerProjeto(o, regras, tipo),
     gh.buscarPrs({ dono: o.org, tipo, desde: o.desde, ate: o.ate }),
   ]);
-  const itens = new Map(listaItens.map((i) => [i.card, i]));
+  const { projeto, campos, faltam } = lido;
+  c.itensIlegiveis += lido.itens.ilegiveis;
+  const itens = new Map(lido.itens.lista.map((i) => [i.card, i]));
 
   const prs = busca.prs.filter((p) => passaNosFiltros(p, regras));
   c.prs = prs.length;
@@ -251,9 +266,6 @@ export async function apurar(o, regras) {
     if (!porCard.has(lig.chave)) porCard.set(lig.chave, { ...lig, prs: [] });
     porCard.get(lig.chave).prs.push(p);
   }
-
-  const desdeMs = Date.parse(`${o.desde}T00:00:00Z`);
-  const cards = [];
   for (const card of porCard.values()) {
     card.item = card.avulso ? null : (itens.get(card.chave) ?? null);
     if (card.avulso) c.cardsAvulsos++;
@@ -262,11 +274,39 @@ export async function apurar(o, regras) {
       if (card.item) c.noProject++;
       else c.foraDoProject++;
     }
+  }
 
+  // Leituras por card, em lote: referências e comentários juntos; depois as edições do `gm:spec` escolhido.
+  const alvos = [...porCard.values()].filter((card) => card.item);
+  const [referencias, comentarios] = await Promise.all([
+    gh.referenciasLote(alvos),
+    o.soEntregue ? new Map() : gh.comentariosLote(alvos),
+  ]);
+  const specDe = (card) =>
+    (comentarios.get(card.chave)?.comentarios ?? [])
+      .filter((x) => (x.body ?? "").startsWith(MARCA_SPEC))
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0] ?? null;
+  const legivel = (card) => !referencias.get(card.chave)?.ilegivel && !comentarios.get(card.chave)?.ilegivel;
+  const escolhidos = new Map(alvos.filter(legivel).map((card) => [card.chave, specDe(card)]));
+  const edicoes = await gh.edicoesLote([...escolhidos.values()].filter((x) => x?.lastEditedAt).map((x) => x.id));
+
+  // Card ilegível: tratado daqui em diante como card fora do Project (sem PR anterior, previsto, desconto nem escrita).
+  for (const card of alvos) {
+    const spec = escolhidos.get(card.chave);
+    if (legivel(card) && !(spec && edicoes.get(spec.id)?.ilegivel)) continue;
+    card.ilegivel = true;
+    card.item = null;
+    c.itensIlegiveis++;
+  }
+
+  const desdeMs = Date.parse(`${o.desde}T00:00:00Z`);
+  const cards = [];
+  const bugs = [];
+  for (const card of porCard.values()) {
     if (card.item) {
       // PRs anteriores a `desde` que citam o card entram no entregue e no crédito.
       const vistas = new Set(card.prs.map(chavePr));
-      for (const ref of await gh.referencias(card.owner, card.repo, card.numero)) {
+      for (const ref of referencias.get(card.chave).prs) {
         if (!(Date.parse(ref.mergedAt) < desdeMs) || vistas.has(chavePr(ref))) continue;
         if (!passaNosFiltros(ref, regras) || cardDaPr(ref, o.org).chave !== card.chave) continue;
         vistas.add(chavePr(ref));
@@ -276,21 +316,28 @@ export async function apurar(o, regras) {
     }
 
     card.entregue = pesoDe(uniaoDeArquivos(card.prs.flatMap((p) => p.arquivos)), regras).peso;
-    const previsto = card.item && !o.soEntregue ? await preverCard(card, card.item, regras, c) : { valor: null, origem: "nenhuma" };
+    let previsto = { valor: null, origem: "nenhuma" };
+    if (card.item && !o.soEntregue) {
+      const spec = escolhidos.get(card.chave);
+      previsto = preverCard(card, card.item, regras, c, { spec, edicoes: spec?.lastEditedAt ? (edicoes.get(spec.id) ?? null) : null, referenciado: card });
+    }
     card.previsto = previsto.valor;
     card.origemPrevisto = previsto.origem;
     card.peso = card.previsto === null ? card.entregue : Math.min(card.previsto, card.entregue);
     const ehBug = card.item && !o.soEntregue && (card.item.tipo ?? "").toLowerCase().includes(regras.bug.opcao.toLowerCase());
-    if (ehBug) c.bugs++;
+    if (ehBug) {
+      c.bugs++;
+      bugs.push(card);
+    }
     card.partes = dividirCredito(card.peso, card.prs, regras).map(({ pr, parte }) => ({
       pr,
       autor: pr.autor,
       parte,
       semana: semanaDe(pr.mergedAt),
     }));
-    if (ehBug) await descontarBug(card, regras, o.org, c);
     cards.push(card);
   }
+  await Promise.all(bugs.map((card) => descontarBug(card, regras, o.org, desdeMs, c)));
   c.chamadasGh = gh.chamadasFeitas();
   return { contagens: c, cards, projeto, campos, faltam };
 }

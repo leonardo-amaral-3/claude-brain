@@ -241,17 +241,30 @@ const Q_ITENS = `query PesoItens($projeto: ID!, $cursor: String, $campoBug: Stri
     entregue: fieldValueByName(name: "Peso entregue") { ${valorNumerico} }
   } } } } }`;
 
-// Itens do Project que são Issue: `{ id, card, tipo, peso, previsto, entregue }` (`card` = `dono/repo#n` em
-// minúsculas; os valores vazios são `null`). Item que não é Issue é ignorado.
+// Itens do Project que são Issue: `{ lista, ilegiveis }`. Cada item de `lista` é `{ id, card, tipo, peso, previsto,
+// entregue }` (`card` = `dono/repo#n` em minúsculas; os valores vazios são `null`). Item que não é Issue e nó
+// `null` são ignorados. Roda com `parcial`: erro cujo `path` começa por `["node","items","nodes",<i>]` ignora o nó
+// `i` daquela página e conta uma vez por `i` distinto em `ilegiveis`; qualquer outro erro é código 2.
 export async function itens(projetoId, campoBug) {
   const lista = [];
+  let ilegiveis = 0;
   let cursor = null;
   do {
-    const items = (await graphql("PesoItens", Q_ITENS, { projeto: projetoId, cursor, campoBug }))?.node?.items;
+    const { data, errors } = await graphql("PesoItens", Q_ITENS, { projeto: projetoId, cursor, campoBug }, { parcial: true });
+    const ruins = new Set();
+    for (const e of errors) {
+      const p = e?.path;
+      if (!Array.isArray(p) || p[0] !== "node" || p[1] !== "items" || p[2] !== "nodes" || !Number.isInteger(p[3])) {
+        throw new ErroDeUso("peso: gh falhou (código 1) em PesoItens");
+      }
+      ruins.add(p[3]);
+    }
+    const items = data?.node?.items;
     if (!items) throw new ErroDeUso("peso: itens do Project ilegíveis (token sem acesso ao Project?)");
-    for (const no of items.nodes) {
-      const c = no.content;
-      if (!c?.number) continue;
+    ilegiveis += ruins.size;
+    items.nodes.forEach((no, i) => {
+      const c = no?.content;
+      if (ruins.has(i) || !c?.number) return;
       lista.push({
         id: no.id,
         card: `${c.repository.owner.login}/${c.repository.name}#${c.number}`.toLowerCase(),
@@ -260,10 +273,10 @@ export async function itens(projetoId, campoBug) {
         previsto: no.previsto?.number ?? null,
         entregue: no.entregue?.number ?? null,
       });
-    }
+    });
     cursor = items.pageInfo.hasNextPage ? items.pageInfo.endCursor : null;
   } while (cursor);
-  return lista;
+  return { lista, ilegiveis };
 }
 
 const Q_CRIAR_CAMPO = `mutation PesoCriarCampo($projeto: ID!, $nome: String!) {
@@ -388,6 +401,17 @@ const Q_REFERENCIAS = `query PesoReferencias($owner: String!, $nome: String!, $n
     timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], first: 100, after: $cursor) { ${PAGINA} nodes {
       ... on CrossReferencedEvent { source { ... on PullRequest { ${CAMPOS_PR} ${ARQUIVOS_PRIMEIRA} } } } } } } } }`;
 
+// Acrescenta a `lista` as PRs mergeadas dos nós da timeline, com todos os arquivos (a paginação de arquivos das
+// PRs de uma página corre em paralelo) e sem repetir, na ordem dos nós.
+async function acumularPrs(nos, vistas, lista) {
+  const fontes = nos.map((no) => no?.source).filter((f) => f?.number && f.mergedAt);
+  for (const p of await Promise.all(fontes.map(pr))) {
+    if (vistas.has(chavePr(p))) continue;
+    vistas.add(chavePr(p));
+    lista.push(p);
+  }
+}
+
 // PRs mergeadas que citam a issue (referência cruzada), com todos os arquivos. Quem filtra por data, regras
 // e `cardDaPr` é o chamador.
 export async function referencias(owner, repo, numero) {
@@ -397,17 +421,151 @@ export async function referencias(owner, repo, numero) {
   do {
     const t = (await graphql("PesoReferencias", Q_REFERENCIAS, { owner, nome: repo, numero, cursor })).repository?.issue?.timelineItems;
     if (!t) break;
-    for (const no of t.nodes) {
-      const fonte = no?.source;
-      if (!fonte?.number || !fonte.mergedAt) continue;
-      const p = await pr(fonte);
-      if (vistas.has(chavePr(p))) continue;
-      vistas.add(chavePr(p));
-      lista.push(p);
-    }
+    await acumularPrs(t.nodes, vistas, lista);
     cursor = t.pageInfo.hasNextPage ? t.pageInfo.endCursor : null;
   } while (cursor);
   return lista;
+}
+
+// --- leituras por card em lote ------------------------------------------------------------------------
+// Uma query com um alias por item e uma variável por alias (`$o<i> $r<i> $n<i>` ou `$id<i>`). Erro parcial
+// (`data` + `errors`, saída 1) marca como `{ ilegivel: true, tipo }` o item do alias que o erro cita; erro sem
+// `path`, ou de um `path` que não é alias do lote, é código 2. `tipo` é `NOT_FOUND` só quando todos os erros do
+// alias são `NOT_FOUND`. Os lotes de uma chamada correm em paralelo, pelo semáforo; os resultados voltam na
+// ordem de entrada.
+
+const LOTE_COMENTARIOS = 25;
+const LOTE_REFERENCIAS = 10;
+const LOTE_EDICOES = 10;
+
+function emPedacos(lista, n) {
+  const out = [];
+  for (let i = 0; i < lista.length; i += n) out.push(lista.slice(i, i + n));
+  return out;
+}
+
+function unicosPorChave(cards) {
+  return [...new Map(cards.map((c) => [c.chave, c])).values()];
+}
+
+const tipoDoErro = (tipos) => (tipos.every((t) => t === "NOT_FOUND") ? "NOT_FOUND" : (tipos.find((t) => t !== "NOT_FOUND") ?? "ERRO"));
+
+// `Map<path[0], tipo>` dos erros; erro sem `path` útil, ou cujo alias `valido` recusa, é código 2.
+function errosPorAlias(erros, nome, valido) {
+  const tipos = new Map();
+  for (const e of erros) {
+    const alias = Array.isArray(e?.path) ? e.path[0] : undefined;
+    if (typeof alias !== "string" || !valido(alias)) throw new ErroDeUso(`peso: gh falhou (código 1) em ${nome}`);
+    tipos.set(alias, [...(tipos.get(alias) ?? []), e.type]);
+  }
+  return new Map([...tipos].map(([alias, lista]) => [alias, tipoDoErro(lista)]));
+}
+
+// Roda um lote de `n` aliases `<prefixo><i>`. `{ data, ilegiveis: Map<alias, tipo> }`.
+async function lerLote(nome, prefixo, n, declaracoes, corpo, variaveis) {
+  const query = `query ${nome}(${declaracoes.join(", ")}) {\n${Array.from({ length: n }, (_, i) => `  ${prefixo}${i}: ${corpo(i)}`).join("\n")}\n}`;
+  const { data, errors } = await graphql(nome, query, variaveis, { parcial: true });
+  const validos = new Set(Array.from({ length: n }, (_, i) => `${prefixo}${i}`));
+  return { data: data ?? {}, ilegiveis: errosPorAlias(errors, nome, (a) => validos.has(a)) };
+}
+
+const porCard = (pedaco) => {
+  const variaveis = {};
+  pedaco.forEach((c, i) => Object.assign(variaveis, { [`o${i}`]: c.owner, [`r${i}`]: c.repo, [`n${i}`]: c.numero }));
+  return variaveis;
+};
+const declaracoesDeCards = (n) => Array.from({ length: n }, (_, i) => `$o${i}: String!, $r${i}: String!, $n${i}: Int!`);
+
+// Continuação de um card que passou da primeira página do lote: a consulta por issue de hoje, em série, com
+// `parcial`. `null` quando leu tudo; `{ ilegivel: true, tipo }` quando o GitHub recusa o card.
+async function continuarPorIssue(nome, query, card, cursor, campo, usar) {
+  for (;;) {
+    const { data, errors } = await graphql(nome, query, { owner: card.owner, nome: card.repo, numero: card.numero, cursor }, { parcial: true });
+    if (errors.length > 0) return { ilegivel: true, tipo: tipoDoErro([...errosPorAlias(errors, nome, () => true).values()]) };
+    const pagina = data?.repository?.issue?.[campo];
+    if (!pagina) return null;
+    await usar(pagina.nodes);
+    if (!pagina.pageInfo.hasNextPage) return null;
+    cursor = pagina.pageInfo.endCursor;
+  }
+}
+
+const ordenado = (cards, saida) => new Map(cards.map((c) => [c.chave, saida.get(c.chave)]));
+
+// `cards`: `[{ chave, owner, repo, numero }]`. → `Map<chave, { comentarios } | { ilegivel, tipo }>`.
+export async function comentariosLote(cards) {
+  const unicos = unicosPorChave(cards);
+  const saida = new Map();
+  await Promise.all(
+    emPedacos(unicos, LOTE_COMENTARIOS).map(async (pedaco) => {
+      const corpo = (i) => `repository(owner: $o${i}, name: $r${i}) { issue(number: $n${i}) { comments(first: 100) { ${PAGINA} nodes { id body createdAt lastEditedAt } } } }`;
+      const { data, ilegiveis } = await lerLote("PesoComentariosLote", "c", pedaco.length, declaracoesDeCards(pedaco.length), corpo, porCard(pedaco));
+      await Promise.all(
+        pedaco.map(async (card, i) => {
+          const tipo = ilegiveis.get(`c${i}`);
+          if (tipo) return saida.set(card.chave, { ilegivel: true, tipo });
+          const c = data[`c${i}`]?.issue?.comments;
+          const lista = c ? [...c.nodes] : [];
+          if (c?.pageInfo?.hasNextPage) {
+            const falha = await continuarPorIssue("PesoComentarios", Q_COMENTARIOS, card, c.pageInfo.endCursor, "comments", (nos) => lista.push(...nos));
+            if (falha) return saida.set(card.chave, falha);
+          }
+          return saida.set(card.chave, { comentarios: lista });
+        }),
+      );
+    }),
+  );
+  return ordenado(unicos, saida);
+}
+
+// `cards` como em `comentariosLote`. → `Map<chave, { prs } | { ilegivel, tipo }>`; as PRs são as de `referencias`.
+export async function referenciasLote(cards) {
+  const unicos = unicosPorChave(cards);
+  const saida = new Map();
+  await Promise.all(
+    emPedacos(unicos, LOTE_REFERENCIAS).map(async (pedaco) => {
+      const corpo = (i) => `repository(owner: $o${i}, name: $r${i}) { issue(number: $n${i}) {
+    timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], first: 50) { ${PAGINA} nodes {
+      ... on CrossReferencedEvent { source { ... on PullRequest { ${CAMPOS_PR} ${ARQUIVOS_PRIMEIRA} } } } } } } }`;
+      const { data, ilegiveis } = await lerLote("PesoReferenciasLote", "r", pedaco.length, declaracoesDeCards(pedaco.length), corpo, porCard(pedaco));
+      await Promise.all(
+        pedaco.map(async (card, i) => {
+          const tipo = ilegiveis.get(`r${i}`);
+          if (tipo) return saida.set(card.chave, { ilegivel: true, tipo });
+          const t = data[`r${i}`]?.issue?.timelineItems;
+          const lista = [];
+          const vistas = new Set();
+          if (t) await acumularPrs(t.nodes, vistas, lista);
+          if (t?.pageInfo?.hasNextPage) {
+            const falha = await continuarPorIssue("PesoReferencias", Q_REFERENCIAS, card, t.pageInfo.endCursor, "timelineItems", (nos) => acumularPrs(nos, vistas, lista));
+            if (falha) return saida.set(card.chave, falha);
+          }
+          return saida.set(card.chave, { prs: lista });
+        }),
+      );
+    }),
+  );
+  return ordenado(unicos, saida);
+}
+
+// `ids` de comentários. → `Map<id, nós | null | { ilegivel, tipo }>`; `null` quando o GitHub não devolve histórico.
+export async function edicoesLote(ids) {
+  const unicos = [...new Set(ids)];
+  const saida = new Map();
+  await Promise.all(
+    emPedacos(unicos, LOTE_EDICOES).map(async (pedaco) => {
+      const corpo = (i) => `node(id: $id${i}) { ... on IssueComment { userContentEdits(last: 100) { nodes { editedAt deletedAt diff } } } }`;
+      const variaveis = Object.fromEntries(pedaco.map((id, i) => [`id${i}`, id]));
+      const declaracoes = pedaco.map((_, i) => `$id${i}: ID!`);
+      const { data, ilegiveis } = await lerLote("PesoEdicoesLote", "e", pedaco.length, declaracoes, corpo, variaveis);
+      pedaco.forEach((id, i) => {
+        const tipo = ilegiveis.get(`e${i}`);
+        const nos = data[`e${i}`]?.userContentEdits?.nodes;
+        saida.set(id, tipo ? { ilegivel: true, tipo } : Array.isArray(nos) && nos.length > 0 ? nos : null);
+      });
+    }),
+  );
+  return new Map(unicos.map((id) => [id, saida.get(id)]));
 }
 
 // --- desconto de bug: compare e blame -----------------------------------------------------------------
