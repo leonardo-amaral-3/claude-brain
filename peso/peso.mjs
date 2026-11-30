@@ -5,9 +5,9 @@
 //
 // Uso:
 //   node peso.mjs calcular  --regras <arq> --org <dono> --project <n> --desde <AAAA-MM-DD>
-//                           [--ate <AAAA-MM-DD>] [--gravar] [--criar-campos] [--so-entregue] [--detalhe]
+//                           [--ate <AAAA-MM-DD>] [--gravar] [--criar-campos] [--so-entregue] [--detalhe] [--paralelo <1-16>]
 //   node peso.mjs relatorio --regras <arq> --org <dono> --project <n> --desde <AAAA-MM-DD>
-//                           [--ate <AAAA-MM-DD>] [--saida <arq>] [--formato md|json] [--so-entregue]
+//                           [--ate <AAAA-MM-DD>] [--saida <arq>] [--formato md|json] [--so-entregue] [--paralelo <1-16>]
 //
 // Saída do `calcular`: uma linha JSON `{"contagens":{…}}` em stdout (com `--detalhe`, também `"detalhe"`);
 // em stderr, linhas `peso: …` só com contagens. Sem `--detalhe` nada leva login, título ou número de card/PR.
@@ -40,11 +40,11 @@ const CAMPOS_PESO = { peso: "Peso", previsto: "Peso previsto", entregue: "Peso e
 
 const SUBCOMANDOS = {
   calcular: {
-    valor: ["--regras", "--org", "--project", "--desde", "--ate"],
+    valor: ["--regras", "--org", "--project", "--desde", "--ate", "--paralelo"],
     bandeira: ["--gravar", "--criar-campos", "--so-entregue", "--detalhe"],
   },
   relatorio: {
-    valor: ["--regras", "--org", "--project", "--desde", "--ate", "--saida", "--formato"],
+    valor: ["--regras", "--org", "--project", "--desde", "--ate", "--saida", "--formato", "--paralelo"],
     bandeira: ["--so-entregue"],
   },
 };
@@ -89,6 +89,8 @@ export function lerArgumentos(argv) {
   if (ate < desde) throw new ErroDeUso("peso: --ate anterior a --desde");
   if (o["--criar-campos"] && !o["--gravar"]) throw new ErroDeUso("peso: --criar-campos só vale com --gravar");
   if (o["--so-entregue"] && o["--gravar"]) throw new ErroDeUso("peso: --so-entregue não pode ser usado com --gravar");
+  const paralelo = "--paralelo" in o ? o["--paralelo"] : "6";
+  if (!/^[1-9][0-9]*$/.test(paralelo) || Number(paralelo) > 16) throw new ErroDeUso("peso: --paralelo deve ser um inteiro de 1 a 16");
   const formato = o["--formato"] ?? "md";
   if (!["md", "json"].includes(formato)) throw new ErroDeUso("peso: --formato deve ser md ou json");
   return {
@@ -102,6 +104,7 @@ export function lerArgumentos(argv) {
     criarCampos: Boolean(o["--criar-campos"]),
     soEntregue: Boolean(o["--so-entregue"]),
     detalhe: Boolean(o["--detalhe"]),
+    paralelo: Number(paralelo),
     saida: o["--saida"] ?? null,
     formato,
   };
@@ -119,9 +122,9 @@ export function passaNosFiltros(pr, regras) {
 
 // --- Project e campos ---------------------------------------------------------------------------------
 
-function lerProjeto(o, regras) {
-  const tipo = gh.dono(o.org);
-  const projeto = gh.projeto(o.org, tipo, o.projeto);
+async function lerProjeto(o, regras) {
+  const tipo = await gh.dono(o.org);
+  const projeto = await gh.projeto(o.org, tipo, o.projeto);
   const campos = new Map(projeto.campos.map((c) => [c.name, c]));
   for (const nome of Object.values(CAMPOS_PESO)) {
     const c = campos.get(nome);
@@ -141,15 +144,14 @@ const chavePr = (pr) => `${pr.owner}/${pr.repo}#${pr.number}`.toLowerCase();
 
 // Previsto pela primeira versão do `gm:spec` do card. `{ valor, origem }`: `origem` "comentario" quando saiu
 // do comentário, "gravado" quando vale o que já estava em Peso previsto, "nenhuma" quando é indeterminado.
-function preverCard(card, item, regras, c) {
-  const alvo = gh
-    .comentarios(card.owner, card.repo, card.numero)
+async function preverCard(card, item, regras, c) {
+  const alvo = (await gh.comentarios(card.owner, card.repo, card.numero))
     .filter((x) => (x.body ?? "").startsWith(MARCA_SPEC))
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0];
   let motivo = null;
   if (!alvo) motivo = "semSpec";
   else {
-    const edicoes = alvo.lastEditedAt ? gh.edicoes(alvo.id) : null;
+    const edicoes = alvo.lastEditedAt ? await gh.edicoes(alvo.id) : null;
     const texto = primeiraVersao({ ...alvo, edicoes });
     if (texto === null) motivo = "semHistorico";
     else {
@@ -175,8 +177,8 @@ const STATUS_COM_LINHAS_ANTIGAS = ["modified", "removed", "renamed", "changed"];
 
 // Autores das linhas recentes que o conserto `pr` apaga ou altera: `Map<login, nº de linhas>`.
 // Qualquer falha do compare ou do blame lança ErroDeUso (quem chama conta `blameIndisponivel`).
-function origensRecentes(pr, card, regras, org) {
-  const cmp = gh.compare(pr.owner, pr.repo, pr.baseRefOid, pr.headRefOid);
+async function origensRecentes(pr, card, regras, org) {
+  const cmp = await gh.compare(pr.owner, pr.repo, pr.baseRefOid, pr.headRefOid);
   if (!cmp.base) throw new ErroDeUso("peso: compare sem merge_base");
   const consertoMs = Date.parse(pr.mergedAt);
   const origens = new Map();
@@ -186,7 +188,7 @@ function origensRecentes(pr, card, regras, org) {
     if (ignorado(caminho, regras)) continue;
     const linhas = linhasAntigas(arq.patch);
     if (linhas.length === 0) continue;
-    const faixas = gh.blame(pr.owner, pr.repo, cmp.base, caminho);
+    const faixas = await gh.blame(pr.owner, pr.repo, cmp.base, caminho);
     for (const linha of linhas) {
       const faixa = faixas.find((f) => f.inicio <= linha && linha <= f.fim);
       const origem = (faixa?.prs ?? [])
@@ -203,11 +205,11 @@ function origensRecentes(pr, card, regras, org) {
 
 // Marca em cada parte do card de bug o desconto: `parte.descontos = [{ autor, valor }]` (valores
 // negativos) e `parte.parteDoAutor` (o que quem conserta recebe). Só mexe no crédito por pessoa.
-function descontarBug(card, regras, org, c) {
+async function descontarBug(card, regras, org, c) {
   for (const parte of card.partes) {
     let origens;
     try {
-      origens = origensRecentes(parte.pr, card, regras, org);
+      origens = await origensRecentes(parte.pr, card, regras, org);
     } catch (erro) {
       if (!(erro instanceof ErroDeUso)) throw erro;
       c.blameIndisponivel++;
@@ -225,16 +227,19 @@ function descontarBug(card, regras, org, c) {
 
 // Devolve `{ contagens, cards, projeto, campos, faltam }`. `cards`: `[{ chave, owner, repo, numero, avulso,
 // item, prs, entregue, previsto, origemPrevisto, peso, partes:[{pr, autor, parte, semana}] }]`.
-export function apurar(o, regras) {
+export async function apurar(o, regras) {
   const c = {
     prs: 0, prsDescartadas: 0, cards: 0, cardsAvulsos: 0, noProject: 0, foraDoProject: 0, prsAnteriores: 0,
     semSpec: 0, semHistorico: 0, specSemArquivos: 0, previstoInvalido: 0, previstoDivergente: 0,
-    bugs: 0, prsComBugRecente: 0, blameIndisponivel: 0, camposCriados: 0, gravados: 0, iguais: 0, gravar: o.gravar,
+    bugs: 0, prsComBugRecente: 0, blameIndisponivel: 0, camposCriados: 0, gravados: 0, iguais: 0, gravar: o.gravar, chamadasGh: 0,
   };
-  const { tipo, projeto, campos, faltam } = lerProjeto(o, regras);
-  const itens = new Map(gh.itens(projeto.id, regras.bug.campo).map((i) => [i.card, i]));
+  const { tipo, projeto, campos, faltam } = await lerProjeto(o, regras);
+  const [listaItens, busca] = await Promise.all([
+    gh.itens(projeto.id, regras.bug.campo),
+    gh.buscarPrs({ dono: o.org, tipo, desde: o.desde, ate: o.ate }),
+  ]);
+  const itens = new Map(listaItens.map((i) => [i.card, i]));
 
-  const busca = gh.buscarPrs({ dono: o.org, tipo, desde: o.desde, ate: o.ate });
   const prs = busca.prs.filter((p) => passaNosFiltros(p, regras));
   c.prs = prs.length;
   c.prsDescartadas = busca.prs.length - prs.length;
@@ -261,7 +266,7 @@ export function apurar(o, regras) {
     if (card.item) {
       // PRs anteriores a `desde` que citam o card entram no entregue e no crédito.
       const vistas = new Set(card.prs.map(chavePr));
-      for (const ref of gh.referencias(card.owner, card.repo, card.numero)) {
+      for (const ref of await gh.referencias(card.owner, card.repo, card.numero)) {
         if (!(Date.parse(ref.mergedAt) < desdeMs) || vistas.has(chavePr(ref))) continue;
         if (!passaNosFiltros(ref, regras) || cardDaPr(ref, o.org).chave !== card.chave) continue;
         vistas.add(chavePr(ref));
@@ -271,7 +276,7 @@ export function apurar(o, regras) {
     }
 
     card.entregue = pesoDe(uniaoDeArquivos(card.prs.flatMap((p) => p.arquivos)), regras).peso;
-    const previsto = card.item && !o.soEntregue ? preverCard(card, card.item, regras, c) : { valor: null, origem: "nenhuma" };
+    const previsto = card.item && !o.soEntregue ? await preverCard(card, card.item, regras, c) : { valor: null, origem: "nenhuma" };
     card.previsto = previsto.valor;
     card.origemPrevisto = previsto.origem;
     card.peso = card.previsto === null ? card.entregue : Math.min(card.previsto, card.entregue);
@@ -283,15 +288,16 @@ export function apurar(o, regras) {
       parte,
       semana: semanaDe(pr.mergedAt),
     }));
-    if (ehBug) descontarBug(card, regras, o.org, c);
+    if (ehBug) await descontarBug(card, regras, o.org, c);
     cards.push(card);
   }
+  c.chamadasGh = gh.chamadasFeitas();
   return { contagens: c, cards, projeto, campos, faltam };
 }
 
 // --- calcular -----------------------------------------------------------------------------------------
 
-function gravarNoProject(o, apuracao) {
+async function gravarNoProject(o, apuracao) {
   const { contagens: c, cards, projeto, campos, faltam } = apuracao;
   const escritas = [];
   for (const card of cards) {
@@ -313,19 +319,20 @@ function gravarNoProject(o, apuracao) {
   }
   if (!o.gravar) return;
   for (const nome of faltam) {
-    campos.set(nome, gh.criarCampo(projeto.id, nome));
+    campos.set(nome, await gh.criarCampo(projeto.id, nome));
     c.camposCriados++;
   }
   for (const e of escritas) {
-    gh.gravar(projeto.id, e.item, campos.get(e.campo).id, e.valor);
+    await gh.gravar(projeto.id, e.item, campos.get(e.campo).id, e.valor);
     c.gravados++;
   }
   console.error(`peso: ${c.camposCriados} campos criados, ${c.gravados} gravações`);
 }
 
-function calcular(o, regras) {
-  const apuracao = apurar(o, regras);
-  gravarNoProject(o, apuracao);
+async function calcular(o, regras) {
+  const apuracao = await apurar(o, regras);
+  await gravarNoProject(o, apuracao);
+  apuracao.contagens.chamadasGh = gh.chamadasFeitas();
   const saida = { contagens: apuracao.contagens };
   if (o.detalhe) {
     saida.detalhe = apuracao.cards.map((card) => ({
@@ -434,9 +441,9 @@ function conferirSaida(saida) {
   }
 }
 
-function relatorio(o, regras) {
+async function relatorio(o, regras) {
   if (o.saida) conferirSaida(o.saida);
-  const ag = agregar(apurar(o, regras), o);
+  const ag = agregar(await apurar(o, regras), o);
   console.error(`peso: ${ag.pessoas.length} pessoas em ${ag.semanas.length} semanas`);
   const corpo = o.formato === "json" ? relatorioJson(ag) : relatorioMd(ag);
   if (!o.saida) return corpo;
@@ -460,18 +467,21 @@ function lerRegras(caminho) {
   return carregarRegras(texto);
 }
 
-function main() {
+async function main() {
   let saida;
   try {
     const o = lerArgumentos(process.argv.slice(2));
     gh.definirDetalhe(o.detalhe);
+    gh.definirParalelo(o.paralelo);
     const regras = lerRegras(o.regras);
-    saida = o.subcomando === "calcular" ? calcular(o, regras) : relatorio(o, regras);
+    saida = o.subcomando === "calcular" ? await calcular(o, regras) : await relatorio(o, regras);
   } catch (erro) {
     if (!(erro instanceof ErroDeUso)) throw erro;
+    await gh.drenar();
     process.stderr.write(`${erro.message}\n`, () => process.exit(2));
     return;
   }
+  await gh.drenar();
   process.stdout.write(saida, () => process.exit(0));
 }
 

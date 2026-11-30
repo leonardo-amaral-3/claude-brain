@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 3
 Depende de: 3
 Toca: `peso/github.mjs`, `peso/peso.mjs`, `scripts/peso-teste.mjs`
