@@ -2,10 +2,12 @@
 // Testa peso/regua.mjs (card #96) sem rede e sem framework (padrão de gm-release-trem-teste.mjs).
 // Os cenários puros (escala e dimensões, previsto pela spec, patch, card da PR, crédito, semana, erros do
 // arquivo de regras) e os de peso/github.mjs contra o `gh` falso (scripts/peso-gh-falso.mjs): busca, janelas,
-// paginação e repetição. Tudo inventado (`loja`, `motor-a`, `pessoa-alfa`). Nada fora de tmpdir().
+// paginação e repetição; e os de ponta a ponta do `peso.mjs calcular` (por spawnSync, com o mesmo `gh` falso).
+// Tudo inventado (`loja`, `motor-a`, `pessoa-alfa`). Nada fora de tmpdir().
 // Uso: node scripts/peso-teste.mjs
 // Sai 0 se todos os cenários passam, 1 se algum falha.
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -327,6 +329,198 @@ try {
   const bl = gh.blame("org-z", "loja", "mmm", "web/a.js");
   afirmar(bl.length === 1 && bl[0].inicio === 1 && bl[0].fim === 9 && bl[0].prs[0].autor === "ghost" && bl[0].prs[0].repo === "loja", "PesoBlame: faixas e PRs associadas, autor nulo → ghost");
   erroGh(() => gh.blame("org-z", "loja", "mmm", "web/outro.js"), "em PesoBlame", [], "blame que falha → código 2");
+
+  // ---- ponta a ponta: peso.mjs calcular --------------------------------------------------------------
+  const arqRegras = join(raiz, "regras.json");
+  writeFileSync(arqRegras, exemploTexto);
+  const pesoMjs = join(aqui, "..", "peso", "peso.mjs");
+  const BASE = ["--regras", arqRegras, "--org", "org-z", "--project", "7", "--desde", "2026-11-02", "--ate", "2026-11-08"];
+  const rodar = (args) => spawnSync(process.execPath, [pesoMjs, ...args], { encoding: "utf8" });
+  const calcular = (extra = [], regrasArq = arqRegras) => {
+    const r = rodar(["calcular", ...BASE.map((v, i) => (BASE[i - 1] === "--regras" ? regrasArq : v)), ...extra]);
+    let contagens = null;
+    let detalhe = null;
+    try {
+      const j = JSON.parse(r.stdout);
+      contagens = j.contagens;
+      detalhe = j.detalhe;
+    } catch {}
+    return { r, c: contagens, detalhe, saida: r.stdout + r.stderr };
+  };
+  const lerMundo = () => JSON.parse(readFileSync(arqMundo, "utf8"));
+  const valores = (id) => lerMundo().projeto.itens.find((i) => i.id === id).valores;
+
+  const CAMPOS = [
+    { id: "F_tipo", name: "Tipo", dataType: "SINGLE_SELECT" },
+    { id: "F_peso", name: "Peso", dataType: "NUMBER" },
+    { id: "F_prev", name: "Peso previsto", dataType: "NUMBER" },
+    { id: "F_ent", name: "Peso entregue", dataType: "NUMBER" },
+  ];
+  const projetoCom = (itens, campos = CAMPOS) => ({ number: 7, id: "P_1", campos, itens });
+  const item = (n, valores = {}, extra = {}) => ({ id: `I_${n}`, card: `org-z/loja#${n}`, tipo: null, valores, ...extra });
+  const arq = (path, changeType = "MODIFIED") => ({ path, changeType });
+  const ARQ_3 = [arq("web/a.js"), arq("api/b.js"), arq("db/c.sql"), arq("api/consulta.js")]; // soma 3 → peso 3
+  const ARQ_5 = [arq("web/a.js"), arq("api/b.js"), arq("db/migrations/x.sql"), arq("api/pagamento.js")]; // soma 6 → peso 5
+  const ARQ_1 = [arq("web/a.js")]; // peso 1
+  const deArq = (lista) => pesoDe(lista.map((a) => ({ repo: "loja", caminho: a.path, tipo: a.changeType })), regras);
+  const prDoCard = (n, files, extra = {}) => umaPr(100 + n, "2026-11-03T10:00:00Z", { body: `Card: #${n}`, files, ...extra });
+  const spec = (caminhos) => `<!-- gm:spec -->\n## File Change Summary\n| Arquivo | Mudança |\n|---|---|\n${caminhos.map((c) => `| \`${c}\` | m |`).join("\n")}\n`;
+  let contaComentario = 0;
+  const comentario = (texto, extra = {}) => ({ id: `C_${++contaComentario}`, body: texto, createdAt: "2026-10-20T00:00:00Z", lastEditedAt: null, edicoes: null, ...extra });
+  const SPEC_5 = spec(["web/a.js", "api/b.js", "db/migrations/x.sql", "api/pagamento.js"]); // previsto 5
+  const SPEC_2 = spec(["web/a.js", "api/consulta.js"]); // previsto 2
+
+  console.log("R1/R3 — gravação ponta a ponta, o menor entre previsto e entregue");
+  mundo({
+    projeto: projetoCom([item(4242), item(4243), item(4244), item(4245)]),
+    prs: [prDoCard(4242, ARQ_3), prDoCard(4243, ARQ_5), prDoCard(4244, ARQ_3), prDoCard(4245, ARQ_3)],
+    comentarios: {
+      "org-z/loja#4242": [comentario(SPEC_5)],
+      "org-z/loja#4243": [comentario(SPEC_2)],
+      "org-z/loja#4245": [comentario("<!-- gm:spec -->\n## File Change Summary\n\nnada ainda\n")],
+    },
+  });
+  let x = calcular(["--gravar"]);
+  afirmar(x.r.status === 0 && x.c?.gravar === true && x.c.prs === 4 && x.c.cards === 4 && x.c.noProject === 4, `calcular --gravar sai 0 com as contagens (${x.r.status})`);
+  afirmar(valores("I_4242").Peso === 3 && valores("I_4242")["Peso previsto"] === 5 && valores("I_4242")["Peso entregue"] === deArq(ARQ_3).peso, "previsto 5 e entregue 3 → Peso 3");
+  afirmar(valores("I_4243").Peso === 2 && valores("I_4243")["Peso previsto"] === 2 && valores("I_4243")["Peso entregue"] === deArq(ARQ_5).peso, "previsto 2 e entregue 5 → Peso 2");
+  afirmar(valores("I_4244").Peso === 3 && valores("I_4244")["Peso previsto"] === undefined, "sem gm:spec → Peso = entregue e Peso previsto vazio");
+  afirmar(valores("I_4245").Peso === 3 && valores("I_4245")["Peso previsto"] === undefined && x.c.specSemArquivos === 1 && x.c.semSpec === 1, "gm:spec sem caminho → specSemArquivos e Peso = entregue");
+  afirmar(x.c.gravados === 10, `gravou só o que mudou: 4 Peso + 4 entregue + 2 previsto (${x.c.gravados})`);
+
+  console.log("R9 — idempotência");
+  const antes = readFileSync(arqMundo, "utf8");
+  rmSync(arqLog, { force: true });
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 0 && x.c.gravados === 0 && chamadas("PesoGravar").length === 0 && readFileSync(arqMundo, "utf8") === antes, "segunda rodada: gravados 0, nenhuma PesoGravar, mundo idêntico");
+  x = calcular();
+  afirmar(x.r.status === 0 && x.c.gravar === false && x.c.gravados === 0, "sem --gravar não escreve");
+
+  console.log("R4 — previsto pela versão do G2");
+  const ed2 = [
+    { editedAt: "2026-10-25T00:00:00Z", deletedAt: null, diff: SPEC_5 },
+    { editedAt: "2026-10-20T00:00:00Z", deletedAt: null, diff: spec(["web/a.js"]) },
+  ];
+  mundo({
+    projeto: projetoCom([item(1), item(2, { "Peso previsto": 3 }), item(3), item(4, { "Peso previsto": 3 })]),
+    prs: [prDoCard(1, ARQ_5), prDoCard(2, ARQ_5), prDoCard(3, ARQ_5), prDoCard(4, ARQ_5)],
+    comentarios: {
+      "org-z/loja#1": [comentario(SPEC_5, { lastEditedAt: "2026-10-25T00:00:00Z", edicoes: ed2 })],
+      "org-z/loja#2": [comentario(SPEC_5, { lastEditedAt: "2026-10-25T00:00:00Z", edicoes: null })],
+      "org-z/loja#3": [comentario(SPEC_5, { lastEditedAt: "2026-10-25T00:00:00Z", edicoes: null })],
+      "org-z/loja#4": [comentario(SPEC_2)],
+    },
+  });
+  x = calcular(["--gravar"]);
+  afirmar(valores("I_1").Peso === 1 && valores("I_1")["Peso previsto"] === 1, "primeira versão lista 1 arquivo, a atual 6 → previsto da primeira");
+  afirmar(valores("I_2").Peso === 3 && valores("I_2")["Peso previsto"] === 3, "sem histórico, com Peso previsto 3 gravado → oficial usa 3");
+  afirmar(valores("I_3").Peso === deArq(ARQ_5).peso && valores("I_3")["Peso previsto"] === undefined && x.c.semHistorico === 2, "sem histórico e sem valor → semHistorico, Peso = entregue");
+  afirmar(valores("I_4").Peso === 2 && valores("I_4")["Peso previsto"] === 3 && x.c.previstoDivergente === 1, "Peso previsto preenchido e diferente → não escrito, previstoDivergente 1, oficial pelo calculado");
+
+  console.log("R3/R4 (gravado) — gm:spec apagado");
+  mundo({
+    projeto: projetoCom([item(1, { "Peso previsto": 2 }), item(2, { "Peso previsto": 2.5 })]),
+    prs: [prDoCard(1, ARQ_5), prDoCard(2, ARQ_5)],
+  });
+  x = calcular(["--gravar"]);
+  afirmar(valores("I_1").Peso === 2 && valores("I_1")["Peso previsto"] === 2, "gm:spec apagado com Peso previsto 2 → oficial usa 2");
+  afirmar(valores("I_2").Peso === deArq(ARQ_5).peso && valores("I_2")["Peso previsto"] === 2.5 && x.c.previstoInvalido === 1, "Peso previsto 2.5 → previstoInvalido 1, tratado como vazio, não sobrescrito");
+
+  console.log("R11 — --so-entregue");
+  mundo({ projeto: projetoCom([item(1, {}, { tipo: "Bug" })]), prs: [prDoCard(1, ARQ_5)], comentarios: { "org-z/loja#1": [comentario(SPEC_2)] } });
+  x = calcular(["--so-entregue", "--detalhe"]);
+  afirmar(x.r.status === 0 && x.detalhe[0].peso === deArq(ARQ_5).peso && x.detalhe[0].previsto === null && x.c.bugs === 0 && x.c.semSpec === 0, "Peso = entregue com previsto menor; bug não conta");
+  x = calcular(["--so-entregue", "--gravar"]);
+  afirmar(x.r.status === 2 && chamadas("PesoGravar").length === 0, "--so-entregue com --gravar → código 2");
+  x = calcular(["--detalhe"]);
+  afirmar(x.c.bugs === 1 && x.c.prsComBugRecente === 0 && x.c.blameIndisponivel === 0, "card bug conta em `bugs` (sem desconto nesta task)");
+
+  console.log("R10 — campos");
+  const semEntregue = CAMPOS.filter((c) => c.name !== "Peso entregue");
+  mundo({ projeto: projetoCom([item(1)], semEntregue), prs: [prDoCard(1, ARQ_3)] });
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 2 && x.saida.includes("faltam campos: Peso entregue") && chamadas("PesoGravar").length === 0 && chamadas("PesoCriarCampo").length === 0, "--gravar sem o campo → código 2 e nenhuma mutation");
+  x = calcular();
+  afirmar(x.r.status === 0 && x.c.gravados === 0, "sem --gravar o campo que falta é tratado como vazio");
+  x = calcular(["--gravar", "--criar-campos"]);
+  afirmar(x.r.status === 0 && chamadas("PesoCriarCampo").length === 1 && x.c.camposCriados === 1 && valores("I_1")["Peso entregue"] === 3, "--gravar --criar-campos cria o campo uma vez e grava");
+  mundo({ projeto: projetoCom([item(1)], CAMPOS.map((c) => (c.name === "Peso" ? { ...c, dataType: "TEXT" } : c))), prs: [prDoCard(1, ARQ_3)] });
+  afirmar(calcular().r.status === 2, "campo existente com tipo TEXT → código 2");
+
+  console.log("filtros e ligação ao card");
+  mundo({
+    projeto: projetoCom([item(7)]),
+    prs: [
+      prDoCard(7, ARQ_3, { number: 1, body: "**Card:** loja#7", headRefName: "feat/x" }),
+      umaPr(2, "2026-11-03T10:00:00Z", { body: "", headRefName: "feat/7-x", files: ARQ_1 }),
+      umaPr(3, "2026-11-03T10:00:00Z", { headRefName: "release/x", body: "Card: #7" }),
+      umaPr(4, "2026-11-03T10:00:00Z", { author: "robo[bot]", authorTipo: "Bot", body: "Card: #7" }),
+      umaPr(5, "2026-11-03T10:00:00Z", { baseRefName: "outra", body: "Card: #7" }),
+      umaPr(6, "2026-11-03T10:00:00Z", { body: "", headRefName: "ajuste", files: ARQ_1 }),
+    ],
+  });
+  x = calcular(["--gravar"]);
+  afirmar(x.c.prs === 3 && x.c.prsDescartadas === 3 && x.c.cards === 1 && x.c.cardsAvulsos === 1, "head release, bot e base fora não contam; as outras 3 viram 1 card + 1 avulsa");
+  afirmar(lerMundo().projeto.itens.length === 1 && x.c.gravados === 2 && valores("I_7")["Peso entregue"] === deArq([...ARQ_3, ...ARQ_1]).peso, "`**Card:** loja#7` e a branch `feat/7-x` ligam ao mesmo card; a avulsa não é gravada");
+
+  console.log("R1 (desde móvel) e card fora do Project");
+  const anterior = umaPr(50, "2026-10-20T10:00:00Z", { body: "Card: #8", files: [arq("db/migrations/x.sql"), arq("api/pagamento.js")] });
+  const noIntervalo = umaPr(51, "2026-11-03T10:00:00Z", { body: "Card: #8", files: [arq("web/a.js"), arq("api/b.js")] });
+  const forado = umaPr(52, "2026-11-03T10:00:00Z", { body: "Card: loja#9", files: ARQ_1 });
+  mundo({ projeto: projetoCom([item(8)]), prs: [anterior, noIntervalo, forado], referencias: { "org-z/loja#8": [50, 51] } });
+  x = calcular(["--gravar"]);
+  const uniao = deArq([...anterior.files, ...noIntervalo.files]).peso;
+  afirmar(valores("I_8")["Peso entregue"] === uniao && x.c.prsAnteriores === 1 && x.c.prs === 2, "entregue sobre a união da PR anterior a desde e da do intervalo; prsAnteriores 1");
+  const abrangente = JSON.parse(readFileSync(arqMundo, "utf8"));
+  mundo({ ...abrangente, projeto: projetoCom([item(8)]) });
+  const larga = rodar(["calcular", ...BASE.map((v) => (v === "2026-11-02" ? "2026-10-15" : v)), "--gravar"]);
+  afirmar(JSON.parse(larga.stdout).contagens.prsAnteriores === 0 && valores("I_8")["Peso entregue"] === uniao, "um --desde que cobre as duas dá o mesmo entregue");
+  afirmar(x.c.foraDoProject === 1 && x.c.cards === 2 && lerMundo().projeto.itens.length === 1, "card fora do Project: foraDoProject 1 e nada é gravado para ele");
+
+  console.log("R8 — logs sem nomes");
+  mundo({
+    projeto: projetoCom([item(4242)]),
+    prs: [prDoCard(4242, ARQ_3, { title: "Título Zeta" }), prDoCard(4242, ARQ_3, { number: 9, author: "pessoa-beta" })],
+    comentarios: { "org-z/loja#4242": [comentario(SPEC_2)] },
+  });
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 0 && !/pessoa-|loja|4242|Zeta/.test(x.saida), "stdout+stderr de calcular sem login, repo, número nem título");
+  x = calcular(["--detalhe"]);
+  afirmar(x.saida.includes("4242") && x.saida.includes("pessoa-beta"), "com --detalhe o card e o autor aparecem");
+  const ruim = join(raiz, "ruim.json");
+  writeFileSync(ruim, JSON.stringify({ ...JSON.parse(exemploTexto), camadas: [{ nome: "x", caminho: "[motor-segredo" }] }));
+  x = calcular([], ruim);
+  afirmar(x.r.status === 2 && x.saida.includes("camadas[0].caminho") && !x.saida.includes("motor-segredo"), "regex inválida → código 2 com o caminho da chave e sem o texto");
+
+  console.log("gh e regras — falhas");
+  mundo({ projeto: projetoCom([item(1)]), prs: [prDoCard(1, ARQ_3)], falhas: [{ operacao: "PesoBusca", vezes: 99, stderr: "motor-segredo: boom" }] });
+  x = calcular();
+  afirmar(x.r.status === 2 && x.saida.includes("gh falhou") && !x.saida.includes("motor-segredo"), "falha do gh → código 2 sem o stderr");
+  x = calcular(["--detalhe"]);
+  afirmar(x.r.status === 2 && x.saida.includes("motor-segredo"), "com --detalhe o stderr do gh aparece");
+  mundo();
+  afirmar(rodar(["calcular", ...BASE.map((v) => (v === "org-z" ? "inexistente" : v))]).status === 2, "dono inexistente → código 2");
+  afirmar(rodar(["calcular", ...BASE.map((v) => (v === "7" ? "99" : v))]).status === 2, "Project inexistente → código 2");
+  mundo({ projeto: projetoCom([], CAMPOS.map((c) => (c.name === "Tipo" ? { ...c, dataType: "TEXT" } : c))) });
+  afirmar(calcular().r.status === 2, "bug.campo com tipo TEXT → código 2");
+  mundo({ projeto: projetoCom([], CAMPOS.filter((c) => c.name !== "Tipo")) });
+  afirmar(calcular().r.status === 2, "bug.campo ausente do Project → código 2");
+  x = rodar(["calcular", "--regras", join(raiz, "nao-existe.json"), ...BASE.slice(2)]);
+  afirmar(x.status === 2 && !x.stderr.includes("nao-existe"), "arquivo de regras ilegível → código 2");
+
+  console.log("argumentos");
+  const cod = (args) => rodar(args).status;
+  afirmar(cod(["calcular", ...BASE.map((v) => (v === "2026-11-02" ? "2026-02-30" : v))]) === 2, "data impossível → 2");
+  afirmar(cod(["calcular", ...BASE.map((v) => (v === "2026-11-08" ? "2026-11-01" : v))]) === 2, "--ate anterior a --desde → 2");
+  afirmar(cod(["calcular", ...BASE, "--criar-campos"]) === 2, "--criar-campos sem --gravar → 2");
+  afirmar(cod(["calcular", ...BASE, "--saida", "x.md"]) === 2, "--saida em calcular → 2");
+  afirmar(cod(["relatorio", ...BASE, "--detalhe"]) === 2, "--detalhe em relatorio → 2");
+  afirmar(cod(["calcular", ...BASE, "--gravar", "--gravar"]) === 2, "opção repetida → 2");
+  afirmar(cod(["calcular", ...BASE.slice(0, 7), "--ate"]) === 2, "opção sem valor → 2");
+  afirmar(cod(["calcular", ...BASE, "--nada"]) === 2, "opção desconhecida → 2");
+  afirmar(cod(["calcular", ...BASE.map((v) => (v === "7" ? "0" : v))]) === 2, "--project 0 → 2");
+  afirmar(cod(["calcular", "--regras", arqRegras]) === 2 && cod(["nada"]) === 2 && cod([]) === 2, "faltando opção ou subcomando desconhecido → 2");
+  afirmar(cod(["relatorio", ...BASE, "--formato", "xml"]) === 2, "--formato inválido → 2");
 } finally {
   rmSync(raiz, { recursive: true, force: true });
 }
