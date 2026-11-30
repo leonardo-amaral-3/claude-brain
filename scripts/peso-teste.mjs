@@ -6,7 +6,7 @@
 // Tudo inventado (`loja`, `motor-a`, `pessoa-alfa`). Nada fora de tmpdir().
 // Uso: node scripts/peso-teste.mjs
 // Sai 0 se todos os cenários passam, 1 se algum falha.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -67,7 +67,7 @@ const arqLog = join(pastaMundo, "gh-chamadas.log");
 // Zera log e contagem de falhas e grava o mundo (dono e Project padrão, mesclados com `extra`).
 function mundo(extra = {}) {
   rmSync(arqLog, { force: true });
-  rmSync(join(pastaMundo, "falhas-contagem.json"), { force: true });
+  for (const f of readdirSync(pastaMundo)) if (/^(falha|lat)-/.test(f)) rmSync(join(pastaMundo, f), { force: true });
   const base = {
     dono: { login: "org-z", tipo: "Organization" },
     projeto: { number: 7, id: "P_1", campos: [], itens: [] },
