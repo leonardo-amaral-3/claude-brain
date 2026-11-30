@@ -59,6 +59,12 @@ function soltarVaga() {
   else vagasUsadas--;
 }
 
+// Depois de um erro fatal: nenhuma chamada na fila do semáforo ou dormindo na repetição inicia `gh` novo.
+let abortado = false;
+export function abortar() {
+  abortado = true;
+}
+
 // Espera todo processo `gh` vivo sair: nenhum sobrevive ao motor (o `main` chama antes de `process.exit`).
 export async function drenar() {
   while (vivos.size > 0) await Promise.allSettled([...vivos]);
@@ -109,6 +115,11 @@ async function executar(args, nome, { parcial = false, mutacao = false } = {}) {
       if (ultimaEscrita > 0 && falta > 0) await dormir(falta);
     }
     await pedirVaga();
+    // Síncrono até o spawn: depois de `abortar()`, nenhum `gh` nasce e o `drenar()` que vem a seguir é completo.
+    if (abortado) {
+      soltarVaga();
+      throw new ErroDeUso("peso: abortado");
+    }
     let r;
     try {
       r = await rodarGh(args);
