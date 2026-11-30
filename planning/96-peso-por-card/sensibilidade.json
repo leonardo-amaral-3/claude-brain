@@ -1,0 +1,125 @@
+{
+  "rodadas": [
+    {
+      "data": "2026-11-30T11:09:27.709Z",
+      "sha256": "2becb7c17d0a29e189b5737d83760c7894a54691470c7d9d928440165956daa0",
+      "autor": {
+        "dado": "sim",
+        "faturamento": "nao",
+        "deploy": "nao",
+        "migration": "nao"
+      },
+      "cliente": "<CLAUDE_HOME>/hooks/jev.js",
+      "categorias": {
+        "dado": {
+          "motivos": [
+            "autor",
+            "confianca-baixa"
+          ],
+          "jev": {
+            "estado": "ok",
+            "resposta": "nao",
+            "confianca": 0.69
+          }
+        },
+        "faturamento": {
+          "motivos": [
+            "confianca-baixa"
+          ],
+          "jev": {
+            "estado": "ok",
+            "resposta": "nao",
+            "confianca": 0.87
+          }
+        },
+        "deploy": {
+          "motivos": [
+            "confianca-baixa"
+          ],
+          "jev": {
+            "estado": "ok",
+            "resposta": "nao",
+            "confianca": 0.61
+          }
+        },
+        "migration": {
+          "motivos": [
+            "confianca-baixa"
+          ],
+          "jev": {
+            "estado": "ok",
+            "resposta": "nao",
+            "confianca": 0.89
+          }
+        }
+      }
+    },
+    {
+      "data": "2026-11-30T11:14:40.223Z",
+      "sha256": "49f5ed1587814c7fcfee2670fb08774c5a6266da5f80a45ebcbe5a3bfb610406",
+      "autor": {
+        "dado": "sim",
+        "faturamento": "nao",
+        "deploy": "nao",
+        "migration": "nao"
+      },
+      "cliente": "<CLAUDE_HOME>/hooks/jev.js",
+      "categorias": {
+        "dado": {
+          "motivos": [
+            "autor",
+            "confianca-baixa"
+          ],
+          "jev": {
+            "estado": "ok",
+            "resposta": "nao",
+            "confianca": 0.6799999999999999
+          }
+        },
+        "faturamento": {
+          "motivos": [
+            "confianca-baixa"
+          ],
+          "jev": {
+            "estado": "ok",
+            "resposta": "nao",
+            "confianca": 0.88
+          }
+        },
+        "deploy": {
+          "motivos": [
+            "confianca-baixa"
+          ],
+          "jev": {
+            "estado": "ok",
+            "resposta": "nao",
+            "confianca": 0.6599999999999999
+          }
+        },
+        "migration": {
+          "motivos": [],
+          "jev": {
+            "estado": "ok",
+            "resposta": "nao",
+            "confianca": 0.9
+          }
+        }
+      }
+    }
+  ],
+  "uniao": {
+    "dado": [
+      "autor",
+      "confianca-baixa"
+    ],
+    "faturamento": [
+      "confianca-baixa"
+    ],
+    "deploy": [
+      "confianca-baixa"
+    ],
+    "migration": [
+      "confianca-baixa"
+    ]
+  }
+}
