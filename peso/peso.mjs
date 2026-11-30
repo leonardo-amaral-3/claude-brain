@@ -1,0 +1,323 @@
+#!/usr/bin/env node
+// Motor do peso por card (card #96): lê as PRs mergeadas de um dono, liga cada uma ao seu card, aplica a
+// régua (regua.mjs) e, com `--gravar`, escreve os números no Project. Tudo o que é rede está em github.mjs
+// (só `gh api`; o `gh` usa o GH_TOKEN do ambiente) e toda fórmula está em regua.mjs.
+//
+// Uso:
+//   node peso.mjs calcular  --regras <arq> --org <dono> --project <n> --desde <AAAA-MM-DD>
+//                           [--ate <AAAA-MM-DD>] [--gravar] [--criar-campos] [--so-entregue] [--detalhe]
+//   node peso.mjs relatorio --regras <arq> --org <dono> --project <n> --desde <AAAA-MM-DD>
+//                           [--ate <AAAA-MM-DD>] [--saida <arq>] [--formato md|json] [--so-entregue]
+//
+// Saída do `calcular`: uma linha JSON `{"contagens":{…}}` em stdout (com `--detalhe`, também `"detalhe"`);
+// em stderr, linhas `peso: …` só com contagens. Sem `--detalhe` nada leva login, título ou número de card/PR.
+// Código 0 quando terminou; 2 para argumento, arquivo de regras, `gh` ausente ou falhando, Project ou campo
+// que não serve; qualquer outro é falha do script.
+import { readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as gh from "./github.mjs";
+import {
+  ErroDeUso,
+  arquivosDaSpec,
+  cardDaPr,
+  carregarRegras,
+  dividirCredito,
+  pesoDe,
+  primeiraVersao,
+  semanaDe,
+  uniaoDeArquivos,
+} from "./regua.mjs";
+
+const ESCALA = [1, 2, 3, 5, 8];
+const MARCA_SPEC = "<!-- gm:spec -->";
+const CAMPOS_PESO = { peso: "Peso", previsto: "Peso previsto", entregue: "Peso entregue" };
+
+// --- argumentos ---------------------------------------------------------------------------------------
+
+const SUBCOMANDOS = {
+  calcular: {
+    valor: ["--regras", "--org", "--project", "--desde", "--ate"],
+    bandeira: ["--gravar", "--criar-campos", "--so-entregue", "--detalhe"],
+  },
+  relatorio: {
+    valor: ["--regras", "--org", "--project", "--desde", "--ate", "--saida", "--formato"],
+    bandeira: ["--so-entregue"],
+  },
+};
+const OBRIGATORIAS = ["--regras", "--org", "--project", "--desde"];
+
+function lerOpcoes(argv, { valor, bandeira }) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const nome = argv[i];
+    if (bandeira.includes(nome)) {
+      if (nome in out) throw new ErroDeUso(`peso: ${nome} repetido`);
+      out[nome] = true;
+    } else if (valor.includes(nome)) {
+      const v = argv[++i];
+      if (v === undefined || v.startsWith("--")) throw new ErroDeUso(`peso: ${nome} precisa de um valor`);
+      if (nome in out) throw new ErroDeUso(`peso: ${nome} repetido`);
+      out[nome] = v;
+    } else {
+      throw new ErroDeUso("peso: argumento inesperado para este subcomando");
+    }
+  }
+  const faltando = OBRIGATORIAS.filter((n) => !(n in out));
+  if (faltando.length > 0) throw new ErroDeUso(`peso: faltam: ${faltando.join(", ")}`);
+  return out;
+}
+
+function dataValida(nome, texto) {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(texto) ? new Date(`${texto}T00:00:00Z`) : null;
+  if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== texto) {
+    throw new ErroDeUso(`peso: ${nome} deve ser uma data AAAA-MM-DD válida`);
+  }
+  return texto;
+}
+
+export function lerArgumentos(argv) {
+  const [sub, ...resto] = argv;
+  if (!(sub in SUBCOMANDOS)) throw new ErroDeUso(`peso: subcomando desconhecido: ${sub ?? "(nenhum)"}. Uso: calcular | relatorio`);
+  const o = lerOpcoes(resto, SUBCOMANDOS[sub]);
+  if (!/^[1-9][0-9]*$/.test(o["--project"])) throw new ErroDeUso("peso: --project deve ser um inteiro maior que zero");
+  const desde = dataValida("--desde", o["--desde"]);
+  const ate = "--ate" in o ? dataValida("--ate", o["--ate"]) : new Date().toISOString().slice(0, 10);
+  if (ate < desde) throw new ErroDeUso("peso: --ate anterior a --desde");
+  if (o["--criar-campos"] && !o["--gravar"]) throw new ErroDeUso("peso: --criar-campos só vale com --gravar");
+  if (o["--so-entregue"] && o["--gravar"]) throw new ErroDeUso("peso: --so-entregue não pode ser usado com --gravar");
+  const formato = o["--formato"] ?? "md";
+  if (!["md", "json"].includes(formato)) throw new ErroDeUso("peso: --formato deve ser md ou json");
+  return {
+    subcomando: sub,
+    regras: o["--regras"],
+    org: o["--org"],
+    projeto: Number(o["--project"]),
+    desde,
+    ate,
+    gravar: Boolean(o["--gravar"]),
+    criarCampos: Boolean(o["--criar-campos"]),
+    soEntregue: Boolean(o["--so-entregue"]),
+    detalhe: Boolean(o["--detalhe"]),
+    saida: o["--saida"] ?? null,
+    formato,
+  };
+}
+
+// --- filtros de PR ------------------------------------------------------------------------------------
+
+export function passaNosFiltros(pr, regras) {
+  const { bases, ignorarHead, ignorarBots } = regras.prs;
+  if (bases && !bases.includes(pr.baseRefName)) return false;
+  if (ignorarHead.some((re) => re.test(pr.headRefName ?? ""))) return false;
+  if (ignorarBots && (pr.autorTipo === "Bot" || pr.autor.endsWith("[bot]"))) return false;
+  return true;
+}
+
+// --- Project e campos ---------------------------------------------------------------------------------
+
+function lerProjeto(o, regras) {
+  const tipo = gh.dono(o.org);
+  const projeto = gh.projeto(o.org, tipo, o.projeto);
+  const campos = new Map(projeto.campos.map((c) => [c.name, c]));
+  for (const nome of Object.values(CAMPOS_PESO)) {
+    const c = campos.get(nome);
+    if (c && c.dataType !== "NUMBER") throw new ErroDeUso("peso: campo de peso com tipo diferente de NUMBER");
+  }
+  const campoBug = campos.get(regras.bug.campo);
+  if (!campoBug) throw new ErroDeUso("peso: campo de tipo de bug (bug.campo) não encontrado no Project");
+  if (campoBug.dataType !== "SINGLE_SELECT") throw new ErroDeUso("peso: campo de tipo de bug (bug.campo) não é SINGLE_SELECT");
+  const faltam = Object.values(CAMPOS_PESO).filter((n) => !campos.has(n));
+  if (o.gravar && faltam.length > 0 && !o.criarCampos) throw new ErroDeUso(`peso: faltam campos: ${faltam.join(", ")}`);
+  return { tipo, projeto, campos, faltam };
+}
+
+// --- previsto -----------------------------------------------------------------------------------------
+
+const chavePr = (pr) => `${pr.owner}/${pr.repo}#${pr.number}`.toLowerCase();
+
+// Previsto pela primeira versão do `gm:spec` do card. `{ valor, origem }`: `origem` "comentario" quando saiu
+// do comentário, "gravado" quando vale o que já estava em Peso previsto, "nenhuma" quando é indeterminado.
+function preverCard(card, item, regras, c) {
+  const alvo = gh
+    .comentarios(card.owner, card.repo, card.numero)
+    .filter((x) => (x.body ?? "").startsWith(MARCA_SPEC))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0];
+  let motivo = null;
+  if (!alvo) motivo = "semSpec";
+  else {
+    const edicoes = alvo.lastEditedAt ? gh.edicoes(alvo.id) : null;
+    const texto = primeiraVersao({ ...alvo, edicoes });
+    if (texto === null) motivo = "semHistorico";
+    else {
+      const arquivos = arquivosDaSpec(texto, card.repo);
+      if (arquivos.length === 0) motivo = "specSemArquivos";
+      else return { valor: pesoDe(arquivos, regras).peso, origem: "comentario" };
+    }
+  }
+  c[motivo]++;
+  const gravado = item.previsto;
+  if (gravado === null) return { valor: null, origem: "nenhuma" };
+  if (!ESCALA.includes(gravado)) {
+    c.previstoInvalido++;
+    return { valor: null, origem: "nenhuma" };
+  }
+  return { valor: gravado, origem: "gravado" };
+}
+
+// --- apuração (o que `calcular` e `relatorio` dividem) -----------------------------------------------
+
+// Devolve `{ contagens, cards, projeto, campos, faltam }`. `cards`: `[{ chave, owner, repo, numero, avulso,
+// item, prs, entregue, previsto, origemPrevisto, peso, partes:[{pr, autor, parte, semana}] }]`.
+export function apurar(o, regras) {
+  const c = {
+    prs: 0, prsDescartadas: 0, cards: 0, cardsAvulsos: 0, noProject: 0, foraDoProject: 0, prsAnteriores: 0,
+    semSpec: 0, semHistorico: 0, specSemArquivos: 0, previstoInvalido: 0, previstoDivergente: 0,
+    bugs: 0, prsComBugRecente: 0, blameIndisponivel: 0, camposCriados: 0, gravados: 0, iguais: 0, gravar: o.gravar,
+  };
+  const { tipo, projeto, campos, faltam } = lerProjeto(o, regras);
+  const itens = new Map(gh.itens(projeto.id, regras.bug.campo).map((i) => [i.card, i]));
+
+  const busca = gh.buscarPrs({ dono: o.org, tipo, desde: o.desde, ate: o.ate });
+  const prs = busca.prs.filter((p) => passaNosFiltros(p, regras));
+  c.prs = prs.length;
+  c.prsDescartadas = busca.prs.length - prs.length;
+  console.error(`peso: ${busca.prs.length} PRs em ${busca.janelas} janelas`);
+
+  const porCard = new Map();
+  for (const p of prs) {
+    const lig = cardDaPr(p, o.org);
+    if (!porCard.has(lig.chave)) porCard.set(lig.chave, { ...lig, prs: [] });
+    porCard.get(lig.chave).prs.push(p);
+  }
+
+  const desdeMs = Date.parse(`${o.desde}T00:00:00Z`);
+  const cards = [];
+  for (const card of porCard.values()) {
+    card.item = card.avulso ? null : (itens.get(card.chave) ?? null);
+    if (card.avulso) c.cardsAvulsos++;
+    else {
+      c.cards++;
+      if (card.item) c.noProject++;
+      else c.foraDoProject++;
+    }
+
+    if (card.item) {
+      // PRs anteriores a `desde` que citam o card entram no entregue e no crédito.
+      const vistas = new Set(card.prs.map(chavePr));
+      for (const ref of gh.referencias(card.owner, card.repo, card.numero)) {
+        if (!(Date.parse(ref.mergedAt) < desdeMs) || vistas.has(chavePr(ref))) continue;
+        if (!passaNosFiltros(ref, regras) || cardDaPr(ref, o.org).chave !== card.chave) continue;
+        vistas.add(chavePr(ref));
+        card.prs.push(ref);
+        c.prsAnteriores++;
+      }
+    }
+
+    card.entregue = pesoDe(uniaoDeArquivos(card.prs.flatMap((p) => p.arquivos)), regras).peso;
+    const previsto = card.item && !o.soEntregue ? preverCard(card, card.item, regras, c) : { valor: null, origem: "nenhuma" };
+    card.previsto = previsto.valor;
+    card.origemPrevisto = previsto.origem;
+    card.peso = card.previsto === null ? card.entregue : Math.min(card.previsto, card.entregue);
+    if (card.item && !o.soEntregue && (card.item.tipo ?? "").toLowerCase().includes(regras.bug.opcao.toLowerCase())) c.bugs++;
+    card.partes = dividirCredito(card.peso, card.prs, regras).map(({ pr, parte }) => ({
+      pr,
+      autor: pr.autor,
+      parte,
+      semana: semanaDe(pr.mergedAt),
+    }));
+    cards.push(card);
+  }
+  return { contagens: c, cards, projeto, campos, faltam };
+}
+
+// --- calcular -----------------------------------------------------------------------------------------
+
+function gravarNoProject(o, apuracao) {
+  const { contagens: c, cards, projeto, campos, faltam } = apuracao;
+  const escritas = [];
+  for (const card of cards) {
+    const item = card.item;
+    if (!item) continue;
+    const quer = [
+      ["peso", card.peso, item.peso],
+      ["entregue", card.entregue, item.entregue],
+    ];
+    if (card.origemPrevisto === "comentario") {
+      if (item.previsto === null) quer.push(["previsto", card.previsto, null]);
+      else if (item.previsto !== card.previsto) c.previstoDivergente++;
+      else c.iguais++;
+    }
+    for (const [campo, novo, atual] of quer) {
+      if (atual === novo) c.iguais++;
+      else escritas.push({ item: item.id, campo: CAMPOS_PESO[campo], valor: novo });
+    }
+  }
+  if (!o.gravar) return;
+  for (const nome of faltam) {
+    campos.set(nome, gh.criarCampo(projeto.id, nome));
+    c.camposCriados++;
+  }
+  for (const e of escritas) {
+    gh.gravar(projeto.id, e.item, campos.get(e.campo).id, e.valor);
+    c.gravados++;
+  }
+  console.error(`peso: ${c.camposCriados} campos criados, ${c.gravados} gravações`);
+}
+
+function calcular(o, regras) {
+  const apuracao = apurar(o, regras);
+  gravarNoProject(o, apuracao);
+  const saida = { contagens: apuracao.contagens };
+  if (o.detalhe) {
+    saida.detalhe = apuracao.cards.map((card) => ({
+      card: card.chave,
+      previsto: card.previsto,
+      entregue: card.entregue,
+      peso: card.peso,
+      prs: card.partes.map((p) => ({ pr: chavePr(p.pr), autor: p.autor, parte: p.parte })),
+    }));
+  }
+  return JSON.stringify(saida) + "\n";
+}
+
+// O `relatorio` é preenchido pela task 5 do card #96; a apuração acima já é a dele.
+function relatorio() {
+  throw new ErroDeUso("peso: o subcomando relatorio ainda não foi implementado");
+}
+
+// --- main ---------------------------------------------------------------------------------------------
+
+function lerRegras(caminho) {
+  let texto;
+  try {
+    texto = readFileSync(caminho, "utf8");
+  } catch {
+    throw new ErroDeUso("regras: arquivo ilegível");
+  }
+  return carregarRegras(texto);
+}
+
+function main() {
+  let saida;
+  try {
+    const o = lerArgumentos(process.argv.slice(2));
+    gh.definirDetalhe(o.detalhe);
+    const regras = lerRegras(o.regras);
+    saida = o.subcomando === "calcular" ? calcular(o, regras) : relatorio(o, regras);
+  } catch (erro) {
+    if (!(erro instanceof ErroDeUso)) throw erro;
+    process.stderr.write(`${erro.message}\n`, () => process.exit(2));
+    return;
+  }
+  process.stdout.write(saida, () => process.exit(0));
+}
+
+function ehPontoDeEntrada() {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (ehPontoDeEntrada()) main();
