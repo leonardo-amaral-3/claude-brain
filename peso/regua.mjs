@@ -12,7 +12,7 @@ export class ErroDeUso extends Error {
   codigo = 2;
 }
 
-const CHAVES_DO_TOPO = ["versao", "ignorar", "prs", "bug", "camadas", "regraDeNegocio", "migracao", "leituraDeDado", "risco"];
+const CHAVES_DO_TOPO = ["versao", "ignorar", "prs", "bug", "camadas", "regraDeNegocio", "migracao", "leituraDeDado", "risco", "repoDosCards"];
 
 // --- arquivo de regras -----------------------------------------------------------------------------
 
@@ -63,6 +63,21 @@ function listaDeCasadores(valor, caminho) {
   return valor.map((v, i) => casador(v, `${caminho}[${i}]`));
 }
 
+// `repoDosCards`: repo da PR (minúsculas) → repo dos cards. A mensagem não cita chave nem valor: são nomes de repo.
+function mapaDeRepos(valor) {
+  const falha = () => new ErroDeUso("regras: repoDosCards: deve ser objeto de nome de repo para nome de repo");
+  if (valor === undefined) return new Map();
+  if (valor === null || typeof valor !== "object" || Array.isArray(valor)) throw falha();
+  const mapa = new Map();
+  for (const [de, para] of Object.entries(valor)) {
+    if (!/^[\w.-]+$/.test(de) || typeof para !== "string" || !/^[\w.-]+$/.test(para)) throw falha();
+    const chave = de.toLowerCase();
+    if (mapa.has(chave)) throw falha();
+    mapa.set(chave, para);
+  }
+  return mapa;
+}
+
 export function carregarRegras(texto) {
   let bruto;
   try {
@@ -108,6 +123,7 @@ export function carregarRegras(texto) {
     migracao: listaDeCasadores(obrigatoria(r, "migracao"), "migracao"),
     leituraDeDado: listaDeCasadores(obrigatoria(r, "leituraDeDado"), "leituraDeDado"),
     risco: listaDeCasadores(obrigatoria(r, "risco"), "risco"),
+    repoDosCards: mapaDeRepos(r.repoDosCards),
   };
 }
 
@@ -300,25 +316,50 @@ export function linhasAntigas(patch) {
 const REGEX_CARD = /\bcard\b\W{0,4}(?:https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)|(?:([\w.-]+)\/)?([\w.-]+)?#(\d+))/i;
 
 // `pr`: `{ number, body, headRefName, repo, owner }` (ou `repository{name owner{login}}` do GraphQL);
-// `dono` é o dono usado quando a PR não o traz. Devolve `{ chave, avulso, owner, repo, numero }`.
-export function cardDaPr(pr, dono) {
+// `dono` é o dono usado quando a PR não o traz. `repoDosCards` (repo da PR em minúsculas → repo dos cards)
+// vale para `#n` sem repo e para o número da branch; card citado com repo explícito nunca é reescrito.
+// Devolve `{ chave, avulso, owner, repo, numero, traduzido }`.
+export function cardDaPr(pr, dono, repoDosCards = new Map()) {
   const repoDaPr = pr.repo ?? pr.repository?.name;
   const donoDaPr = pr.owner ?? pr.repository?.owner?.login ?? dono;
-  const ligar = (owner, repo, numero) => ({
+  const repoDoCard = repoDosCards.get(String(repoDaPr).toLowerCase()) ?? repoDaPr;
+  const traduzido = String(repoDoCard).toLowerCase() !== String(repoDaPr).toLowerCase();
+  const ligar = (owner, repo, numero, trad = false) => ({
     chave: `${owner}/${repo}#${numero}`.toLowerCase(),
     avulso: false,
     owner,
     repo,
     numero: Number(numero),
+    traduzido: trad,
   });
   const m = REGEX_CARD.exec(pr.body ?? "");
   if (m) {
     if (m[3]) return ligar(m[1], m[2], m[3]);
-    return ligar(m[4] ?? donoDaPr, m[5] ?? repoDaPr, m[6]);
+    if (m[5]) return ligar(m[4] ?? donoDaPr, m[5], m[6]);
+    return ligar(m[4] ?? donoDaPr, repoDoCard, m[6], traduzido);
   }
   const b = /^[a-z]+\/(\d+)/i.exec(pr.headRefName ?? "");
-  if (b) return ligar(donoDaPr, repoDaPr, b[1]);
-  return { chave: `${donoDaPr}/${repoDaPr}!pr${pr.number}`.toLowerCase(), avulso: true, owner: donoDaPr, repo: repoDaPr, numero: pr.number };
+  if (b) return ligar(donoDaPr, repoDoCard, b[1], traduzido);
+  return { chave: `${donoDaPr}/${repoDaPr}!pr${pr.number}`.toLowerCase(), avulso: true, owner: donoDaPr, repo: repoDaPr, numero: pr.number, traduzido: false };
+}
+
+// Card que o comentário `gm:spec-ref` aponta (link de issue, depois `#n`), para ler o `gm:spec` de lá.
+// `card`: `{ owner, repo, numero }`, o dono do comentário; completa dono e repo da referência curta (sem
+// `repoDosCards`: o comentário mora na issue). Devolve `{ owner, repo, numero, chave }` ou `null` (nada achado
+// ou o próprio card).
+export function refDaSpec(corpo, card) {
+  const ligar = (owner, repo, numero) => ({ owner, repo, numero: Number(numero), chave: `${owner}/${repo}#${numero}`.toLowerCase() });
+  const texto = corpo ?? "";
+  const link = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)/.exec(texto);
+  let achado = null;
+  if (link) {
+    achado = ligar(link[1], link[2], link[3]);
+  } else {
+    const curta = /(?:([\w.-]+)\/)?([\w.-]+)?#(\d+)\b/.exec(texto);
+    if (curta) achado = ligar(curta[1] ?? card.owner, curta[2] ?? card.repo, curta[3]);
+  }
+  if (!achado) return null;
+  return achado.chave === `${card.owner}/${card.repo}#${card.numero}`.toLowerCase() ? null : achado;
 }
 
 // Parte de cada PR do card: `oficial × k / Σk`, com `k = soma das dimensões da PR + 1`.
