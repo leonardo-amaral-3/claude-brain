@@ -22,6 +22,7 @@ import {
   linhasAntigas,
   pesoDe,
   primeiraVersao,
+  refDaSpec,
   semanaDe,
 } from "../peso/regua.mjs";
 import * as gh from "../peso/github.mjs";
@@ -207,6 +208,49 @@ try {
   afirmar(avulsa.avulso && avulsa.chave === "org-z/loja!pr5", "sem corpo nem branch numerada → avulso `dono/repo!prN`");
   afirmar(cardDaPr({ number: 1, body: "Card: #3", repository: { name: "Loja", owner: { login: "Org-Z" } } }, "d").chave === "org-z/loja#3", "aceita `repository{name owner{login}}` do GraphQL");
 
+  const mexe = (fn) => JSON.stringify(fn(JSON.parse(exemploTexto)));
+
+  console.log("card entre repos — cardDaPr");
+  const mapa = new Map([["satelite-a", "loja"]]);
+  const sat = (body, headRefName = "x") => ({ number: 5, body, headRefName, repo: "satelite-a", owner: "org-z" });
+  const ent = (p, m = mapa) => cardDaPr(p, "d", m);
+  afirmar(ent(sat("Card: #7")).chave === "org-z/loja#7" && ent(sat("Card: #7")).traduzido === true, "`Card: #7` de satelite-a → org-z/loja#7, traduzido");
+  afirmar(ent(sat("**Card:** #7")).chave === "org-z/loja#7", "`**Card:** #7` também");
+  afirmar(ent(sat("sem card", "fix/7-x")).chave === "org-z/loja#7" && ent(sat("sem card", "fix/7-x")).traduzido, "branch `fix/7-x` → org-z/loja#7");
+  afirmar(["Card: satelite-a#7", "Card: org-z/satelite-a#7", "Card: https://github.com/org-z/satelite-a/issues/7"].every((b) => ent(sat(b)).chave === "org-z/satelite-a#7" && ent(sat(b)).traduzido === false), "repo explícito (curto, dono/repo, link) nunca é reescrito");
+  afirmar(cardDaPr({ ...sat("Card: #7"), repo: "motor-a" }, "d", mapa).chave === "org-z/motor-a#7" && !cardDaPr({ ...sat("Card: #7"), repo: "motor-a" }, "d", mapa).traduzido, "repo sem entrada continua com o repo da PR");
+  afirmar(ent(sat("sem nada", "ajuste")).chave === "org-z/satelite-a!pr5" && ent(sat("sem nada", "ajuste")).traduzido === false, "avulsa continua com o repo da PR");
+  afirmar(cardDaPr(sat("Card: #7"), "d").chave === "org-z/satelite-a#7", "sem o terceiro argumento → comportamento de hoje");
+  afirmar(ent(sat("Card: #7"), new Map([["satelite-a", "satelite-a"]])).traduzido === false, "mapa identidade liga igual e não traduz");
+  afirmar(cardDaPr({ number: 1, body: "Card: #3", repository: { name: "Satelite-A", owner: { login: "Org-Z" } } }, "d", mapa).chave === "org-z/loja#3", "repo da PR em maiúsculas casa com a chave do mapa");
+
+  console.log("regras — repoDosCards");
+  const com = (v) => carregarRegras(mexe((r) => ({ ...r, repoDosCards: v })));
+  afirmar(carregarRegras(mexe((r) => ({ ...r, repoDosCards: undefined }))).repoDosCards.size === 0, "ausente → Map vazio");
+  const mapaCarregado = com({ "Satelite-A": "Loja" }).repoDosCards;
+  afirmar(mapaCarregado instanceof Map && mapaCarregado.get("satelite-a") === "Loja", "chave em minúsculas, valor como veio");
+  afirmar(carregarRegras(exemploTexto).repoDosCards.get("satelite-a") === "loja", "o exemplo declara a chave");
+  const msg = "regras: repoDosCards:";
+  erroDeUso(() => com(["segredo-x"]), msg, ["segredo-x"], "lista");
+  erroDeUso(() => com(null), msg, [], "null");
+  erroDeUso(() => com({ "segredo-x": 3 }), msg, ["segredo-x"], "valor número");
+  erroDeUso(() => com({ "segredo x": "loja" }), msg, ["segredo"], "nome com espaço na chave");
+  erroDeUso(() => com({ a: "segredo x" }), msg, ["segredo"], "nome com espaço no valor");
+  erroDeUso(() => com({ "Satelite-A": "loja", "satelite-a": "loja" }), msg, ["satelite"], "chaves que só diferem em caixa");
+  afirmar(cardDaPr(sat("Card: #7"), "d", com({ loja: "loja" }).repoDosCards).traduzido === false, "mapa identidade carregado não traduz");
+
+  console.log("refDaSpec");
+  const dono = { owner: "org-z", repo: "loja", numero: 79 };
+  const refLink = refDaSpec("<!-- gm:spec-ref -->\n**Spec:** https://github.com/org-z/loja/issues/30#issuecomment-1 (#78)", dono);
+  afirmar(refLink?.chave === "org-z/loja#30" && refLink.numero === 30, "link com #issuecomment → o card do link (vence o #n)");
+  afirmar(refDaSpec("Spec: #30", dono)?.chave === "org-z/loja#30", "`#30` → mesmo dono e repo");
+  const outro = refDaSpec("Spec: outro#30", dono);
+  afirmar(outro?.chave === "org-z/outro#30" && outro.repo === "outro", "`outro#30` → repo `outro`");
+  afirmar(refDaSpec("Spec: Org-Y/Outro#30", dono)?.chave === "org-y/outro#30", "`dono/repo#30`");
+  afirmar(refDaSpec("https://github.com/org-z/loja/issues/79#issuecomment-2", dono) === null, "link para o próprio card → null");
+  afirmar(refDaSpec("Spec: #79", dono) === null, "`#79` do próprio card → null");
+  afirmar(refDaSpec("sem referência", dono) === null && refDaSpec("", dono) === null, "sem referência → null");
+
   console.log("semanaDe");
   afirmar(semanaDe("2026-11-30T10:00:00Z") === "2026-11-30", "segunda → ela mesma");
   afirmar(semanaDe("2026-11-29T23:59:59Z") === "2026-11-23", "domingo → segunda anterior");
@@ -214,7 +258,6 @@ try {
   afirmar(semanaDe("2026-12-01T00:00:00Z") === "2026-11-30", "terça 00:00Z");
 
   console.log("regras — erros");
-  const mexe = (fn) => JSON.stringify(fn(JSON.parse(exemploTexto)));
   erroDeUso(() => carregarRegras('{"motor-segredo"'), "JSON inválido", ["motor-segredo"], "JSON quebrado não ecoa o trecho");
   erroDeUso(() => carregarRegras(mexe((r) => ({ ...r, camadas: [{ nome: "x", caminho: "[motor-segredo" }] }))), "camadas[0].caminho", ["motor-segredo"], "regex inválida cita o caminho da chave, não o valor");
   erroDeUso(() => carregarRegras(mexe((r) => ({ ...r, ignorar: ["ok", "(segredo"] }))), "ignorar[1]", ["segredo"], "regex inválida em lista cita o índice");
