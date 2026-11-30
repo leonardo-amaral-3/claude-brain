@@ -430,10 +430,11 @@ try {
   mundo({ projeto: projetoCom([item(1, {}, { tipo: "Bug" })]), prs: [prDoCard(1, ARQ_5)], comentarios: { "org-z/loja#1": [comentario(SPEC_2)] } });
   x = calcular(["--so-entregue", "--detalhe"]);
   afirmar(x.r.status === 0 && x.detalhe[0].peso === deArq(ARQ_5).peso && x.detalhe[0].previsto === null && x.c.bugs === 0 && x.c.semSpec === 0, "Peso = entregue com previsto menor; bug não conta");
+  afirmar(chamadas("Compare").length === 0 && chamadas("PesoBlame").length === 0, "--so-entregue: nenhum compare nem blame (sem desconto de bug)");
   x = calcular(["--so-entregue", "--gravar"]);
   afirmar(x.r.status === 2 && chamadas("PesoGravar").length === 0, "--so-entregue com --gravar → código 2");
   x = calcular(["--detalhe"]);
-  afirmar(x.c.bugs === 1 && x.c.prsComBugRecente === 0 && x.c.blameIndisponivel === 0, "card bug conta em `bugs` (sem desconto nesta task)");
+  afirmar(x.c.bugs === 1 && x.c.prsComBugRecente === 0 && x.c.blameIndisponivel === 1 && x.detalhe[0].peso === 2, "card bug sem compare no mundo: blameIndisponivel 1 e parte normal");
 
   console.log("R10 — campos");
   const semEntregue = CAMPOS.filter((c) => c.name !== "Peso entregue");
@@ -497,6 +498,114 @@ try {
   afirmar(rel.status === 0 && pessoa("pessoa-alfa").peso === 2 && pessoa("pessoa-beta").peso === 1, `soma 3 e soma 1, oficial 3 → partes 2 e 1 (${rel.stdout.trim()})`);
   afirmar(igual(j.semanas, ["2026-11-02"]) && pessoa("pessoa-alfa").semanas["2026-11-02"].peso === 2 && pessoa("pessoa-alfa").prs === 1, "json: semana, PRs e peso por semana");
   afirmar(chamadas("PesoGravar").length === 0, "relatorio não grava no Project");
+
+  console.log("R6 — desconto de bug em código recente");
+  const origem = (n, mergedAt, autor, extra = {}) => ({
+    number: n, body: "Card: #20", mergedAt, baseRefName: "dev", headRefName: "feat/20-x",
+    author: autor === null ? null : { login: autor, __typename: "User" },
+    repository: { name: "loja", owner: { login: "org-z" } }, ...extra,
+  });
+  const faixa = (ini, fim, ...prs) => ({ startingLine: ini, endingLine: fim, commit: { associatedPullRequests: { nodes: prs } } });
+  const PATCH_1 = "@@ -10,3 +10,3 @@\n x\n-a\n+b\n y"; // linha antiga 11
+  const PATCH_2 = "@@ -10,1 +10,1 @@\n-a\n+b\n@@ -30,1 +30,1 @@\n-c\n+d"; // linhas antigas 10 e 30
+  const CONSERTO = { number: 300, baseRefOid: "cb1", headRefOid: "ch1" };
+  const cmpDe = (...files) => ({ "org-z/loja:cb1...ch1": { merge_base_commit: { sha: "mm1" }, files } });
+  const mod = (filename, patch, extra = {}) => ({ filename, status: "modified", patch, ...extra });
+  const bugMundo = ({ patch = PATCH_1, faixas, autor = "pessoa-alfa", compare, itemExtra = { tipo: "Bug" }, prs = [] }) =>
+    mundo({
+      projeto: projetoCom([item(50, {}, itemExtra)]),
+      prs: [prDoCard(50, ARQ_3, { ...CONSERTO, author: autor }), ...prs],
+      compare: compare ?? cmpDe(mod("web/a.js", patch)),
+      blame: faixas ? { "org-z/loja@mm1:web/a.js": faixas } : {},
+    });
+  const pesos = () => {
+    const j = JSON.parse(relatorio(["--formato", "json"]).stdout);
+    return Object.fromEntries(j.pessoas.map((p) => [p.login, { peso: p.peso, prs: p.prs }]));
+  };
+
+  // 14 dias entre os merges: o conserto rende 0 a quem o faz se for o autor da linha, e desconta o autor.
+  bugMundo({ faixas: [faixa(1, 20, origem(200, "2026-10-20T10:00:00Z", "pessoa-beta"))] });
+  x = calcular(["--detalhe"]);
+  let pp = pesos();
+  afirmar(x.c.bugs === 1 && x.c.prsComBugRecente === 1 && x.c.blameIndisponivel === 0, "bug sobre linha de 14 dias: prsComBugRecente 1");
+  afirmar(pp["pessoa-alfa"].peso === 3 && pp["pessoa-beta"].peso === -3 && pp["pessoa-beta"].prs === 0, "quem conserta fica com a parte normal; o autor da linha recebe -3 e 0 PRs");
+  afirmar(x.detalhe[0].peso === 3, "Peso do card não muda com o desconto");
+  x = calcular(["--gravar"]);
+  afirmar(valores("I_50").Peso === 3 && valores("I_50")["Peso entregue"] === 3, "Peso e Peso entregue gravados sem desconto");
+  const compareRef = chamadas("PesoBlame").length;
+  x = calcular(["--so-entregue", "--detalhe"]);
+  afirmar(chamadas("PesoBlame").length === compareRef && x.c.prsComBugRecente === 0 && x.c.bugs === 0, "--so-entregue não consulta o blame nem desconta");
+
+  // O próprio autor do conserto é o autor da linha: a parte dele vira 0 e o desconto dele também vale (-3).
+  bugMundo({ autor: "pessoa-beta", faixas: [faixa(1, 20, origem(200, "2026-10-20T10:00:00Z", "pessoa-beta"))] });
+  pp = pesos();
+  afirmar(pp["pessoa-beta"].peso === -3 && pp["pessoa-beta"].prs === 1 && Object.keys(pp).length === 1, "autor do conserto é autor da linha → parte 0 e desconto -3, 1 PR");
+
+  // Bug em código com mais de 30 dias: parte normal e ninguém descontado.
+  bugMundo({ faixas: [faixa(1, 20, origem(200, "2026-09-01T10:00:00Z", "pessoa-beta"))] });
+  x = calcular();
+  pp = pesos();
+  afirmar(x.c.prsComBugRecente === 0 && pp["pessoa-alfa"].peso === 3 && pp["pessoa-beta"] === undefined, "bug em código antigo rende peso normal e não desconta");
+
+  // Divisão proporcional às linhas de cada autor de origem.
+  bugMundo({
+    patch: PATCH_2,
+    faixas: [faixa(1, 20, origem(200, "2026-10-20T10:00:00Z", "pessoa-beta")), faixa(21, 40, origem(201, "2026-10-25T10:00:00Z", "pessoa-gama"))],
+  });
+  pp = pesos();
+  afirmar(pp["pessoa-alfa"].peso === 3 && pp["pessoa-beta"].peso === -1.5 && pp["pessoa-gama"].peso === -1.5, "uma linha de cada → -1,5 para cada autor");
+  bugMundo({
+    patch: "@@ -10,3 +10,3 @@\n-a\n-b\n-c\n+d\n+e\n+f",
+    faixas: [faixa(1, 10, origem(200, "2026-10-20T10:00:00Z", "pessoa-beta")), faixa(11, 40, origem(201, "2026-10-25T10:00:00Z", "pessoa-gama"))],
+  });
+  pp = pesos();
+  afirmar(pp["pessoa-beta"].peso === -1 && pp["pessoa-gama"].peso === -2, "1 linha contra 2 → -1 e -2");
+
+  console.log("R6 (bordas) — janela, origem e falhas");
+  const em = (mergedAt, extra = {}) => bugMundo({ faixas: [faixa(1, 20, origem(200, mergedAt, "pessoa-beta", extra))] });
+  em("2026-10-04T10:00:00Z"); // exatamente 30 dias antes do merge do conserto
+  afirmar(calcular().c.prsComBugRecente === 0, "exatamente 30 dias → não é recente");
+  em("2026-10-04T10:00:01Z");
+  afirmar(calcular().c.prsComBugRecente === 1, "30 dias menos 1 s → recente");
+  em("2026-11-04T10:00:00Z");
+  afirmar(calcular().c.prsComBugRecente === 0, "origem mergeada depois do conserto → não é recente");
+  em("2026-10-20T10:00:00Z", { body: "Card: #50" });
+  afirmar(calcular().c.prsComBugRecente === 0, "linha entregue pelo próprio card não é origem");
+  em("2026-10-20T10:00:00Z", { baseRefName: "outra" });
+  afirmar(calcular().c.prsComBugRecente === 0, "PR de origem que não passa nos filtros de prs não conta");
+  em(null);
+  afirmar(calcular().c.prsComBugRecente === 0, "PR associada sem mergedAt não conta");
+  bugMundo({ faixas: [faixa(1, 20, origem(200, "2026-10-25T10:00:00Z", "pessoa-gama"), origem(199, "2026-10-20T10:00:00Z", "pessoa-beta"))] });
+  pp = pesos();
+  afirmar(pp["pessoa-beta"].peso === -3 && pp["pessoa-gama"] === undefined, "entre várias PRs associadas vale a de mergedAt mais antigo");
+  bugMundo({ faixas: [faixa(1, 20, origem(200, "2026-10-20T10:00:00Z", null))] });
+  afirmar(pesos().ghost?.peso === -3, "autor de origem nulo → ghost");
+  bugMundo({ faixas: [faixa(50, 90, origem(200, "2026-10-20T10:00:00Z", "pessoa-beta"))] });
+  afirmar(calcular().c.prsComBugRecente === 0, "linha apagada fora de qualquer faixa recente → sem desconto");
+
+  bugMundo({ compare: cmpDe(mod("docs/x.js", PATCH_1), mod("web/a.js", PATCH_1, { status: "added" }), { filename: "web/a.js", status: "modified" }), faixas: [] });
+  x = calcular();
+  afirmar(x.c.prsComBugRecente === 0 && x.c.blameIndisponivel === 0 && chamadas("PesoBlame").length === 0, "arquivo ignorado, adicionado ou sem patch não vai ao blame");
+  bugMundo({ compare: cmpDe(mod("web/novo.js", PATCH_1, { previous_filename: "web/a.js", status: "renamed" })), faixas: [faixa(1, 20, origem(200, "2026-10-20T10:00:00Z", "pessoa-beta"))] });
+  afirmar(calcular().c.prsComBugRecente === 1 && chamadas("PesoBlame")[0].variaveis.caminho === "web/a.js", "arquivo renomeado vai ao blame pelo caminho antigo");
+
+  bugMundo({ compare: {}, faixas: [] });
+  x = calcular();
+  pp = pesos();
+  afirmar(x.r.status === 0 && x.c.blameIndisponivel === 1 && pp["pessoa-alfa"].peso === 3, "compare que falha → parte normal e blameIndisponivel 1 (não é código 2)");
+  bugMundo({ faixas: null });
+  x = calcular();
+  afirmar(x.r.status === 0 && x.c.blameIndisponivel === 1 && x.c.prsComBugRecente === 0, "blame que falha → blameIndisponivel 1 e parte normal");
+
+  bugMundo({ faixas: [faixa(1, 20, origem(200, "2026-10-20T10:00:00Z", "pessoa-beta"))], itemExtra: { tipo: "Melhoria" } });
+  x = calcular();
+  afirmar(x.c.bugs === 0 && chamadas("Compare").length === 0 && pesos()["pessoa-beta"] === undefined, "card que não é bug não consulta compare nem desconta");
+  bugMundo({ faixas: [faixa(1, 20, origem(200, "2026-10-20T10:00:00Z", "pessoa-beta"))] });
+  calcular();
+  afirmar(!/pessoa-|loja|\b50\b/.test(calcular().saida), "o desconto não põe login, repo nem número nos logs");
+  calcular(["--gravar"]);
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 0 && x.c.gravados === 0 && x.c.prsComBugRecente === 1, "bug recente com --gravar é idempotente");
 
   console.log("R7 — relatorio em md, semanas e média");
   mundo({
