@@ -12,5 +12,6 @@
   "regraDeNegocio": [{ "repos": ["motor-a"], "exceto": "(^|/)utils/" }, { "caminho": "regras?/", "exceto": "^web/" }],
   "migracao": [{ "caminho": "(^|/)db/migrations/" }],
   "leituraDeDado": [{ "caminho": "^api/.*(consulta|repositorio)" }],
-  "risco": [{ "repos": ["motor-a"] }, { "caminho": "^api/.*pagamento" }]
+  "risco": [{ "repos": ["motor-a"] }, { "caminho": "^api/.*pagamento" }],
+  "repoDosCards": { "satelite-a": "loja" }
 }

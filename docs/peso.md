@@ -35,8 +35,10 @@ GH_TOKEN=<token da App> node peso/peso.mjs calcular --regras regras.json --org <
 ```
 node peso/peso.mjs calcular  --regras <arq> --org <dono> --project <n> --desde <AAAA-MM-DD>
                              [--ate <AAAA-MM-DD>] [--gravar] [--criar-campos] [--so-entregue] [--detalhe]
+                             [--paralelo <n>]
 node peso/peso.mjs relatorio --regras <arq> --org <dono> --project <n> --desde <AAAA-MM-DD>
                              [--ate <AAAA-MM-DD>] [--saida <arq>] [--formato md|json] [--so-entregue]
+                             [--paralelo <n>]
 ```
 
 - `--org`: login do dono do Project, usuário ou organização.
@@ -50,6 +52,8 @@ node peso/peso.mjs relatorio --regras <arq> --org <dono> --project <n> --desde <
   previsto.
 - `--detalhe` (só `calcular`): imprime o detalhe por card. Ver [Privacidade dos logs](#privacidade-dos-logs).
 - `--saida` e `--formato` (só `relatorio`): arquivo de saída e `md` (padrão) ou `json`.
+- `--paralelo <n>` (os dois subcomandos): quantas chamadas `gh` rodam ao mesmo tempo. Inteiro de 1 a 16,
+  padrão 6; outro valor sai com código 2. Ver [Desempenho](#desempenho).
 - Opção de outro subcomando, repetida, sem valor ou desconhecida: código 2.
 
 **Códigos de saída.** `0` terminou. `2` erro de uso: argumento, arquivo de regras, `gh` ausente ou falhando,
@@ -63,6 +67,12 @@ outro código é falha do script.
    `<!-- gm:spec -->` do card (a aprovada no G2), lida do histórico de edição do comentário. Sem versão
    legível (card sem `gm:spec`, spec sem arquivos, histórico ausente), vale o número que já estiver gravado
    em **Peso previsto**; sem ele, o previsto é indeterminado.
+   - **Fase de épico.** Card sem `gm:spec` próprio e com um comentário `<!-- gm:spec-ref -->` (o mais
+     antigo) segue a referência: um link de issue (`https://github.com/<dono>/<repo>/issues/<n>`, o
+     primeiro do comentário) ou um `#n` (do repo do próprio card). O previsto sai do `gm:spec` daquele
+     card, pela mesma regra de primeira versão. Só **um salto**: o `gm:spec-ref` do card apontado nunca é
+     seguido, e o `gm:spec` próprio sempre vence. Referência que não aponta para nada, ou para card sem
+     `gm:spec`, conta como card sem spec.
 3. **Oficial.** O **menor** entre previsto e entregue; previsto indeterminado → o entregue.
 4. **Crédito.** O oficial é dividido entre as PRs do card na proporção de `soma das dimensões da PR + 1`,
    e cada parte vai para o autor da PR (não para o responsável do card).
@@ -119,12 +129,23 @@ O exemplo abaixo é inventado e acompanha o repo em `peso/regras-exemplo.json`:
 | `prs.ignorarHead` | lista de regex | não | PR cuja branch de origem casa é descartada |
 | `prs.ignorarBots` | booleano | não (padrão `true`) | descarta PR de autor `Bot` ou login terminado em `[bot]` |
 | `bug.campo` / `bug.opcao` | texto | sim | o card é bug quando o valor do campo single-select `campo` contém `opcao` (sem caixa) |
+| `repoDosCards` | objeto repo → repo | não | por repo de PR, o repo onde ficam os cards dela; ver abaixo |
 | `camadas` | lista de `{nome, …casador}` | sim | a primeira que casa dá a camada do arquivo; `{repo}` em `nome` vira o nome do repo |
 | `regraDeNegocio`, `migracao`, `leituraDeDado`, `risco` | lista de casadores | sim (pode ser `[]`) | o arquivo é da classe se casa qualquer um |
 
 **Casador:** `{ "repos"?: [nomes], "caminho"?: regex, "exceto"?: regex }`, com ao menos `repos` ou
 `caminho`. Casa quando o arquivo é de um dos `repos` (comparação exata, sem caixa; sem `repos`, qualquer
 repo) **e** o caminho casa `caminho` (sem `caminho`, qualquer um) **e** o caminho não casa `exceto`.
+
+**`repoDosCards`.** Para quando as PRs de um repo apontam para cards que vivem em outro, por exemplo
+`{"satelite-a": "loja"}`: uma PR de `satelite-a` com `Card: #7`, ou sem card citado e com branch `feat/7-…`,
+é ligada ao card `loja#7`, do mesmo dono da PR. Três regras:
+
+- Repo sem entrada no mapa (ou a chave ausente) liga ao repo da própria PR, como sempre.
+- Card citado com repo explícito (`Card: satelite-a#7`, `Card: <dono>/satelite-a#7` ou o link da issue)
+  **nunca** é reescrito.
+- Chaves e valores são nomes de repo (`^[\w.-]+$`); duas chaves que só diferem em caixa, ou um valor que não
+  seja texto, saem com código 2 (a mensagem não cita os nomes).
 
 Toda regex é compilada sem distinguir caixa. Arquivo que não é JSON, chave desconhecida no topo, versão
 diferente de `1`, regex inválida ou casador sem `repos` nem `caminho` saem com código 2 e uma mensagem que
@@ -138,6 +159,11 @@ fixos), de cada card do Project com ao menos uma PR mergeada no intervalo:
 - `Peso` e `Peso entregue` recebem o valor calculado quando ele difere do atual.
 - `Peso previsto` só é escrito quando está vazio e o previsto veio do comentário `gm:spec`. **Valor já
   preenchido nunca é sobrescrito**; se diferir do calculado, só entra na contagem `previstoDivergente`.
+- Quatro contagens novas, só no JSON de `contagens` (números, nunca nomes): `itensIlegiveis` (itens do
+  Project ignorados por erro parcial, mais cards marcados ilegíveis), `specDoPai` (cards cujo previsto saiu
+  do `gm:spec` de outro card pelo `gm:spec-ref`), `prsEntreRepos` (PRs ligadas a um card pelo
+  `repoDosCards`; não conta as anteriores a `--desde`) e `chamadasGh` (chamadas `gh` feitas até o fim da
+  leitura, atualizada depois de gravar).
 - Campo que falta: sem `--criar-campos`, `--gravar` para com código 2 antes de qualquer escrita; com ela, o
   motor cria o campo numérico e segue. Campo existente com tipo diferente de número também dá código 2.
 - Card sem PR no intervalo não é tocado. O motor não apaga campo nem item.
@@ -173,3 +199,27 @@ PRs anteriores a `desde` que citam o card no corpo e as soma ao entregue.
 - O motor nunca apaga campo, item nem valor: desfazer é manual, na interface do Project.
 - A busca de PRs aceita no máximo 1000 resultados por janela; o motor parte a janela até um dia, e um dia
   com mais de 1000 PRs sai com código 2.
+- **Erro parcial do GraphQL.** Quando o `gh` sai 1 trazendo `data` e `errors`, o motor segue só se todo erro
+  cair num item que ele sabe isolar (um item do Project que o token não lê, ou um card numa leitura por
+  card), e conta esses itens em `itensIlegiveis`. O card cuja leitura veio parcial **não é gravado**; só o
+  `NOT_FOUND` do card apontado pelo `gm:spec-ref` vale como card sem spec. Qualquer outro erro parcial
+  (busca, arquivos, dono, Project, mutation, erro sem `path`) sai com código 2.
+- PR de repo satélite que cita só `#n` não aparece na timeline do card de outro repo, então não é achada como
+  PR anterior a `--desde`: para entrar na conta, ela precisa estar no intervalo.
+- As escritas rodam uma de cada vez, com pausa entre elas (padrão 1 s): uma rodada com muitas gravações é
+  mais lenta de propósito, para não bater no limite secundário do GitHub.
+
+## Desempenho
+
+Meta: ler uma janela de cerca de 800 PRs em até 5 minutos. Três coisas a sustentam:
+
+- **Paralelo.** As chamadas `gh` são assíncronas, no máximo `--paralelo` ao mesmo tempo (padrão 6).
+- **Lotes.** Comentários, edições e referências de vários cards vão numa só query, com um alias por card.
+- **Menos trabalho.** PR mergeada antes de `--desde` não passa por `compare` nem `blame`. Erro com `timeout`,
+  `timed out` ou `Something went wrong`, e `gh` morto pelo timeout local, são repetidos como os demais
+  transitórios.
+
+A pausa entre escritas é de 1 s por padrão. Duas variáveis de ambiente existem para os testes e servem para
+ajuste: `PESO_ESPERA_MS` troca as esperas entre tentativas (5, 15 e 45 s) por um valor fixo, e
+`PESO_PAUSA_ESCRITA_MS` troca a pausa entre escritas. A medição é com o `gh` falso (contagem de chamadas e
+latência simulada), nunca com a rede; o tempo de ponta a ponta se confere numa rodada real.
