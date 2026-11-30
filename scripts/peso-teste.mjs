@@ -823,6 +823,85 @@ try {
   const gravados2 = new Set(chamadas("PesoGravar").map((g) => g.variaveis.item));
   afirmar(x.r.status === 0 && x.c.itensIlegiveis === 1 && !gravados2.has("I_43") && gravados2.has("I_44") && valores("I_44")["Peso previsto"] === 2, "comentário escolhido ilegível em PesoEdicoesLote → card sem escrita, o outro gravado");
 
+  const REF = (alvo) => `<!-- gm:spec-ref -->\n**Spec:** https://github.com/org-z/loja/issues/${alvo}#issuecomment-9\n\n#${alvo}`;
+  const edPai = [{ editedAt: "2026-10-25T00:00:00Z", deletedAt: null, diff: SPEC_5 }, { editedAt: "2026-10-20T00:00:00Z", deletedAt: null, diff: SPEC_2 }];
+  const specDoPai = () => comentario(SPEC_5, { lastEditedAt: "2026-10-25T00:00:00Z", edicoes: edPai });
+
+  // O pai de uma fase que o token não lê (erro que não é NOT_FOUND): a fase fica sem escrita.
+  mundo({
+    projeto: projetoCom([item(45), item(46)]),
+    prs: [prDoCard(45, ARQ_3), prDoCard(46, ARQ_3)],
+    comentarios: { "org-z/loja#45": [comentario(REF(47))], "org-z/loja#46": [comentario(REF(48))], "org-z/loja#48": [specDoPai()] },
+    ilegiveis: [{ alvo: "org-z/loja#47", tipo: "FORBIDDEN" }],
+  });
+  x = calcular(["--gravar", "--detalhe"]);
+  const gravadosPai = new Set(chamadas("PesoGravar").map((g) => g.variaveis.item));
+  afirmar(x.r.status === 0 && x.c.itensIlegiveis === 1 && !gravadosPai.has("I_45") && gravadosPai.has("I_46"), `o pai de uma fase ilegível (FORBIDDEN) → a fase sem escrita, itensIlegiveis 1 (${x.c?.itensIlegiveis})`);
+  afirmar(x.detalhe.find((d) => d.card === "org-z/loja#45").previsto === null && x.c.noProject === 2, "a fase ilegível vira card fora do Project, ainda contado em noProject");
+
+  console.log("card entre repos — ponta a ponta");
+  const prSatelite = umaPr(207, "2026-11-03T10:00:00Z", { repo: "satelite-a", body: "Card: #7", files: [arq("api/b.js")], headRefName: "feat/7-y" });
+  const mundoEntreRepos = () => mundo({
+    projeto: projetoCom([item(7)]),
+    prs: [umaPr(107, "2026-11-03T09:00:00Z", { body: "Card: #7", files: ARQ_1 }), prSatelite],
+  });
+  const uniaoRepos = pesoDe([{ repo: "loja", caminho: "web/a.js", tipo: "MODIFIED" }, { repo: "satelite-a", caminho: "api/b.js", tipo: "MODIFIED" }], regras);
+  const soLoja = deArq(ARQ_1);
+  afirmar(uniaoRepos.dimensoes.superficie === 2 && uniaoRepos.peso > soLoja.peso, "a união dos dois repos pesa mais que só a PR de loja (superfície 2)");
+  mundoEntreRepos();
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 0 && valores("I_7")["Peso entregue"] === uniaoRepos.peso, `com repoDosCards: I_7 recebe o entregue da união dos dois repos (${valores("I_7")["Peso entregue"]})`);
+  afirmar(x.c.prsEntreRepos === 1 && x.c.foraDoProject === 0 && x.c.cards === 1 && x.c.noProject === 1, "prsEntreRepos 1, nenhum card fora do Project");
+  const antesRepos = readFileSync(arqMundo, "utf8");
+  rmSync(arqLog, { force: true });
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 0 && x.c.gravados === 0 && chamadas("PesoGravar").length === 0 && readFileSync(arqMundo, "utf8") === antesRepos && x.c.prsEntreRepos === 1, "idempotência com repoDosCards: segunda rodada sem escrita");
+  const regrasSemChave = join(raiz, "regras-sem-chave.json");
+  writeFileSync(regrasSemChave, mexe((r) => ({ ...r, repoDosCards: undefined })));
+  mundoEntreRepos();
+  x = calcular(["--gravar"], regrasSemChave);
+  afirmar(x.c.prsEntreRepos === 0 && x.c.cards === 2 && x.c.foraDoProject === 1 && valores("I_7")["Peso entregue"] === soLoja.peso, "sem a chave: satelite-a#7 é card fora do Project e I_7 fica só com a PR de loja");
+  mundo({
+    projeto: projetoCom([item(7)]),
+    prs: [umaPr(107, "2026-11-03T09:00:00Z", { body: "Card: #7", files: ARQ_1 }), { ...prSatelite, body: "Card: loja#7" }, umaPr(208, "2026-11-03T11:00:00Z", { repo: "satelite-a", body: "Card: satelite-a#9", files: ARQ_1 })],
+  });
+  x = calcular(["--gravar"]);
+  afirmar(x.c.prsEntreRepos === 0 && x.c.cards === 2 && x.c.foraDoProject === 1 && valores("I_7")["Peso entregue"] === uniaoRepos.peso, "repo explícito nunca é reescrito: `Card: satelite-a#9` fica em satelite-a, `Card: loja#7` liga a loja#7");
+
+  console.log("fase de épico — gm:spec-ref");
+  mundo({
+    projeto: projetoCom([item(31), item(33), item(34)]),
+    prs: [prDoCard(31, ARQ_3), prDoCard(33, ARQ_3), prDoCard(34, ARQ_3)],
+    comentarios: {
+      "org-z/loja#31": [comentario(REF(30))],
+      "org-z/loja#33": [comentario(REF(30)), comentario(SPEC_5, { createdAt: "2026-10-21T00:00:00Z" })],
+      "org-z/loja#34": [comentario(REF(36))],
+      "org-z/loja#30": [specDoPai()],
+    },
+  });
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 0 && valores("I_31")["Peso previsto"] === 2 && valores("I_31").Peso === 2 && x.c.specDoPai === 1, `fase sem gm:spec próprio usa a primeira versão do pai: previsto 2, Peso 2, specDoPai 1 (${x.c.specDoPai})`);
+  afirmar(valores("I_33")["Peso previsto"] === 5 && valores("I_33").Peso === deArq(ARQ_3).peso, "o gm:spec próprio vence o gm:spec-ref");
+  afirmar(valores("I_34")["Peso previsto"] === undefined && valores("I_34").Peso === deArq(ARQ_3).peso && x.c.semSpec === 1, "gm:spec-ref para card sem gm:spec → semSpec 1, Peso = entregue");
+  afirmar(chamadas("PesoComentariosLote").length === 2, "o pai fora do Project é lido num segundo lote");
+
+  mundo({
+    projeto: projetoCom([item(30), item(31)]),
+    prs: [prDoCard(30, ARQ_1), prDoCard(31, ARQ_3)],
+    comentarios: { "org-z/loja#30": [specDoPai()], "org-z/loja#31": [comentario(REF(30))] },
+  });
+  x = calcular(["--gravar"]);
+  afirmar(valores("I_31")["Peso previsto"] === 2 && x.c.specDoPai === 1 && chamadas("PesoComentariosLote").length === 1, "o pai que também é item é lido uma vez só: uma PesoComentariosLote");
+
+  mundo({
+    projeto: projetoCom([item(35)]),
+    prs: [prDoCard(35, ARQ_3)],
+    comentarios: { "org-z/loja#35": [comentario(REF(32))] },
+    ilegiveis: [{ alvo: "org-z/loja#32", tipo: "NOT_FOUND" }],
+  });
+  x = calcular(["--gravar"]);
+  afirmar(x.r.status === 0 && x.c.itensIlegiveis === 0 && x.c.semSpec === 1 && valores("I_35").Peso === deArq(ARQ_3).peso, "pai NOT_FOUND → semSpec, a fase é gravada com Peso = entregue, itensIlegiveis 0");
+
   console.log("erro parcial — o que para");
   mundo({ projeto: projetoCom([item(1)]), prs: [prDoCard(1, ARQ_3)], comentarios: { "org-z/loja#1": [comentario(SPEC_2)] }, parcialSemPath: "PesoComentariosLote" });
   x = calcular(["--gravar"]);

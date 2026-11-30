@@ -28,12 +28,14 @@ import {
   linhasAntigas,
   pesoDe,
   primeiraVersao,
+  refDaSpec,
   semanaDe,
   uniaoDeArquivos,
 } from "./regua.mjs";
 
 const ESCALA = [1, 2, 3, 5, 8];
 const MARCA_SPEC = "<!-- gm:spec -->";
+const MARCA_REF = "<!-- gm:spec-ref -->";
 const CAMPOS_PESO = { peso: "Peso", previsto: "Peso previsto", entregue: "Peso entregue" };
 
 // --- argumentos ---------------------------------------------------------------------------------------
@@ -143,9 +145,10 @@ async function lerProjeto(o, regras, tipo) {
 
 const chavePr = (pr) => `${pr.owner}/${pr.repo}#${pr.number}`.toLowerCase();
 
-// Previsto pela primeira versão do `gm:spec` do card, a partir do que já foi lido: `lido = { spec, edicoes,
+// Previsto pela primeira versão do `gm:spec` do card, a partir do que já foi lido: `lido = { spec, viaPai, edicoes,
 // referenciado }` (`spec` é o comentário escolhido ou `null`, `edicoes` o histórico dele ou `null`,
-// `referenciado` o card de onde a spec saiu). `{ valor, origem }`: `origem` "comentario" quando saiu do
+// `referenciado` o card de onde a spec saiu, `viaPai` se ela veio do card que o `gm:spec-ref` aponta).
+// `{ valor, origem }`: `origem` "comentario" quando saiu do
 // comentário, "gravado" quando vale o que já estava em Peso previsto, "nenhuma" quando é indeterminado.
 function preverCard(card, item, regras, c, lido) {
   const alvo = lido.spec;
@@ -157,7 +160,10 @@ function preverCard(card, item, regras, c, lido) {
     else {
       const arquivos = arquivosDaSpec(texto, lido.referenciado.repo);
       if (arquivos.length === 0) motivo = "specSemArquivos";
-      else return { valor: pesoDe(arquivos, regras).peso, origem: "comentario" };
+      else {
+        if (lido.viaPai) c.specDoPai++;
+        return { valor: pesoDe(arquivos, regras).peso, origem: "comentario" };
+      }
     }
   }
   c[motivo]++;
@@ -196,7 +202,7 @@ async function origensRecentes(pr, card, regras, org) {
     for (const linha of linhas) {
       const faixa = todasAsFaixas[i].find((f) => f.inicio <= linha && linha <= f.fim);
       const origem = (faixa?.prs ?? [])
-        .filter((p) => p.mergedAt && passaNosFiltros(p, regras) && cardDaPr(p, org).chave !== card.chave)
+        .filter((p) => p.mergedAt && passaNosFiltros(p, regras) && cardDaPr(p, org, regras.repoDosCards).chave !== card.chave)
         .sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt))[0];
       if (!origem) continue;
       const idade = consertoMs - Date.parse(origem.mergedAt);
@@ -244,7 +250,7 @@ export async function apurar(o, regras) {
   const c = {
     prs: 0, prsDescartadas: 0, cards: 0, cardsAvulsos: 0, noProject: 0, foraDoProject: 0, prsAnteriores: 0,
     semSpec: 0, semHistorico: 0, specSemArquivos: 0, previstoInvalido: 0, previstoDivergente: 0,
-    bugs: 0, prsComBugRecente: 0, blameIndisponivel: 0, itensIlegiveis: 0, camposCriados: 0, gravados: 0, iguais: 0, gravar: o.gravar, chamadasGh: 0,
+    bugs: 0, prsComBugRecente: 0, blameIndisponivel: 0, itensIlegiveis: 0, specDoPai: 0, prsEntreRepos: 0, camposCriados: 0, gravados: 0, iguais: 0, gravar: o.gravar, chamadasGh: 0,
   };
   const tipo = await gh.dono(o.org);
   const [lido, busca] = await Promise.all([
@@ -262,7 +268,8 @@ export async function apurar(o, regras) {
 
   const porCard = new Map();
   for (const p of prs) {
-    const lig = cardDaPr(p, o.org);
+    const lig = cardDaPr(p, o.org, regras.repoDosCards);
+    if (lig.traduzido) c.prsEntreRepos++;
     if (!porCard.has(lig.chave)) porCard.set(lig.chave, { ...lig, prs: [] });
     porCard.get(lig.chave).prs.push(p);
   }
@@ -282,17 +289,46 @@ export async function apurar(o, regras) {
     gh.referenciasLote(alvos),
     o.soEntregue ? new Map() : gh.comentariosLote(alvos),
   ]);
-  const specDe = (card) =>
-    (comentarios.get(card.chave)?.comentarios ?? [])
-      .filter((x) => (x.body ?? "").startsWith(MARCA_SPEC))
+  const maisAntigo = (lista, marca) =>
+    lista
+      .filter((x) => (x.body ?? "").startsWith(marca))
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0] ?? null;
-  const legivel = (card) => !referencias.get(card.chave)?.ilegivel && !comentarios.get(card.chave)?.ilegivel;
-  const escolhidos = new Map(alvos.filter(legivel).map((card) => [card.chave, specDe(card)]));
-  const edicoes = await gh.edicoesLote([...escolhidos.values()].filter((x) => x?.lastEditedAt).map((x) => x.id));
+  const comentariosDe = (chave) => comentarios.get(chave)?.comentarios ?? [];
+  const legivelPorSi = (card) => !referencias.get(card.chave)?.ilegivel && !comentarios.get(card.chave)?.ilegivel;
+
+  // Fase de épico: sem `gm:spec` próprio, o `gm:spec-ref` mais antigo aponta o card que o tem (um salto só).
+  // Os pais que ainda não foram lidos vão a um segundo lote; um pai que também é item é lido uma vez só.
+  const paiDe = new Map();
+  if (!o.soEntregue) {
+    for (const card of alvos.filter(legivelPorSi)) {
+      if (maisAntigo(comentariosDe(card.chave), MARCA_SPEC)) continue;
+      const ref = maisAntigo(comentariosDe(card.chave), MARCA_REF);
+      const pai = ref ? refDaSpec(ref.body, card) : null;
+      if (pai) paiDe.set(card.chave, pai);
+    }
+    const faltam = new Map();
+    for (const pai of paiDe.values()) if (!comentarios.has(pai.chave)) faltam.set(pai.chave, pai);
+    if (faltam.size > 0) for (const [chave, lidoDoPai] of await gh.comentariosLote([...faltam.values()])) comentarios.set(chave, lidoDoPai);
+  }
+  // Pai que não existe como issue (número de PR, issue apagada) é card sem `gm:spec`; qualquer outro erro no pai
+  // deixa a fase ilegível.
+  const paiIlegivel = (card) => {
+    const lidoDoPai = comentarios.get(paiDe.get(card.chave)?.chave);
+    return Boolean(lidoDoPai?.ilegivel && lidoDoPai.tipo !== "NOT_FOUND");
+  };
+  const legivel = (card) => legivelPorSi(card) && !paiIlegivel(card);
+  // Escolhido por card: o `gm:spec` próprio vence; sem ele, o do card referenciado.
+  const escolhidos = new Map();
+  for (const card of alvos.filter(legivel)) {
+    const proprio = maisAntigo(comentariosDe(card.chave), MARCA_SPEC);
+    const pai = paiDe.get(card.chave) ?? null;
+    escolhidos.set(card.chave, proprio ? { spec: proprio, viaPai: false, referenciado: card } : { spec: pai ? maisAntigo(comentariosDe(pai.chave), MARCA_SPEC) : null, viaPai: Boolean(pai), referenciado: pai ?? card });
+  }
+  const edicoes = await gh.edicoesLote([...escolhidos.values()].filter((x) => x.spec?.lastEditedAt).map((x) => x.spec.id));
 
   // Card ilegível: tratado daqui em diante como card fora do Project (sem PR anterior, previsto, desconto nem escrita).
   for (const card of alvos) {
-    const spec = escolhidos.get(card.chave);
+    const spec = escolhidos.get(card.chave)?.spec;
     if (legivel(card) && !(spec && edicoes.get(spec.id)?.ilegivel)) continue;
     card.ilegivel = true;
     card.item = null;
@@ -308,7 +344,7 @@ export async function apurar(o, regras) {
       const vistas = new Set(card.prs.map(chavePr));
       for (const ref of referencias.get(card.chave).prs) {
         if (!(Date.parse(ref.mergedAt) < desdeMs) || vistas.has(chavePr(ref))) continue;
-        if (!passaNosFiltros(ref, regras) || cardDaPr(ref, o.org).chave !== card.chave) continue;
+        if (!passaNosFiltros(ref, regras) || cardDaPr(ref, o.org, regras.repoDosCards).chave !== card.chave) continue;
         vistas.add(chavePr(ref));
         card.prs.push(ref);
         c.prsAnteriores++;
@@ -318,8 +354,8 @@ export async function apurar(o, regras) {
     card.entregue = pesoDe(uniaoDeArquivos(card.prs.flatMap((p) => p.arquivos)), regras).peso;
     let previsto = { valor: null, origem: "nenhuma" };
     if (card.item && !o.soEntregue) {
-      const spec = escolhidos.get(card.chave);
-      previsto = preverCard(card, card.item, regras, c, { spec, edicoes: spec?.lastEditedAt ? (edicoes.get(spec.id) ?? null) : null, referenciado: card });
+      const { spec, viaPai, referenciado } = escolhidos.get(card.chave);
+      previsto = preverCard(card, card.item, regras, c, { spec, viaPai, edicoes: spec?.lastEditedAt ? (edicoes.get(spec.id) ?? null) : null, referenciado });
     }
     card.previsto = previsto.valor;
     card.origemPrevisto = previsto.origem;
