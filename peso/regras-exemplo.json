@@ -1,0 +1,16 @@
+{
+  "versao": 1,
+  "ignorar": ["(^|/)(tests?|docs?|fixtures)/", "\\.test\\.", "\\.md$", "(^|/)package-lock\\.json$"],
+  "prs": { "bases": ["dev", "main"], "ignorarHead": ["^dev$", "^release"], "ignorarBots": true },
+  "bug": { "campo": "Tipo", "opcao": "Bug" },
+  "camadas": [
+    { "nome": "modulo:{repo}", "repos": ["motor-a", "motor-b"] },
+    { "nome": "banco", "caminho": "(^|/)db/" },
+    { "nome": "tela", "caminho": "^web/" },
+    { "nome": "api", "caminho": "^api/" }
+  ],
+  "regraDeNegocio": [{ "repos": ["motor-a"], "exceto": "(^|/)utils/" }, { "caminho": "regras?/", "exceto": "^web/" }],
+  "migracao": [{ "caminho": "(^|/)db/migrations/" }],
+  "leituraDeDado": [{ "caminho": "^api/.*(consulta|repositorio)" }],
+  "risco": [{ "repos": ["motor-a"] }, { "caminho": "^api/.*pagamento" }]
+}
