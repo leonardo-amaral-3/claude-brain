@@ -13,7 +13,9 @@
 // em stderr, linhas `peso: …` só com contagens. Sem `--detalhe` nada leva login, título ou número de card/PR.
 // Código 0 quando terminou; 2 para argumento, arquivo de regras, `gh` ausente ou falhando, Project ou campo
 // que não serve; qualquer outro é falha do script.
-import { readFileSync, realpathSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as gh from "./github.mjs";
 import {
@@ -280,9 +282,104 @@ function calcular(o, regras) {
   return JSON.stringify(saida) + "\n";
 }
 
-// O `relatorio` é preenchido pela task 5 do card #96; a apuração acima já é a dele.
-function relatorio() {
-  throw new ErroDeUso("peso: o subcomando relatorio ainda não foi implementado");
+// --- relatorio ----------------------------------------------------------------------------------------
+
+const DIA_MS = 24 * 3600 * 1000;
+
+// Toda segunda-feira UTC de `semanaDe(desde)` até `semanaDe(ate)`.
+function semanasDe(desde, ate) {
+  const out = [];
+  for (let t = Date.parse(semanaDe(desde)); t <= Date.parse(semanaDe(ate)); t += 7 * DIA_MS) {
+    out.push(new Date(t).toISOString().slice(0, 10));
+  }
+  return out;
+}
+
+// Lançamentos de peso de um card: `{ autor, semana, valor, pr }`. `pr` é true quando o lançamento é a
+// PR do autor (conta no `prs`) e false quando é só ajuste de peso.
+// PR anterior a `desde` (entrou na divisão do crédito) cai fora do intervalo e não aparece.
+function lancamentosDe(card, desde) {
+  const lanc = [];
+  for (const p of card.partes) {
+    if (p.pr.mergedAt.slice(0, 10) < desde) continue;
+    lanc.push({ autor: p.autor, semana: p.semana, valor: p.parte, pr: true });
+  }
+  // Ponto de entrada dos descontos de bug (task 6 do card #96): ela acrescenta aqui os lançamentos
+  // negativos (`{ autor, semana, valor, pr: false }`) e troca a parte de quem conserta.
+  return lanc;
+}
+
+// `{ desde, ate, semanas, pessoas }` com as somas exatas; quem arredonda é a impressão.
+export function agregar(apuracao, o) {
+  const semanas = semanasDe(o.desde, o.ate);
+  const porPessoa = new Map();
+  for (const card of apuracao.cards) {
+    for (const l of lancamentosDe(card, o.desde)) {
+      if (!porPessoa.has(l.autor)) {
+        porPessoa.set(l.autor, { login: l.autor, prs: 0, peso: 0, semanas: Object.fromEntries(semanas.map((s) => [s, { prs: 0, peso: 0 }])) });
+      }
+      const pessoa = porPessoa.get(l.autor);
+      const sem = pessoa.semanas[l.semana];
+      if (!sem) continue; // semana fora da lista (mergedAt depois de `ate`): não entra
+      if (l.pr) {
+        pessoa.prs++;
+        sem.prs++;
+      }
+      pessoa.peso += l.valor;
+      sem.peso += l.valor;
+    }
+  }
+  const pessoas = [...porPessoa.values()].sort((a, b) => b.peso - a.peso || (a.login < b.login ? -1 : a.login > b.login ? 1 : 0));
+  return { desde: o.desde, ate: o.ate, semanas, pessoas };
+}
+
+const arredondar = (n, casas) => Number(n.toFixed(casas)) + 0; // `+ 0` troca -0 por 0
+const texto = (n, casas) => arredondar(n, casas).toFixed(casas);
+
+function relatorioJson(ag) {
+  const n = ag.semanas.length;
+  return JSON.stringify({
+    desde: ag.desde,
+    ate: ag.ate,
+    semanas: ag.semanas,
+    pessoas: ag.pessoas.map((p) => ({
+      login: p.login,
+      prs: p.prs,
+      peso: arredondar(p.peso, 2),
+      prsPorSemana: arredondar(p.prs / n, 2),
+      pesoPorSemana: arredondar(p.peso / n, 2),
+      semanas: Object.fromEntries(Object.entries(p.semanas).map(([s, v]) => [s, { prs: v.prs, peso: arredondar(v.peso, 2) }])),
+    })),
+  }) + "\n";
+}
+
+function relatorioMd(ag) {
+  const n = ag.semanas.length;
+  const linhas = [`# Peso por pessoa — ${ag.desde} a ${ag.ate}`, "", "| Pessoa | PRs | Peso | PRs/semana | Peso/semana |", "|---|---|---|---|---|"];
+  for (const p of ag.pessoas) linhas.push(`| ${p.login} | ${p.prs} | ${texto(p.peso, 1)} | ${texto(p.prs / n, 1)} | ${texto(p.peso / n, 1)} |`);
+  for (const p of ag.pessoas) {
+    linhas.push("", `## ${p.login}`, "", "| Semana | PRs | Peso |", "|---|---|---|");
+    for (const s of ag.semanas) linhas.push(`| ${s} | ${p.semanas[s].prs} | ${texto(p.semanas[s].peso, 1)} |`);
+  }
+  return linhas.join("\n") + "\n";
+}
+
+// `--saida` nunca grava dentro de um repositório git nem em pasta que não existe.
+function conferirSaida(saida) {
+  const pasta = dirname(resolve(saida));
+  if (!existsSync(pasta) || !statSync(pasta).isDirectory()) throw new ErroDeUso("peso: pasta de --saida não existe");
+  const git = spawnSync("git", ["-C", pasta, "rev-parse", "--show-toplevel"], { stdio: "ignore" });
+  if (git.status === 0) throw new ErroDeUso("peso: --saida dentro de um repositório git");
+}
+
+function relatorio(o, regras) {
+  if (o.saida) conferirSaida(o.saida);
+  const ag = agregar(apurar(o, regras), o);
+  console.error(`peso: ${ag.pessoas.length} pessoas em ${ag.semanas.length} semanas`);
+  const corpo = o.formato === "json" ? relatorioJson(ag) : relatorioMd(ag);
+  if (!o.saida) return corpo;
+  writeFileSync(o.saida, corpo);
+  return "";
 }
 
 // --- main ---------------------------------------------------------------------------------------------

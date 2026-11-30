@@ -6,7 +6,7 @@
 // Tudo inventado (`loja`, `motor-a`, `pessoa-alfa`). Nada fora de tmpdir().
 // Uso: node scripts/peso-teste.mjs
 // Sai 0 se todos os cenários passam, 1 se algum falha.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -463,6 +463,9 @@ try {
   afirmar(x.c.prs === 3 && x.c.prsDescartadas === 3 && x.c.cards === 1 && x.c.cardsAvulsos === 1, "head release, bot e base fora não contam; as outras 3 viram 1 card + 1 avulsa");
   afirmar(lerMundo().projeto.itens.length === 1 && x.c.gravados === 2 && valores("I_7")["Peso entregue"] === deArq([...ARQ_3, ...ARQ_1]).peso, "`**Card:** loja#7` e a branch `feat/7-x` ligam ao mesmo card; a avulsa não é gravada");
 
+  x = rodar(["relatorio", ...BASE, "--formato", "json"]);
+  afirmar(x.status === 0 && JSON.parse(x.stdout).pessoas[0].prs === 3, "relatorio conta as 3 PRs de pessoa-alfa, inclusive a avulsa");
+
   console.log("R1 (desde móvel) e card fora do Project");
   const anterior = umaPr(50, "2026-10-20T10:00:00Z", { body: "Card: #8", files: [arq("db/migrations/x.sql"), arq("api/pagamento.js")] });
   const noIntervalo = umaPr(51, "2026-11-03T10:00:00Z", { body: "Card: #8", files: [arq("web/a.js"), arq("api/b.js")] });
@@ -477,6 +480,54 @@ try {
   afirmar(JSON.parse(larga.stdout).contagens.prsAnteriores === 0 && valores("I_8")["Peso entregue"] === uniao, "um --desde que cobre as duas dá o mesmo entregue");
   afirmar(x.c.foraDoProject === 1 && x.c.cards === 2 && lerMundo().projeto.itens.length === 1, "card fora do Project: foraDoProject 1 e nada é gravado para ele");
 
+  console.log("R5 — divisão do crédito no relatorio");
+  const relatorio = (extra = [], desde = "2026-11-02", ate = "2026-11-08") =>
+    rodar(["relatorio", "--regras", arqRegras, "--org", "org-z", "--project", "7", "--desde", desde, "--ate", ate, ...extra]);
+  const ARQ_DADOS = [arq("api/consulta.js")]; // soma 1
+  mundo({
+    projeto: projetoCom([item(4242)]),
+    prs: [
+      prDoCard(4242, ARQ_3),
+      prDoCard(4242, ARQ_DADOS, { number: 9, author: "pessoa-beta", mergedAt: "2026-11-04T10:00:00Z" }),
+    ],
+  });
+  let rel = relatorio(["--formato", "json"]);
+  let j = JSON.parse(rel.stdout);
+  const pessoa = (login) => j.pessoas.find((p) => p.login === login);
+  afirmar(rel.status === 0 && pessoa("pessoa-alfa").peso === 2 && pessoa("pessoa-beta").peso === 1, `soma 3 e soma 1, oficial 3 → partes 2 e 1 (${rel.stdout.trim()})`);
+  afirmar(igual(j.semanas, ["2026-11-02"]) && pessoa("pessoa-alfa").semanas["2026-11-02"].peso === 2 && pessoa("pessoa-alfa").prs === 1, "json: semana, PRs e peso por semana");
+  afirmar(chamadas("PesoGravar").length === 0, "relatorio não grava no Project");
+
+  console.log("R7 — relatorio em md, semanas e média");
+  mundo({
+    projeto: projetoCom([item(4242), item(4243)]),
+    prs: [
+      prDoCard(4242, ARQ_3),
+      prDoCard(4242, ARQ_DADOS, { number: 9, author: "pessoa-beta", mergedAt: "2026-11-04T10:00:00Z" }),
+      prDoCard(4243, ARQ_1, { mergedAt: "2026-11-10T10:00:00Z" }),
+      umaPr(500, "2026-11-11T10:00:00Z", { author: "pessoa-gama", body: "", headRefName: "ajuste", files: ARQ_1 }),
+    ],
+  });
+  rel = relatorio([], "2026-11-02", "2026-11-15");
+  const md = rel.stdout;
+  afirmar(rel.status === 0 && md.startsWith("# Peso por pessoa — 2026-11-02 a 2026-11-15\n"), "md: título com o intervalo");
+  afirmar(md.includes("| pessoa-alfa | 2 | 3.0 | 1.0 | 1.5 |"), "md: alfa com 2 PRs, peso 3, média por semana de 2 semanas");
+  afirmar(md.indexOf("| pessoa-alfa |") < md.indexOf("| pessoa-beta |") && md.indexOf("| pessoa-beta |") < md.indexOf("| pessoa-gama |"), "md: ordem por peso decrescente, empate por login");
+  afirmar(md.includes("| 2026-11-02 | 1 | 2.0 |") && md.includes("| 2026-11-09 | 1 | 1.0 |"), "md: tabela por semana, segunda a domingo");
+  const semMd = relatorio(["--formato", "json"], "2026-11-02", "2026-11-15");
+  afirmar(JSON.parse(semMd.stdout).pessoas[0].pesoPorSemana === 1.5, "json: pesoPorSemana = total ÷ semanas");
+
+  const git = (...args) => spawnSync("git", args, { encoding: "utf8" });
+  const pastaGit = mkdtempSync(join(raiz, "git-"));
+  git("-C", pastaGit, "init", "-q");
+  rel = relatorio(["--saida", join(pastaGit, "peso.md")]);
+  afirmar(rel.status === 2 && rel.stderr.includes("repositório git") && !existsSync(join(pastaGit, "peso.md")), "--saida dentro de um repositório git → código 2 e arquivo não criado");
+  const pastaLivre = mkdtempSync(join(raiz, "livre-"));
+  rel = relatorio(["--saida", join(pastaLivre, "peso.md")]);
+  afirmar(rel.status === 0 && rel.stdout === "" && readFileSync(join(pastaLivre, "peso.md"), "utf8").startsWith("# Peso por pessoa"), "--saida fora de git → arquivo gravado e stdout vazio");
+  rel = relatorio(["--saida", join(pastaLivre, "nao-existe", "peso.md")]);
+  afirmar(rel.status === 2, "--saida em pasta inexistente → código 2");
+
   console.log("R8 — logs sem nomes");
   mundo({
     projeto: projetoCom([item(4242)]),
@@ -487,6 +538,8 @@ try {
   afirmar(x.r.status === 0 && !/pessoa-|loja|4242|Zeta/.test(x.saida), "stdout+stderr de calcular sem login, repo, número nem título");
   x = calcular(["--detalhe"]);
   afirmar(x.saida.includes("4242") && x.saida.includes("pessoa-beta"), "com --detalhe o card e o autor aparecem");
+  rel = relatorio(["--formato", "json"]);
+  afirmar(rel.status === 0 && !/pessoa-|loja|4242|Zeta/.test(rel.stderr), "stderr do relatorio sem login, repo, número nem título");
   const ruim = join(raiz, "ruim.json");
   writeFileSync(ruim, JSON.stringify({ ...JSON.parse(exemploTexto), camadas: [{ nome: "x", caminho: "[motor-segredo" }] }));
   x = calcular([], ruim);
