@@ -61,6 +61,7 @@ chmodSync(join(pastaGh, "gh"), 0o755);
 process.env.PATH = `${pastaGh}:${process.env.PATH}`;
 process.env.PESO_FALSO_DIR = pastaMundo;
 process.env.PESO_ESPERA_MS = "0";
+process.env.PESO_PAUSA_ESCRITA_MS = "0";
 
 const arqMundo = join(pastaMundo, "mundo.json");
 const arqLog = join(pastaMundo, "gh-chamadas.log");
@@ -88,9 +89,9 @@ const umaPr = (numero, mergedAt, extra = {}) => ({
   baseRefName: "dev", headRefName: `feat/${numero}-x`, baseRefOid: "aaa", headRefOid: "bbb",
   files: [{ path: "web/a.js", changeType: "MODIFIED" }], ...extra,
 });
-function erroGh(fn, trecho, ausentes, msg) {
+async function erroGh(fn, trecho, ausentes, msg) {
   try {
-    fn();
+    await fn();
   } catch (e) {
     afirmar(e instanceof ErroDeUso && e.codigo === 2 && e.message.includes(trecho) && ausentes.every((a) => !e.message.includes(a)), `${msg} (${e.message.split("\n")[0]})`);
     return e;
@@ -271,56 +272,56 @@ try {
 
   console.log("busca — github.mjs contra o gh falso");
   mundo({ prs: [umaPr(1, "2026-11-02T00:00:00Z"), umaPr(2, "2026-11-04T23:59:59Z", { author: null }), umaPr(3, "2026-11-04T12:00:00Z", { owner: "outra-org" })] });
-  let r = busca("2026-11-02", "2026-11-04");
+  let r = await busca("2026-11-02", "2026-11-04");
   afirmar(r.prs.length === 2, "PR em `desde`T00:00:00Z e em `ate`T23:59:59Z contam; PR de outro dono não");
   afirmar(r.prs.find((p) => p.number === 2).autor === "ghost" && r.prs.find((p) => p.number === 1).autor === "pessoa-alfa", "autor nulo → ghost");
   afirmar(igual(r.prs[0].arquivos, [{ repo: "loja", caminho: "web/a.js", tipo: "MODIFIED" }]), "arquivos normalizados com o repo da PR");
   afirmar(chamadas("PesoBusca").length === 1 && chamadas("PesoBusca")[0].variaveis.q === "org:org-z is:pr is:merged merged:2026-11-02T00:00:00Z..2026-11-04T23:59:59Z", "uma janela, qualificador `org:` e horas UTC");
-  afirmar(gh.dono("org-z") === "Organization", "PesoDono devolve o tipo");
+  afirmar((await gh.dono("org-z")) === "Organization", "PesoDono devolve o tipo");
 
   mundo({ dono: { login: "pessoa-gama", tipo: "User" }, prs: [umaPr(1, "2026-11-02T10:00:00Z", { owner: "pessoa-gama" })] });
-  r = gh.buscarPrs({ dono: "pessoa-gama", tipo: "User", desde: "2026-11-02", ate: "2026-11-02" });
+  r = await gh.buscarPrs({ dono: "pessoa-gama", tipo: "User", desde: "2026-11-02", ate: "2026-11-02" });
   afirmar(r.prs.length === 1 && chamadas("PesoBusca")[0].variaveis.q.startsWith("user:pessoa-gama "), "dono usuário → qualificador `user:`");
 
   mundo({ prs: [umaPr(1, "2026-11-02T10:00:00Z"), umaPr(2, "2026-11-20T10:00:00Z"), umaPr(3, "2026-10-30T10:00:00Z")], buscaSolta: true });
-  r = busca("2026-11-01", "2026-11-10");
+  r = await busca("2026-11-01", "2026-11-10");
   afirmar(igual(r.prs.map((p) => p.number), [1]), "busca solta: `mergedAt` fora de [desde, ate] é descartada pela defesa e a repetida entra uma vez");
   afirmar(r.janelas === 2 && chamadas("PesoBusca").length === 2, "10 dias → janelas de 7 + 3");
 
   mundo({ prs: Array.from({ length: 60 }, (_, i) => umaPr(i + 1, "2026-11-03T10:00:00Z")) });
-  r = busca("2026-11-03", "2026-11-03");
+  r = await busca("2026-11-03", "2026-11-03");
   afirmar(r.prs.length === 60 && chamadas("PesoBusca").length === 2 && chamadas("PesoBusca")[1].variaveis.cursor === "50", "mais de 50 PRs → segunda página pelo cursor");
 
   mundo({ prs: [umaPr(1, "2026-11-03T10:00:00Z", { files: Array.from({ length: 130 }, (_, i) => ({ path: `web/f${i}.js`, changeType: "ADDED" })) })] });
-  r = busca("2026-11-03", "2026-11-03");
+  r = await busca("2026-11-03", "2026-11-03");
   afirmar(r.prs[0].arquivos.length === 130 && chamadas("PesoArquivos").length === 1 && chamadas("PesoArquivos")[0].variaveis.cursor === "100", "files.hasNextPage → PesoArquivos e os 130 arquivos contam");
 
   const prsDaSemana = [umaPr(1, "2026-11-02T10:00:00Z"), umaPr(2, "2026-11-04T10:00:00Z"), umaPr(3, "2026-11-08T10:00:00Z")];
   mundo({ prs: prsDaSemana });
-  const semForcar = busca("2026-11-02", "2026-11-08");
+  const semForcar = await busca("2026-11-02", "2026-11-08");
   mundo({ prs: prsDaSemana, contagemForcada: { "2026-11-04": 1500 } });
-  r = busca("2026-11-02", "2026-11-08");
+  r = await busca("2026-11-02", "2026-11-08");
   const qs = chamadas("PesoBusca").map((c) => c.variaveis.q);
   afirmar(qs.length > 1 && new Set(qs).size === qs.length && qs.slice(1).every((q) => q.length === qs[0].length), "1500 num dia de uma janela de 7 → janela partida, em intervalos menores");
   afirmar(igual(r.prs.map((p) => p.number), semForcar.prs.map((p) => p.number)) && r.prs.length === 3, "o resultado da janela partida é igual ao sem forçar");
   mundo({ prs: prsDaSemana, contagemForcada: { "2026-11-04!": 1500 } });
-  erroGh(() => busca("2026-11-04", "2026-11-04"), "mais de 1000 PRs num dia", [], "1500 numa janela de 1 dia → código 2");
+  await erroGh(() => busca("2026-11-04", "2026-11-04"), "mais de 1000 PRs num dia", [], "1500 numa janela de 1 dia → código 2");
 
   console.log("gh — repetição, mensagem de falha e erros de leitura");
   mundo({ falhas: [{ operacao: "PesoDono", vezes: 1, stderr: "gh: API rate limit exceeded" }] });
-  afirmar(gh.dono("org-z") === "Organization" && chamadas("PesoDono").length === 2, "`rate limit` 1 vez → passa na segunda tentativa");
+  afirmar((await gh.dono("org-z")) === "Organization" && chamadas("PesoDono").length === 2, "`rate limit` 1 vez → passa na segunda tentativa");
   mundo({ falhas: [{ operacao: "PesoDono", vezes: 99, stderr: "HTTP 503 motor-segredo" }] });
-  let e = erroGh(() => gh.dono("org-z"), "peso: gh falhou (código 1) em PesoDono", ["motor-segredo"], "falha transitória persistente → código 2 sem o stderr");
+  let e = await erroGh(() => gh.dono("org-z"), "peso: gh falhou (código 1) em PesoDono", ["motor-segredo"], "falha transitória persistente → código 2 sem o stderr");
   afirmar(chamadas("PesoDono").length === 4, "1 chamada + 3 repetições");
   gh.definirDetalhe(true);
-  e = erroGh(() => gh.dono("org-z"), "motor-segredo", [], "com detalhe o stderr do gh entra na mensagem");
+  e = await erroGh(() => gh.dono("org-z"), "motor-segredo", [], "com detalhe o stderr do gh entra na mensagem");
   gh.definirDetalhe(false);
   mundo({ falhas: [{ operacao: "PesoDono", vezes: 1, stderr: "motor-segredo: boom" }] });
-  erroGh(() => gh.dono("org-z"), "em PesoDono", ["motor-segredo"], "falha não transitória → código 2 na hora, sem stderr");
+  await erroGh(() => gh.dono("org-z"), "em PesoDono", ["motor-segredo"], "falha não transitória → código 2 na hora, sem stderr");
   afirmar(chamadas("PesoDono").length === 1, "falha não transitória não repete");
   mundo();
-  erroGh(() => gh.dono("nao-existe"), "dono não encontrado", [], "dono inexistente → código 2");
-  erroGh(() => gh.projeto("org-z", "Organization", 99), "Project não encontrado", [], "Project inexistente → código 2");
+  await erroGh(() => gh.dono("nao-existe"), "dono não encontrado", [], "dono inexistente → código 2");
+  await erroGh(() => gh.projeto("org-z", "Organization", 99), "Project não encontrado", [], "Project inexistente → código 2");
 
   console.log("Project, itens, comentários, compare e blame — github.mjs");
   mundo({
@@ -334,12 +335,12 @@ try {
       ],
     },
   });
-  const proj = gh.projeto("org-z", "Organization", 7);
+  const proj = await gh.projeto("org-z", "Organization", 7);
   afirmar(proj.id === "P_1" && proj.campos.length === 2, "PesoProjeto devolve id e campos");
-  const lista = gh.itens(proj.id, "Tipo");
+  const lista = await gh.itens(proj.id, "Tipo");
   afirmar(lista.length === 2 && lista[0].card === "org-z/loja#4242" && lista[0].tipo === "Bug" && lista[0].peso === 3 && lista[0].previsto === null, "PesoItens: card em minúsculas, tipo, valores vazios como null, item sem Issue ignorado");
-  const campo = gh.criarCampo(proj.id, "Peso entregue");
-  gh.gravar(proj.id, "I_2", campo.id, 2.5);
+  const campo = await gh.criarCampo(proj.id, "Peso entregue");
+  await gh.gravar(proj.id, "I_2", campo.id, 2.5);
   const depois = JSON.parse(readFileSync(arqMundo, "utf8"));
   afirmar(campo.dataType === "NUMBER" && depois.projeto.itens[1].valores["Peso entregue"] === 2.5, "criarCampo e gravar (número fracionário por -F) alteram o mundo");
 
@@ -352,13 +353,14 @@ try {
       ],
     },
   });
-  const cs = gh.comentarios("org-z", "loja", 4242);
-  afirmar(cs.length === 2 && cs[0].lastEditedAt === "2026-11-05T00:00:00Z" && cs[1].lastEditedAt === null && gh.comentarios("org-z", "loja", 1).length === 0, "PesoComentarios");
-  afirmar(gh.edicoes("C_1").length === 2 && gh.edicoes("C_1")[1].diff === "primeira" && gh.edicoes("C_2") === null, "PesoEdicoes devolve a lista, ou null quando o histórico não vem");
+  const cs = await gh.comentarios("org-z", "loja", 4242);
+  afirmar(cs.length === 2 && cs[0].lastEditedAt === "2026-11-05T00:00:00Z" && cs[1].lastEditedAt === null && (await gh.comentarios("org-z", "loja", 1)).length === 0, "PesoComentarios");
+  const ed1 = await gh.edicoes("C_1");
+  afirmar(ed1.length === 2 && ed1[1].diff === "primeira" && (await gh.edicoes("C_2")) === null, "PesoEdicoes devolve a lista, ou null quando o histórico não vem");
 
   const antiga = umaPr(8, "2026-10-01T00:00:00Z", { body: "Card: #4242" });
   mundo({ prs: [antiga], referencias: { "org-z/loja#4242": [8, umaPr(9, null)] } });
-  const refs = gh.referencias("org-z", "loja", 4242);
+  const refs = await gh.referencias("org-z", "loja", 4242);
   afirmar(refs.length === 1 && refs[0].number === 8 && refs[0].arquivos.length === 1, "PesoReferencias: só PR mergeada, com os arquivos");
 
   const arquivosCmp = Array.from({ length: 150 }, (_, i) => ({ filename: `web/f${i}.js`, status: "modified", patch: "@@ -1 +1 @@\n-a\n+b" }));
@@ -366,21 +368,21 @@ try {
     compare: { "org-z/loja:aaa...bbb": { merge_base_commit: { sha: "mmm" }, files: arquivosCmp } },
     blame: { "org-z/loja@mmm:web/a.js": [{ startingLine: 1, endingLine: 9, commit: { associatedPullRequests: { nodes: [{ number: 3, body: "Card: #1", mergedAt: "2026-11-01T00:00:00Z", baseRefName: "dev", headRefName: "x", author: null, repository: { name: "loja", owner: { login: "org-z" } } }] } } }] },
   });
-  const cmp = gh.compare("org-z", "loja", "aaa", "bbb");
+  const cmp = await gh.compare("org-z", "loja", "aaa", "bbb");
   afirmar(cmp.base === "mmm" && cmp.arquivos.length === 150 && chamadas("Compare").length === 2, "compare: merge_base e as duas páginas de arquivos");
-  erroGh(() => gh.compare("org-z", "loja", "x", "y"), "em Compare", [], "compare sem resposta → código 2 (o chamador decide blameIndisponivel)");
-  const bl = gh.blame("org-z", "loja", "mmm", "web/a.js");
+  await erroGh(() => gh.compare("org-z", "loja", "x", "y"), "em Compare", [], "compare sem resposta → código 2 (o chamador decide blameIndisponivel)");
+  const bl = await gh.blame("org-z", "loja", "mmm", "web/a.js");
   afirmar(bl.length === 1 && bl[0].inicio === 1 && bl[0].fim === 9 && bl[0].prs[0].autor === "ghost" && bl[0].prs[0].repo === "loja", "PesoBlame: faixas e PRs associadas, autor nulo → ghost");
-  erroGh(() => gh.blame("org-z", "loja", "mmm", "web/outro.js"), "em PesoBlame", [], "blame que falha → código 2");
+  await erroGh(() => gh.blame("org-z", "loja", "mmm", "web/outro.js"), "em PesoBlame", [], "blame que falha → código 2");
 
   // ---- ponta a ponta: peso.mjs calcular --------------------------------------------------------------
   const arqRegras = join(raiz, "regras.json");
   writeFileSync(arqRegras, exemploTexto);
   const pesoMjs = join(aqui, "..", "peso", "peso.mjs");
   const BASE = ["--regras", arqRegras, "--org", "org-z", "--project", "7", "--desde", "2026-11-02", "--ate", "2026-11-08"];
-  const rodar = (args) => spawnSync(process.execPath, [pesoMjs, ...args], { encoding: "utf8" });
-  const calcular = (extra = [], regrasArq = arqRegras) => {
-    const r = rodar(["calcular", ...BASE.map((v, i) => (BASE[i - 1] === "--regras" ? regrasArq : v)), ...extra]);
+  const rodar = (args, env = {}) => spawnSync(process.execPath, [pesoMjs, ...args], { encoding: "utf8", env: { ...process.env, ...env } });
+  const calcular = (extra = [], regrasArq = arqRegras, env = {}) => {
+    const r = rodar(["calcular", ...BASE.map((v, i) => (BASE[i - 1] === "--regras" ? regrasArq : v)), ...extra], env);
     let contagens = null;
     let detalhe = null;
     try {
@@ -717,6 +719,48 @@ try {
   x = rodar(["calcular", "--regras", join(raiz, "nao-existe.json"), ...BASE.slice(2)]);
   afirmar(x.status === 2 && !x.stderr.includes("nao-existe"), "arquivo de regras ilegível → código 2");
 
+  console.log("gh — transitórios novos");
+  const grande = "Something went wrong while executing your query. This may be the result of a timeout";
+  mundo({ falhas: [{ operacao: "PesoDono", vezes: 1, stderr: grande }] });
+  afirmar((await gh.dono("org-z")) === "Organization" && chamadas("PesoDono").length === 2, "`Something went wrong` 1 vez → passa na segunda tentativa");
+  mundo({ falhas: [{ operacao: "PesoDono", vezes: 1, stderr: "timeout" }] });
+  afirmar((await gh.dono("org-z")) === "Organization" && chamadas("PesoDono").length === 2, "`timeout` 1 vez → passa na segunda tentativa");
+  mundo({ falhas: [{ operacao: "PesoDono", vezes: 1, stderr: "motor-segredo: boom" }] });
+  await erroGh(() => gh.dono("org-z"), "em PesoDono", ["motor-segredo"], "falha não transitória continua sem repetir");
+  afirmar(chamadas("PesoDono").length === 1, "falha não transitória: uma só chamada");
+  process.env.PESO_GH_TIMEOUT_MS = "300";
+  try {
+    mundo({ latenciaPrimeira: { PesoDono: 1000 } });
+    const antesDoTimeout = gh.chamadasFeitas();
+    afirmar((await gh.dono("org-z")) === "Organization", "timeout local: a segunda chamada passa");
+    await gh.drenar();
+    // O processo morto pelo timeout não chega a escrever no log: quem prova as duas chamadas é o contador.
+    afirmar(gh.chamadasFeitas() - antesDoTimeout === 2 && chamadas("PesoDono").length === 1, "timeout local: a primeira chamada é morta e repetida (2 processos, 1 linha de log)");
+  } finally {
+    delete process.env.PESO_GH_TIMEOUT_MS;
+  }
+  const semEntregueMundo = (extra = {}) =>
+    mundo({ projeto: projetoCom([item(1)], semEntregue), prs: [prDoCard(1, ARQ_3)], ...extra });
+  semEntregueMundo({ falhas: [{ operacao: "PesoCriarCampo", vezes: 1, stderr: "timeout" }] });
+  x = calcular(["--gravar", "--criar-campos"]);
+  afirmar(x.r.status === 2 && chamadas("PesoCriarCampo").length === 1 && !lerMundo().projeto.campos.some((c) => c.name === "Peso entregue"), "mutation com `timeout` → código 2, uma só PesoCriarCampo, nenhum campo criado");
+  semEntregueMundo({ falhas: [{ operacao: "PesoCriarCampo", vezes: 1, stderr: "secondary rate limit" }] });
+  x = calcular(["--gravar", "--criar-campos"]);
+  afirmar(x.r.status === 0 && chamadas("PesoCriarCampo").length === 2 && lerMundo().projeto.campos.filter((c) => c.name === "Peso entregue").length === 1, "mutation com `secondary rate limit` → repete e cria um campo só");
+
+  console.log("escritas em série com pausa");
+  mundo({ projeto: projetoCom([item(1), item(2)]), prs: [prDoCard(1, ARQ_3), prDoCard(2, ARQ_3)] });
+  x = calcular(["--gravar"], arqRegras, { PESO_PAUSA_ESCRITA_MS: "40" });
+  const escritas = [...chamadas("PesoGravar"), ...chamadas("PesoCriarCampo")].sort((a, b) => a.inicio - b.inicio);
+  afirmar(x.r.status === 0 && escritas.length === 4, `4 escritas (${escritas.length})`);
+  afirmar(escritas.slice(1).every((e, i) => e.inicio >= escritas[i].fim), "nenhuma escrita se sobrepõe a outra");
+  afirmar(escritas.slice(1).every((e, i) => e.inicio - escritas[i].fim >= 40), "o intervalo entre o fim de uma e o início da seguinte é ≥ 40 ms");
+
+  console.log("erro parcial — o que para");
+  mundo({ projeto: projetoCom([]), errosComSaidaZero: "PesoDono" });
+  x = calcular();
+  afirmar(x.r.status === 2 && x.saida.includes("em PesoDono") && !x.saida.includes("loja"), "errors com saída 0 sem `parcial` → código 2");
+
   console.log("argumentos");
   const cod = (args) => rodar(args).status;
   afirmar(cod(["calcular", ...BASE.map((v) => (v === "2026-11-02" ? "2026-02-30" : v))]) === 2, "data impossível → 2");
@@ -730,6 +774,10 @@ try {
   afirmar(cod(["calcular", ...BASE.map((v) => (v === "7" ? "0" : v))]) === 2, "--project 0 → 2");
   afirmar(cod(["calcular", "--regras", arqRegras]) === 2 && cod(["nada"]) === 2 && cod([]) === 2, "faltando opção ou subcomando desconhecido → 2");
   afirmar(cod(["relatorio", ...BASE, "--formato", "xml"]) === 2, "--formato inválido → 2");
+  afirmar(["0", "17", "x", "-1", "1.5"].every((v) => cod(["calcular", ...BASE, "--paralelo", v]) === 2), "--paralelo 0, 17, x, -1 e 1.5 → 2");
+  afirmar(cod(["calcular", ...BASE, "--paralelo"]) === 2 && cod(["calcular", ...BASE, "--paralelo", "2", "--paralelo", "3"]) === 2, "--paralelo sem valor ou repetido → 2");
+  mundo({ projeto: projetoCom([]) });
+  afirmar(cod(["calcular", ...BASE, "--paralelo", "3"]) === 0 && cod(["relatorio", ...BASE, "--paralelo", "16"]) === 0, "--paralelo 3 e 16 aceitos nos dois subcomandos");
   afirmar(cod(["constructor", ...BASE]) === 2 && cod(["toString", ...BASE]) === 2, "subcomando com nome do protótipo de Object → 2");
 } finally {
   rmSync(raiz, { recursive: true, force: true });
