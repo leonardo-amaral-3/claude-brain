@@ -24,6 +24,8 @@ import {
   cardDaPr,
   carregarRegras,
   dividirCredito,
+  ignorado,
+  linhasAntigas,
   pesoDe,
   primeiraVersao,
   semanaDe,
@@ -166,6 +168,59 @@ function preverCard(card, item, regras, c) {
   return { valor: gravado, origem: "gravado" };
 }
 
+// --- desconto de bug (R6) -----------------------------------------------------------------------------
+
+const JANELA_BUG_MS = 30 * 86_400_000;
+const STATUS_COM_LINHAS_ANTIGAS = ["modified", "removed", "renamed", "changed"];
+
+// Autores das linhas recentes que o conserto `pr` apaga ou altera: `Map<login, nº de linhas>`.
+// Qualquer falha do compare ou do blame lança ErroDeUso (quem chama conta `blameIndisponivel`).
+function origensRecentes(pr, card, regras, org) {
+  const cmp = gh.compare(pr.owner, pr.repo, pr.baseRefOid, pr.headRefOid);
+  if (!cmp.base) throw new ErroDeUso("peso: compare sem merge_base");
+  const consertoMs = Date.parse(pr.mergedAt);
+  const origens = new Map();
+  for (const arq of cmp.arquivos) {
+    if (!STATUS_COM_LINHAS_ANTIGAS.includes(arq.status) || !arq.patch) continue;
+    const caminho = arq.previous_filename ?? arq.filename;
+    if (ignorado(caminho, regras)) continue;
+    const linhas = linhasAntigas(arq.patch);
+    if (linhas.length === 0) continue;
+    const faixas = gh.blame(pr.owner, pr.repo, cmp.base, caminho);
+    for (const linha of linhas) {
+      const faixa = faixas.find((f) => f.inicio <= linha && linha <= f.fim);
+      const origem = (faixa?.prs ?? [])
+        .filter((p) => p.mergedAt && passaNosFiltros(p, regras) && cardDaPr(p, org).chave !== card.chave)
+        .sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt))[0];
+      if (!origem) continue;
+      const idade = consertoMs - Date.parse(origem.mergedAt);
+      if (idade < 0 || idade >= JANELA_BUG_MS) continue;
+      origens.set(origem.autor, (origens.get(origem.autor) ?? 0) + 1);
+    }
+  }
+  return origens;
+}
+
+// Marca em cada parte do card de bug o desconto: `parte.descontos = [{ autor, valor }]` (valores
+// negativos) e `parte.parteDoAutor` (o que quem conserta recebe). Só mexe no crédito por pessoa.
+function descontarBug(card, regras, org, c) {
+  for (const parte of card.partes) {
+    let origens;
+    try {
+      origens = origensRecentes(parte.pr, card, regras, org);
+    } catch (erro) {
+      if (!(erro instanceof ErroDeUso)) throw erro;
+      c.blameIndisponivel++;
+      continue;
+    }
+    if (origens.size === 0) continue;
+    c.prsComBugRecente++;
+    const total = [...origens.values()].reduce((a, b) => a + b, 0);
+    parte.descontos = [...origens].map(([autor, n]) => ({ autor, valor: (-parte.parte * n) / total }));
+    parte.parteDoAutor = origens.has(parte.autor) ? 0 : parte.parte;
+  }
+}
+
 // --- apuração (o que `calcular` e `relatorio` dividem) -----------------------------------------------
 
 // Devolve `{ contagens, cards, projeto, campos, faltam }`. `cards`: `[{ chave, owner, repo, numero, avulso,
@@ -220,13 +275,15 @@ export function apurar(o, regras) {
     card.previsto = previsto.valor;
     card.origemPrevisto = previsto.origem;
     card.peso = card.previsto === null ? card.entregue : Math.min(card.previsto, card.entregue);
-    if (card.item && !o.soEntregue && (card.item.tipo ?? "").toLowerCase().includes(regras.bug.opcao.toLowerCase())) c.bugs++;
+    const ehBug = card.item && !o.soEntregue && (card.item.tipo ?? "").toLowerCase().includes(regras.bug.opcao.toLowerCase());
+    if (ehBug) c.bugs++;
     card.partes = dividirCredito(card.peso, card.prs, regras).map(({ pr, parte }) => ({
       pr,
       autor: pr.autor,
       parte,
       semana: semanaDe(pr.mergedAt),
     }));
+    if (ehBug) descontarBug(card, regras, o.org, c);
     cards.push(card);
   }
   return { contagens: c, cards, projeto, campos, faltam };
@@ -302,10 +359,10 @@ function lancamentosDe(card, desde) {
   const lanc = [];
   for (const p of card.partes) {
     if (p.pr.mergedAt.slice(0, 10) < desde) continue;
-    lanc.push({ autor: p.autor, semana: p.semana, valor: p.parte, pr: true });
+    lanc.push({ autor: p.autor, semana: p.semana, valor: p.parteDoAutor ?? p.parte, pr: true });
+    // Desconto de bug (R6): negativo para os autores das linhas recentes, na semana do conserto.
+    for (const d of p.descontos ?? []) lanc.push({ autor: d.autor, semana: p.semana, valor: d.valor, pr: false });
   }
-  // Ponto de entrada dos descontos de bug (task 6 do card #96): ela acrescenta aqui os lançamentos
-  // negativos (`{ autor, semana, valor, pr: false }`) e troca a parte de quem conserta.
   return lanc;
 }
 
