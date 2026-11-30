@@ -560,6 +560,7 @@ async function main() {
     saida = o.subcomando === "calcular" ? await calcular(o, regras) : await relatorio(o, regras);
   } catch (erro) {
     if (!(erro instanceof ErroDeUso)) throw erro;
+    gh.abortar();
     await gh.drenar();
     process.stderr.write(`${erro.message}\n`, () => process.exit(2));
     return;

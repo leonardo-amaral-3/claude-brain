@@ -37,7 +37,8 @@ if (!dir) {
   console.error("peso-gh-falso: PESO_FALSO_DIR ausente");
   process.exit(2);
 }
-const inicio = Date.now();
+// O nascimento do processo, e não o fim do boot do node: a sobreposição e a pausa medem desde o spawn.
+const inicio = Math.floor(performance.timeOrigin);
 const args = process.argv.slice(2);
 const arqMundo = join(dir, "mundo.json");
 const mundo = JSON.parse(readFileSync(arqMundo, "utf8"));

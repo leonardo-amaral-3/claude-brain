@@ -1074,6 +1074,18 @@ try {
   mundo({ projeto: projetoCom([]) });
   afirmar(cod(["calcular", ...BASE, "--paralelo", "3"]) === 0 && cod(["relatorio", ...BASE, "--paralelo", "16"]) === 0, "--paralelo 3 e 16 aceitos nos dois subcomandos");
   afirmar(cod(["constructor", ...BASE]) === 2 && cod(["toString", ...BASE]) === 2, "subcomando com nome do protótipo de Object → 2");
+
+  // Por último: `abortar()` vale para o resto do processo.
+  console.log("abortar — nenhum gh nasce depois do erro fatal");
+  mundo({ latencia: { PesoDono: 300 } });
+  gh.definirParalelo(1);
+  const antesDoAborto = gh.chamadasFeitas();
+  const emVoo = gh.dono("org-z").then(() => "ok", (e) => e.message);
+  const naFila = gh.dono("org-z").then(() => "ok", (e) => e.message);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  gh.abortar();
+  await gh.drenar();
+  afirmar((await emVoo) === "ok" && (await naFila) === "peso: abortado" && gh.chamadasFeitas() - antesDoAborto === 1, "a chamada em voo termina, a da fila do semáforo não inicia gh (1 processo)");
 } finally {
   rmSync(raiz, { recursive: true, force: true });
 }
