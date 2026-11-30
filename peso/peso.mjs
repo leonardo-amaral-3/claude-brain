@@ -81,7 +81,7 @@ function dataValida(nome, texto) {
 
 export function lerArgumentos(argv) {
   const [sub, ...resto] = argv;
-  if (!(sub in SUBCOMANDOS)) throw new ErroDeUso(`peso: subcomando desconhecido: ${sub ?? "(nenhum)"}. Uso: calcular | relatorio`);
+  if (!Object.hasOwn(SUBCOMANDOS, sub ?? "")) throw new ErroDeUso(`peso: subcomando desconhecido: ${sub ?? "(nenhum)"}. Uso: calcular | relatorio`);
   const o = lerOpcoes(resto, SUBCOMANDOS[sub]);
   if (!/^[1-9][0-9]*$/.test(o["--project"])) throw new ErroDeUso("peso: --project deve ser um inteiro maior que zero");
   const desde = dataValida("--desde", o["--desde"]);
@@ -425,8 +425,13 @@ function relatorioMd(ag) {
 function conferirSaida(saida) {
   const pasta = dirname(resolve(saida));
   if (!existsSync(pasta) || !statSync(pasta).isDirectory()) throw new ErroDeUso("peso: pasta de --saida não existe");
-  const git = spawnSync("git", ["-C", pasta, "rev-parse", "--show-toplevel"], { stdio: "ignore" });
+  // `--git-dir` responde também dentro de `.git/` e de repo bare. Só "not a git repository" libera:
+  // qualquer outra falha (git ausente, dubious ownership) recusa, porque o relatório traz logins.
+  const git = spawnSync("git", ["-C", pasta, "rev-parse", "--git-dir"], { encoding: "utf8" });
   if (git.status === 0) throw new ErroDeUso("peso: --saida dentro de um repositório git");
+  if (git.status !== 128 || !/not a git repository/i.test(git.stderr ?? "")) {
+    throw new ErroDeUso("peso: não foi possível conferir se --saida está fora de um repositório git");
+  }
 }
 
 function relatorio(o, regras) {
@@ -435,7 +440,11 @@ function relatorio(o, regras) {
   console.error(`peso: ${ag.pessoas.length} pessoas em ${ag.semanas.length} semanas`);
   const corpo = o.formato === "json" ? relatorioJson(ag) : relatorioMd(ag);
   if (!o.saida) return corpo;
-  writeFileSync(o.saida, corpo);
+  try {
+    writeFileSync(o.saida, corpo);
+  } catch {
+    throw new ErroDeUso("peso: não foi possível gravar --saida");
+  }
   return "";
 }
 

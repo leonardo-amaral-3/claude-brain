@@ -153,7 +153,8 @@ export function itens(projetoId, campoBug) {
   const lista = [];
   let cursor = null;
   do {
-    const items = graphql("PesoItens", Q_ITENS, { projeto: projetoId, cursor, campoBug }).node.items;
+    const items = graphql("PesoItens", Q_ITENS, { projeto: projetoId, cursor, campoBug })?.node?.items;
+    if (!items) throw new ErroDeUso("peso: itens do Project ilegíveis (token sem acesso ao Project?)");
     for (const no of items.nodes) {
       const c = no.content;
       if (!c?.number) continue;
@@ -176,7 +177,8 @@ const Q_CRIAR_CAMPO = `mutation PesoCriarCampo($projeto: ID!, $nome: String!) {
     projectV2Field { ... on ProjectV2Field { id name dataType } } } }`;
 
 export function criarCampo(projetoId, nome) {
-  const c = graphql("PesoCriarCampo", Q_CRIAR_CAMPO, { projeto: projetoId, nome }).createProjectV2Field.projectV2Field;
+  const c = graphql("PesoCriarCampo", Q_CRIAR_CAMPO, { projeto: projetoId, nome })?.createProjectV2Field?.projectV2Field;
+  if (!c?.id) throw new ErroDeUso("peso: não foi possível criar campo no Project");
   return { id: c.id, name: c.name, dataType: c.dataType };
 }
 

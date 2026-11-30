@@ -636,6 +636,10 @@ try {
   afirmar(rel.status === 0 && rel.stdout === "" && readFileSync(join(pastaLivre, "peso.md"), "utf8").startsWith("# Peso por pessoa"), "--saida fora de git → arquivo gravado e stdout vazio");
   rel = relatorio(["--saida", join(pastaLivre, "nao-existe", "peso.md")]);
   afirmar(rel.status === 2, "--saida em pasta inexistente → código 2");
+  rel = relatorio(["--saida", join(pastaGit, ".git", "peso.md")]);
+  afirmar(rel.status === 2 && !existsSync(join(pastaGit, ".git", "peso.md")), "--saida dentro de .git/ → código 2 e arquivo não criado");
+  rel = relatorio(["--saida", pastaLivre]);
+  afirmar(rel.status === 2 && rel.stderr.includes("não foi possível gravar --saida") && !rel.stderr.includes("EISDIR"), "--saida que é pasta → código 2 sem a mensagem do sistema");
 
   console.log("R8 — logs sem nomes");
   mundo({
@@ -683,6 +687,7 @@ try {
   afirmar(cod(["calcular", ...BASE.map((v) => (v === "7" ? "0" : v))]) === 2, "--project 0 → 2");
   afirmar(cod(["calcular", "--regras", arqRegras]) === 2 && cod(["nada"]) === 2 && cod([]) === 2, "faltando opção ou subcomando desconhecido → 2");
   afirmar(cod(["relatorio", ...BASE, "--formato", "xml"]) === 2, "--formato inválido → 2");
+  afirmar(cod(["constructor", ...BASE]) === 2 && cod(["toString", ...BASE]) === 2, "subcomando com nome do protótipo de Object → 2");
 } finally {
   rmSync(raiz, { recursive: true, force: true });
 }
