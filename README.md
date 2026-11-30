@@ -311,6 +311,7 @@ claude-brain/
 ├── skills/                     15 skills → ~/.claude/skills/
 │   └── _comum/                 fonte dos blocos comuns, carimbada por scripts/skills-comum.mjs
 ├── scripts/                    skills-comum.mjs (blocos comuns das skills), classificar-parada.mjs (motivo da PARADA, atrás da flag do Jev)
+├── peso/                       motor do peso por card (roda do checkout, não entra na instalação) → docs/peso.md
 ├── hooks/                      8 arquivos → ~/.claude/hooks/
 │   ├── brain-config.js         lê o brain-workspaces.json (compartilhado pelos outros)
 │   ├── jev.js                  cliente do Jev (TypeSafe AI); cada uso liga em BRAIN_JEV
@@ -329,7 +330,8 @@ claude-brain/
 │   └── settings.hooks.json
 ├── docs/
 │   ├── workspace-e-obsidian.md  estrutura de pastas e setup do cofre
-│   └── esteira-gm.md            a esteira em detalhe
+│   ├── esteira-gm.md            a esteira em detalhe
+│   └── peso.md                  o motor do peso por card: como rodar e o formato das regras
 ├── install.ps1 / install.sh
 └── sync.ps1 / sync.sh
 ```
