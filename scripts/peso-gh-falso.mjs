@@ -4,7 +4,8 @@
 // PESO_FALSO_DIR apontando para a pasta. A superfície é exatamente a de peso/github.mjs; o resto sai 3.
 //
 // Estado: $PESO_FALSO_DIR/mundo.json (mutável: as mutations o alteram), gh-chamadas.log (uma linha JSON
-// `{operacao, variaveis}` por chamada) e falhas-contagem.json (quantas vezes cada falha forçada já saiu).
+// `{operacao, variaveis, inicio, fim}` por chamada, escrita no exit) e as marcas `falha-<op>-<k>` e
+// `lat-<op>` (criadas com `wx`, atômicas sob chamadas simultâneas: quantas falhas já saíram, primeira chamada).
 //
 // mundo.json: { dono:{login,tipo}, projeto:{number,id,campos:[{id,name,dataType}],itens:[{id,card,tipo,valores:{}}]},
 //   prs:[{repo,owner,number,author,authorTipo,body,mergedAt,baseRefName,headRefName,baseRefOid,headRefOid,files:[{path,changeType}]}],
@@ -17,9 +18,18 @@
 // - `contagemForcada`: soma `n` ao `issueCount` de toda janela de MAIS de um dia que contém o dia; a chave
 //   `"AAAA-MM-DD!"` soma também na janela de um dia só (é o que faz a busca desistir com código 2).
 // - `falhas`: a operação (nome GraphQL, ou `Compare`) sai 1 com o `stderr` dado nas primeiras `vezes` chamadas.
+// - `latencia`: {padrao:ms, "<Operacao>":ms}, dorme antes de responder (inclusive falha); `latenciaPrimeira`:
+//   {"<Operacao>":ms} dorme só na primeira chamada daquela operação.
+// - Lotes (`PesoComentariosLote` 100 por alias, `PesoReferenciasLote` 50, `PesoEdicoesLote`): respondem por índice
+//   `i` das variáveis (`o<i>/r<i>/n<i>` ou `id<i>`), alias `c<i>`/`r<i>`/`e<i>`.
+// - `ilegiveis`: ["<dono/repo#n>" | "<id de comentário>" | {alvo, tipo, operacao}]: o alias (ou a raiz) vem null,
+//   com erro {type (padrão NOT_FOUND), path, message}, saída 1 com `{data, errors}` no stdout (P1).
+//   Item do Project com `ilegivel: true`: content null e erro com path ["node","items","nodes",i,"content"].
+// - `parcialSemPath`: "<Operacao>" responde data + erro SEM path, saída 1.
+//   `errosComSaidaZero`: "<Operacao>" responde data + erro com path, saída 0.
 // - `buscaSolta`: a busca ignora o `merged:A..B` (para provar a defesa de `mergedAt` e a deduplicação).
 // - blame sem entrada no mapa → falha 1; compare sem entrada → HTTP 404.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const dir = process.env.PESO_FALSO_DIR;
@@ -27,6 +37,7 @@ if (!dir) {
   console.error("peso-gh-falso: PESO_FALSO_DIR ausente");
   process.exit(2);
 }
+const inicio = Date.now();
 const args = process.argv.slice(2);
 const arqMundo = join(dir, "mundo.json");
 const mundo = JSON.parse(readFileSync(arqMundo, "utf8"));
@@ -35,7 +46,19 @@ const saida = (obj) => {
   process.stdout.write(JSON.stringify(obj) + "\n");
   process.exit(0);
 };
-const dados = (data) => saida({ data });
+const parcial = (data, erros, codigo = 1) => {
+  process.stdout.write(JSON.stringify({ data, errors: erros }) + "\n");
+  process.stderr.write(erros.map((e) => e.message).join("\n") + "\n");
+  process.exit(codigo);
+};
+const dados = (data) => {
+  if (mundo.parcialSemPath === operacao) parcial(data, [{ message: "peso-gh-falso: erro parcial sem path" }]);
+  if (mundo.errosComSaidaZero === operacao) {
+    process.stdout.write(JSON.stringify({ data, errors: [{ type: "NOT_FOUND", path: ["x"], message: "peso-gh-falso: erro com saída 0" }] }) + "\n");
+    process.exit(0);
+  }
+  saida({ data });
+};
 const falha = (msg, codigo = 1) => {
   process.stderr.write(msg + "\n");
   process.exit(codigo);
@@ -61,18 +84,37 @@ if (cmd === "api" && alvo === "graphql") {
   operacao = "Compare";
   caminhoRest = alvo;
 }
-appendFileSync(join(dir, "gh-chamadas.log"), JSON.stringify({ operacao, variaveis, caminho: caminhoRest, args: operacao ? undefined : args }) + "\n");
+process.on("exit", () => {
+  appendFileSync(
+    join(dir, "gh-chamadas.log"),
+    JSON.stringify({ operacao, variaveis, caminho: caminhoRest, args: operacao ? undefined : args, inicio, fim: Date.now() }) + "\n",
+  );
+});
 if (!operacao) falha(`peso-gh-falso: comando fora da superfície do github.mjs: ${args.join(" ")}`, 3);
 
+// Cria a marca com `wx`: só um processo, entre os simultâneos, consegue criá-la.
+function marca(nome) {
+  try {
+    closeSync(openSync(join(dir, nome), "wx"));
+    return true;
+  } catch (e) {
+    if (e.code === "EEXIST") return false;
+    throw e;
+  }
+}
+const dormir = (ms) => {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+// --- latência ----------------------------------------------------------------------------------------
+dormir(mundo.latencia?.[operacao] ?? mundo.latencia?.padrao ?? 0);
+if (mundo.latenciaPrimeira?.[operacao] && marca(`lat-${operacao}`)) dormir(mundo.latenciaPrimeira[operacao]);
+
 // --- falhas forçadas ---------------------------------------------------------------------------------
-const arqContagem = join(dir, "falhas-contagem.json");
-const contagem = existsSync(arqContagem) ? JSON.parse(readFileSync(arqContagem, "utf8")) : {};
 for (const f of mundo.falhas || []) {
   if (f.operacao !== operacao) continue;
-  if ((contagem[operacao] || 0) < f.vezes) {
-    contagem[operacao] = (contagem[operacao] || 0) + 1;
-    writeFileSync(arqContagem, JSON.stringify(contagem));
-    falha(f.stderr || "peso-gh-falso: falha forçada");
+  for (let k = 0; k < f.vezes; k++) {
+    if (marca(`falha-${operacao}-${k}`)) falha(f.stderr || "peso-gh-falso: falha forçada");
   }
 }
 
@@ -98,6 +140,39 @@ const minusculo = (s) => String(s).toLowerCase();
 const achaPr = (owner, nome, numero) =>
   (mundo.prs || []).find((p) => minusculo(p.owner) === minusculo(owner) && minusculo(p.repo) === minusculo(nome) && p.number === numero);
 const dia = (iso) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86400000);
+
+// Entrada de `ilegiveis` que bate com `alvo` (chave `dono/repo#n` ou id de comentário) nesta operação → tipo do erro.
+function ilegivel(alvo) {
+  for (const e of mundo.ilegiveis || []) {
+    const o = typeof e === "string" ? { alvo: e } : e;
+    if (o.operacao && o.operacao !== operacao) continue;
+    if (minusculo(o.alvo) === minusculo(alvo)) return o.tipo || "NOT_FOUND";
+  }
+  return null;
+}
+const erroDe = (tipo, path) => ({ type: tipo, path, message: `Could not resolve to a node (${path.join(".")})` });
+const indices = (prefixo) =>
+  Object.keys(variaveis)
+    .map((k) => new RegExp(`^${prefixo}(\\d+)$`).exec(k)?.[1])
+    .filter((i) => i !== undefined)
+    .map(Number)
+    .sort((a, b) => a - b);
+const chaveIssue = (o, r, n) => minusculo(`${o}/${r}#${n}`);
+const nosReferencia = (r) => ({ source: typeof r === "number" ? noPr(mundo.prs.find((p) => p.number === r)) : noPr(r) });
+const nosComentario = (x) => ({ id: x.id, body: x.body, createdAt: x.createdAt, lastEditedAt: x.lastEditedAt ?? null });
+
+// Resposta de lote: um alias por índice; ilegível → alias null + erro com path [alias]; erro → saída 1 (P1).
+function lote(prefixo, alias, resolve) {
+  const data = {};
+  const erros = [];
+  for (const i of indices(prefixo)) {
+    const r = resolve(i);
+    data[`${alias}${i}`] = r.tipo ? null : r.valor;
+    if (r.tipo) erros.push(erroDe(r.tipo, [`${alias}${i}`]));
+  }
+  if (erros.length) parcial(data, erros);
+  dados(data);
+}
 
 // --- operações ---------------------------------------------------------------------------------------
 if (operacao === "PesoDono") {
@@ -128,7 +203,16 @@ if (operacao === "PesoItens") {
       entregue: num("Peso entregue"),
     };
   });
-  dados({ node: { items: pagina(todos, 100, variaveis.cursor) } });
+  const pg = pagina(todos, 100, variaveis.cursor);
+  const ini = variaveis.cursor ? Number(variaveis.cursor) : 0;
+  const erros = [];
+  pg.nodes.forEach((n, i) => {
+    if (!mundo.projeto.itens[ini + i].ilegivel) return;
+    n.content = null;
+    erros.push(erroDe("FORBIDDEN", ["node", "items", "nodes", i, "content"]));
+  });
+  if (erros.length) parcial({ node: { items: pg } }, erros);
+  dados({ node: { items: pg } });
 }
 
 if (operacao === "PesoBusca") {
@@ -161,6 +245,8 @@ if (operacao === "PesoArquivos") {
 
 if (operacao === "PesoReferencias") {
   const chave = minusculo(`${variaveis.owner}/${variaveis.nome}#${variaveis.numero}`);
+  const t = ilegivel(chave);
+  if (t) parcial({ repository: null }, [erroDe(t, ["repository"])]);
   const lista = (mundo.referencias || {})[chave] || [];
   const nos = pagina(lista, 100, variaveis.cursor);
   dados({
@@ -168,7 +254,7 @@ if (operacao === "PesoReferencias") {
       issue: {
         timelineItems: {
           pageInfo: nos.pageInfo,
-          nodes: nos.nodes.map((r) => ({ source: typeof r === "number" ? noPr(mundo.prs.find((p) => p.number === r)) : noPr(r) })),
+          nodes: nos.nodes.map(nosReferencia),
         },
       },
     },
@@ -177,6 +263,8 @@ if (operacao === "PesoReferencias") {
 
 if (operacao === "PesoComentarios") {
   const chave = minusculo(`${variaveis.owner}/${variaveis.nome}#${variaveis.numero}`);
+  const t = ilegivel(chave);
+  if (t) parcial({ repository: null }, [erroDe(t, ["repository"])]);
   const lista = (mundo.comentarios || {})[chave] || [];
   const c = pagina(lista, 100, variaveis.cursor);
   dados({
@@ -184,14 +272,47 @@ if (operacao === "PesoComentarios") {
       issue: {
         comments: {
           pageInfo: c.pageInfo,
-          nodes: c.nodes.map((x) => ({ id: x.id, body: x.body, createdAt: x.createdAt, lastEditedAt: x.lastEditedAt ?? null })),
+          nodes: c.nodes.map(nosComentario),
         },
       },
     },
   });
 }
 
+if (operacao === "PesoComentariosLote") {
+  lote("n", "c", (i) => {
+    const chave = chaveIssue(variaveis[`o${i}`], variaveis[`r${i}`], variaveis[`n${i}`]);
+    const t = ilegivel(chave);
+    if (t) return { tipo: t };
+    const c = pagina((mundo.comentarios || {})[chave] || [], 100, null);
+    return { valor: { issue: { comments: { pageInfo: c.pageInfo, nodes: c.nodes.map(nosComentario) } } } };
+  });
+}
+
+if (operacao === "PesoReferenciasLote") {
+  lote("n", "r", (i) => {
+    const chave = chaveIssue(variaveis[`o${i}`], variaveis[`r${i}`], variaveis[`n${i}`]);
+    const t = ilegivel(chave);
+    if (t) return { tipo: t };
+    const nos = pagina((mundo.referencias || {})[chave] || [], 50, null);
+    return { valor: { issue: { timelineItems: { pageInfo: nos.pageInfo, nodes: nos.nodes.map(nosReferencia) } } } };
+  });
+}
+
+if (operacao === "PesoEdicoesLote") {
+  const todos = Object.values(mundo.comentarios || {}).flat();
+  lote("id", "e", (i) => {
+    const id = variaveis[`id${i}`];
+    const t = ilegivel(id);
+    if (t) return { tipo: t };
+    const c = todos.find((x) => x.id === id);
+    return { valor: c ? { userContentEdits: c.edicoes ? { nodes: c.edicoes } : null } : null };
+  });
+}
+
 if (operacao === "PesoEdicoes") {
+  const t = ilegivel(variaveis.id);
+  if (t) parcial({ node: null }, [erroDe(t, ["node"])]);
   const todos = Object.values(mundo.comentarios || {}).flat();
   const c = todos.find((x) => x.id === variaveis.id);
   dados({ node: c ? { userContentEdits: c.edicoes ? { nodes: c.edicoes } : null } : null });

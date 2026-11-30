@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 2
 Depende de: —
 Toca: `scripts/peso-gh-falso.mjs`, `scripts/peso-teste.mjs`
