@@ -120,10 +120,13 @@ try {
     afirmar(local(["--tratamento", tratamentoArq]).r.status === 1, "sha que não é da branch → recusa");
     writeFileSync(tratamentoArq, `${A1}: aceito: isso não vale para media\n`);
     afirmar(local(["--tratamento", tratamentoArq]).r.status === 1, "aceito em achado que não é baixa → recusa");
-    gravarPareceres("0".repeat(14));
+    gravarPareceres(git(clone, "rev-parse", "HEAD~1"));
     writeFileSync(tratamentoArq, `${A1}: corrigido em ${correcao.slice(0, 9)}\n`);
     const velho = local(["--tratamento", tratamentoArq]);
-    afirmar(velho.r.status === 1 && velho.saida.falhas.some((f) => f.startsWith("pareceres:")), "parecer de outro head → recusa");
+    afirmar(velho.r.status === 1 && velho.saida.falhas.some((f) => f.startsWith("pareceres:")), "parecer de um head anterior, com diff desde então → recusa");
+    gravarPareceres("0".repeat(14));
+    const outroCard = local();
+    afirmar(outroCard.r.status === 0 && outroCard.saida.condicoes.transicao === true, "parecer de outro card (head fora do histórico) no git-common-dir não tira este da transição");
     rmSync(join(comum, "pareceres"), { recursive: true, force: true });
     const nada = local();
     afirmar(nada.r.status === 0 && nada.saida.condicoes.transicao === true, "sem nenhum parecer local: transição, vale a regra antiga");
@@ -157,6 +160,22 @@ try {
     novoEstado({ pr: { headRefOid: "f".repeat(40) } });
     const outro = rodar(["--publicar", ...base, "--pr", "7"]);
     afirmar(outro.r.status === 1 && outro.saida.falhas.some((f) => f.startsWith("veredito local")) && lerEstado().pr.comments.length === 0, "veredito local de outro sha não vale, e nada é publicado");
+    // O veredito prende o conteúdo: um parecer trocado depois do --local não é publicado com o veredito velho.
+    novoEstado();
+    const arqRevisor = join(comum, "pareceres", RODADA, "revisor.json");
+    writeFileSync(arqRevisor, JSON.stringify({ ...JSON.parse(readFileSync(arqRevisor, "utf8")), achados: [] }));
+    const trocado = rodar(["--publicar", ...base, "--pr", "7"]);
+    afirmar(trocado.r.status === 1 && trocado.saida.falhas.some((f) => f.includes("mudaram depois do --local")) && lerEstado().pr.comments.length === 0, "parecer trocado depois do --local → recusa, nada publicado");
+    // Transição: o --publicar só aceita "nada a publicar" com o veredito de transição do --local no head.
+    rmSync(join(comum, "pareceres"), { recursive: true, force: true });
+    rmSync(join(comum, "vereditos"), { recursive: true, force: true });
+    const semVeredito = rodar(["--publicar", ...base, "--pr", "7"]);
+    afirmar(semVeredito.r.status === 1 && semVeredito.saida.falhas.some((f) => f.startsWith("veredito local")), "transição sem veredito do --local → recusa");
+    afirmar(local().saida?.condicoes?.transicao === true, "--local sem pareceres → transição, com veredito gravado");
+    const transicao = rodar(["--publicar", ...base, "--pr", "7"]);
+    afirmar(transicao.r.status === 0 && transicao.saida.publicados.length === 0 && lerEstado().pr.comments.length === 0, "transição com veredito → sai 0 sem publicar nada");
+    gravarPareceres(head);
+    local(["--tratamento", tratamentoArq]);
     const chamadas = readFileSync(estado + ".chamadas", "utf8").split("\n");
     afirmar(chamadas.filter((c) => c.startsWith("pr comment")).length === 2, "a única escrita do script é `gh pr comment`");
   }
@@ -198,6 +217,8 @@ try {
     afirmar(rodar(["--local", "--publicar", "--repo", "o/r"]).r.status === 2, "dois modos → código 2");
     afirmar(rodar(["--publicar", "--repo", "o/r"]).r.status === 2, "--publicar sem --pr → código 2");
     afirmar(rodar(["--so-comentarios", "--repo", "o/r", "--pr", "x"]).r.status === 2, "--pr que não é número → código 2");
+    afirmar(rodar(["--local", "--repo", "o/r", "--head", "../x"]).r.status === 2, "--head que não é sha → código 2 (vira nome de arquivo do veredito)");
+    afirmar(rodar(["--local", "--repo", "o/r", "--card", "x"]).r.status === 2, "--card que não é número → código 2");
   }
 } finally {
   rmSync(raiz, { recursive: true, force: true });

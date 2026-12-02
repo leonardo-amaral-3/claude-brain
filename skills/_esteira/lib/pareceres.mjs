@@ -11,6 +11,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { comentarioPermitido } from "./tratamento.mjs";
 
+// `rodada` e `papel` viram nome de arquivo e argumento: só letras, dígitos e hífen. `head_revisado` vai ao
+// git: só sha em hex (um valor começando com `-` viraria opção).
+const NOME = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+const SHA_HEX = /^[0-9a-f]{7,40}$/i;
 const SEVERIDADES = new Map([["alta", "alta"], ["media", "media"], ["média", "media"], ["baixa", "baixa"]]);
 
 /** Erros de forma do parecer v1 (lista vazia = válido). Os ids precisam estar completos. */
@@ -20,13 +24,17 @@ export function errosDoParecer(p) {
   if (p === null || typeof p !== "object" || Array.isArray(p)) return ["não é um objeto"];
   if (p.versao !== 1) e.push("versao diferente de 1");
   if (!texto(p.rodada)) e.push("sem rodada");
+  else if (!NOME.test(p.rodada)) e.push("rodada fora de [A-Za-z0-9-]");
   if (!texto(p.papel)) e.push("sem papel");
+  else if (!NOME.test(p.papel)) e.push("papel fora de [A-Za-z0-9-]");
   if (texto(p.rodada) && texto(p.papel) && p.id_parecer !== `${p.rodada}/${p.papel}`) e.push("id_parecer não é <rodada>/<papel>");
   if (!texto(p.etapa)) e.push("sem etapa");
   if (!texto(p.executor)) e.push("sem executor");
   if (!texto(p.modelo)) e.push("sem modelo");
   if (p.estado !== "ok" && p.estado !== "falhou") e.push("estado fora de ok|falhou");
-  if (!(p.head_revisado === null || texto(p.head_revisado))) e.push("head_revisado nem sha nem null");
+  if (!(p.head_revisado === null || (texto(p.head_revisado) && SHA_HEX.test(p.head_revisado)))) e.push("head_revisado nem sha nem null");
+  // Na etapa `codigo` há sempre um head a revisar (nas de spec e plano o `range` é null e o head também).
+  if (p.etapa === "codigo" && p.estado === "ok" && p.head_revisado === null) e.push("parecer ok de codigo sem head_revisado: só o que falhou pode não ter head");
   if (!Array.isArray(p.achados)) e.push("achados não é lista");
   else {
     p.achados.forEach((a, i) => {

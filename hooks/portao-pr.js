@@ -7,7 +7,13 @@
 //
 // Reconhece `gh pr create` e `gh pr merge` tambem em comandos compostos (`&&`, `||`, `;`, `|`, `&`, quebra
 // de linha, subshell, `$(...)`, crases, `bash -c "..."`, `eval "..."`) e com flags globais do gh no meio
-// (`gh -R o/r pr merge 3`). Aspas protegem: `echo "gh pr create"` nao e um comando gh.
+// (`gh -R o/r pr merge 3`, `gh pr -R o/r merge 3`), depois de palavras reservadas (`then`, `do`, `else`, `!`)
+// e de envoltorios com flags (`env -i`, `sudo -u x`). Aspas protegem: `echo "gh pr create"` nao e um comando gh.
+//
+// Limites conhecidos (aviso precoce, nao fronteira; spec `### Technical Decisions`, controle em tres camadas):
+// `$(...)` dentro de aspas duplas, o comando montado por variavel (`$g pr merge`), `cd $VAR`, a PR dada pelo
+// nome da branch (`gh pr merge feat/x` avalia a PR da branch atual) e `gh pr create --head outra` (avalia o
+// HEAD do cwd). Nesses casos o hook nao avisa; o check `portao` e o `merge-dev.mjs` continuam valendo.
 //
 // Antes da PR (`create`): roda `portao-pr.mjs --local`. O condutor deixa, em <git-common-dir>/esteira/,
 // `tratamento.md` e `criterios.json` quando existem; o hook os repassa.
@@ -56,6 +62,10 @@ function tokenizar(texto) {
 
 const FLAGS_GH_COM_VALOR = new Set(['-R', '--repo', '--hostname']);
 const ENVOLTORIOS = new Set(['sudo', 'command', 'exec', 'time', 'env', 'nohup', 'nice', 'xargs']);
+// Flags de envoltorio que levam valor na palavra seguinte (`sudo -u x gh ...`, `env -u VAR gh ...`).
+const FLAGS_ENVOLTORIO_COM_VALOR = new Set(['-u', '-g', '-h', '-p', '-C', '-S', '-n', '-I', '-L', '-P', '-d', '-s', '-E', '-a']);
+// Palavras reservadas do shell que podem abrir um segmento: `if x; then gh pr merge 3; fi`.
+const RESERVADAS = new Set(['then', 'do', 'else', 'elif', '!', 'if', 'while', 'until']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash']);
 
 // Acha as invocacoes de `gh pr create|merge` num comando. Devolve [{ acao, args, cd }].
@@ -68,7 +78,12 @@ function acharInvocacoes(comando, cdInicial, profundidade) {
   const processa = () => {
     if (seg.length === 0) return;
     let i = 0;
-    while (i < seg.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(seg[i]) || ENVOLTORIOS.has(path.basename(seg[i])))) i++;
+    while (i < seg.length) {
+      if (RESERVADAS.has(seg[i]) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(seg[i])) { i++; continue; }
+      if (!ENVOLTORIOS.has(path.basename(seg[i]))) break;
+      i++;
+      while (i < seg.length && seg[i].startsWith('-')) i += FLAGS_ENVOLTORIO_COM_VALOR.has(seg[i]) ? 2 : 1;
+    }
     const palavras = seg.slice(i);
     seg = [];
     if (palavras.length === 0) return;
@@ -88,7 +103,10 @@ function acharInvocacoes(comando, cdInicial, profundidade) {
     }
     if (palavras[j] !== 'pr') return;
     j++;
-    while (j < palavras.length && palavras[j].startsWith('-')) j++;
+    while (j < palavras.length && palavras[j].startsWith('-')) {
+      const flag = palavras[j].split('=')[0];
+      j += FLAGS_GH_COM_VALOR.has(flag) && !palavras[j].includes('=') ? 2 : 1;
+    }
     const acao = palavras[j];
     if (acao === 'create' || acao === 'merge') achados.push({ acao, args: palavras.slice(j + 1), todos: palavras.slice(1), cd });
   };

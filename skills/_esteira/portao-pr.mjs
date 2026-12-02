@@ -13,23 +13,26 @@
 // Uso:
 //   node portao-pr.mjs --local|--publicar|--so-comentarios --repo <owner>/<repo> [--pr <n>] [--base dev]
 //        [--spec <spec.md>] [--tratamento <arquivo>] [--criterios <arquivo.json>] [--config <arquivo.json>]
-//        [--autores a,b] [--papeis a,b,c] [--head <sha>] [--cwd <pasta>]
+//        [--autores a,b] [--papeis a,b,c] [--head <sha>] [--card <n>] [--cwd <pasta>]
+// `--card` é o card da própria PR no `--local` (depois de aberta, vem do `Card: #n` do corpo): um achado
+// tratado como `card #<esse>` é recusado, porque não adia nada.
 // Saída: uma linha JSON {modo, ok, head, rodada, condicoes, falhas[], notas[]}. Código 0 verde, 1 recusa com
 // motivo, 2 uso ou leitura (mensagem em pt-BR no stderr). Lê `gh` do ambiente; nada de segredo em arquivo.
 //
 // Transição (até a F4c): uma PR sem nenhum `gm:parecer` segue a regra antiga, o `gm:g4` de hoje.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lerG4 } from "./lib/merge-dev.mjs";
 import { escolherRodada, gitPadrao, lerPareceresDeComentarios, lerPareceresLocais } from "./lib/pareceres.mjs";
 import { autoresDaConfig, consultarSensivel, lerConfig, papeisDaEtapa, qaDaConfig } from "./lib/portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, lerFalas } from "./lib/qa-evidencia.mjs";
-import { autoresPermitidos, lerTratamento, validarTratamento } from "./lib/tratamento.mjs";
+import { autoresPermitidos, cardDaIssue, cardDoCorpoDaPr, lerTratamento, validarTratamento } from "./lib/tratamento.mjs";
 
 const MODOS = ["--local", "--publicar", "--so-comentarios"];
-const COM_VALOR = ["--repo", "--pr", "--base", "--spec", "--tratamento", "--criterios", "--config", "--autores", "--papeis", "--head", "--cwd"];
+const COM_VALOR = ["--repo", "--pr", "--base", "--spec", "--tratamento", "--criterios", "--config", "--autores", "--papeis", "--head", "--card", "--cwd"];
 const LIMITE_COMENTARIO = 60000;
 
 class ErroDeUso extends Error {}
@@ -51,13 +54,15 @@ export function lerArgumentos(argv) {
   if (!v.modo) throw new ErroDeUso(`falta o modo: ${MODOS.join(" | ")}`);
   if (!v["--repo"] || !/^[^/\s]+\/[^/\s]+$/.test(v["--repo"])) throw new ErroDeUso("--repo <owner>/<repo> é obrigatório");
   if (v["--pr"] !== undefined && !/^[1-9][0-9]*$/.test(v["--pr"])) throw new ErroDeUso("--pr deve ser um número de PR");
+  if (v["--head"] !== undefined && !/^[0-9a-f]{7,40}$/i.test(v["--head"])) throw new ErroDeUso("--head deve ser um sha em hex");
+  if (v["--card"] !== undefined && !/^[1-9][0-9]*$/.test(v["--card"])) throw new ErroDeUso("--card deve ser um número de card");
   if (v.modo !== "local" && v["--pr"] === undefined) throw new ErroDeUso(`${v.modo} precisa de --pr`);
   return {
     modo: v.modo, repo: v["--repo"], pr: v["--pr"] ?? null, base: v["--base"] ?? "dev", spec: v["--spec"] ?? null,
     tratamento: v["--tratamento"] ?? null, criterios: v["--criterios"] ?? null, config: v["--config"] ?? null,
     autores: v["--autores"] ? v["--autores"].split(",").map((s) => s.trim()).filter(Boolean) : null,
     papeis: v["--papeis"] ? v["--papeis"].split(",").map((s) => s.trim()).filter(Boolean) : null,
-    head: v["--head"] ?? null, cwd: resolve(v["--cwd"] ?? process.cwd()),
+    head: v["--head"] ?? null, card: v["--card"] ? Number(v["--card"]) : null, cwd: resolve(v["--cwd"] ?? process.cwd()),
   };
 }
 
@@ -120,7 +125,7 @@ function rodar(a) {
   // PR (quando existe): head e comentários.
   let pr = null;
   if (a.pr !== null) {
-    const r = gh(["pr", "view", a.pr, "--repo", a.repo, "--json", "state,headRefOid,comments"]);
+    const r = gh(["pr", "view", a.pr, "--repo", a.repo, "--json", "state,headRefOid,body,comments"]);
     if (r.status !== 0) throw new ErroDeUso(`gh pr view falhou: ${r.stderr.trim()}`);
     pr = jsonDe(r.stdout, "gh pr view");
     if (typeof pr?.headRefOid !== "string" || pr.headRefOid === "") throw new ErroDeUso("gh pr view: sem headRefOid");
@@ -129,7 +134,16 @@ function rodar(a) {
   const head = pr?.headRefOid ?? a.head ?? headDoCwd(a.cwd);
 
   // Pareceres: do disco (antes da PR) ou dos comentários (CI). O `--publicar` lê os dois.
-  const doDisco = a.modo === "so-comentarios" ? [] : lerPareceresLocais({ dir: git.dirDePareceres() });
+  // A pasta de pareceres é do `<git-common-dir>`, comum a todas as worktrees: só contam os que revisaram este
+  // head ou um ancestral dele. Os de outro card não podem tirar este da transição nem entrar na rodada; um
+  // local ilegível vira nota (não tem head confiável para decidir de quem é).
+  const doDisco = [];
+  if (a.modo !== "so-comentarios") {
+    for (const l of lerPareceresLocais({ dir: git.dirDePareceres() })) {
+      if (l.parecer === null) notas.push(`parecer local ilegível, ignorado (${l.origem}): ${l.erros.join("; ")}`);
+      else if (l.parecer.head_revisado === null || l.parecer.head_revisado === head || git.ehAncestral(l.parecer.head_revisado, head)) doDisco.push(l);
+    }
+  }
   const doPr = lerPareceresDeComentarios({ comentarios, autores });
   if (doPr.ignorados > 0) notas.push(`${doPr.ignorados} gm:parecer de autor não permitido ignorado(s)`);
   const lidos = [...doDisco, ...doPr.lidos];
@@ -143,9 +157,21 @@ function rodar(a) {
   const temMarcador = comentarios.some((c) => typeof c?.body === "string" && c.body.includes("<!-- gm:parecer"));
   const semParecer = lidos.length === 0 && !temMarcador;
   if (semParecer && a.modo === "so-comentarios") return regraAntiga({ a, comentarios, head, notas, falhas, condicoes, autores });
+  if (semParecer && a.modo === "publicar") {
+    // Só com o veredito de transição do --local neste head: sem ele, "nada a publicar" não se prova.
+    const v = lerVeredito(git, head);
+    if (!(v?.head === head && v.ok === true && v.condicoes?.transicao === true)) {
+      falhas.push(`veredito local: nenhum veredito verde para o head ${head.slice(0, 9)} (rode --local nesse sha)`);
+      return { modo: "publicar", ok: false, head, rodada: null, condicoes, falhas, notas, publicados: [] };
+    }
+    notas.push("transição: nenhum parecer a publicar; vale a regra antiga (gm:g4) até a F4c");
+    return { modo: "publicar", ok: true, head, rodada: null, condicoes: { transicao: true }, falhas, notas, publicados: [] };
+  }
   if (semParecer && a.modo === "local") {
     notas.push("transição: nenhum parecer local; vale a regra antiga (gm:g4) até a F4c");
-    return resultado(a, { ok: true, head, rodada: null, condicoes: { transicao: true }, falhas, notas });
+    const saida = { ok: true, head, rodada: null, condicoes: { transicao: true }, falhas, notas };
+    gravarVeredito(git, head, { ...saida, pareceres_sha256: null });
+    return resultado(a, saida);
   }
 
   // Papéis exigidos da etapa `codigo` (`seguranca?` só com spec sensível).
@@ -179,7 +205,7 @@ function rodar(a) {
       linhas = t.linhas;
       if (t.ignorados > 0) notas.push(`${t.ignorados} gm:g4 de autor não permitido ignorado(s)`);
     }
-    const ctx = contexto({ a, gh, git, pareceres, head, notas });
+    const ctx = contexto({ a, gh, git, pareceres, head, notas, autores, cardDaPr: a.card ?? cardDoCorpoDaPr(pr?.body) });
     const t = validarTratamento({ achados: rodada.achados, linhas, ctx });
     condicoes.tratamento = t.ok && !falhas.some((f) => f.startsWith("tratamento:"));
     for (const p of t.pendentes) falhas.push(`tratamento: ${p.id}: ${p.motivo}`);
@@ -203,9 +229,8 @@ function rodar(a) {
   const saida = { ok, head, rodada: rodada.rodada, condicoes, falhas, notas };
 
   if (a.modo === "local") {
-    const dir = join(dirname(git.dirDePareceres()), "vereditos");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `${head}.json`), JSON.stringify({ ...saida, modo: "local", ts: new Date().toISOString() }) + "\n");
+    // O veredito prende o sha E o conteúdo dos pareceres da rodada: o `--publicar` só publica o que foi julgado.
+    gravarVeredito(git, head, { ...saida, pareceres_sha256: rodada.rodada ? impressaoDosPareceres(pareceres, rodada.rodada) : null });
   }
   if (a.modo === "publicar") return { modo: "publicar", ...publicar({ a, gh, git, ok, saida, rodada, pareceres, comentarios, autores }) };
   return resultado(a, saida);
@@ -219,8 +244,32 @@ function headDoCwd(cwd) {
   return r.stdout.trim();
 }
 
+const caminhoDoVeredito = (git, head) => join(dirname(git.dirDePareceres()), "vereditos", `${head}.json`);
+
+function gravarVeredito(git, head, conteudo) {
+  const arquivo = caminhoDoVeredito(git, head);
+  mkdirSync(dirname(arquivo), { recursive: true });
+  writeFileSync(arquivo, JSON.stringify({ ...conteudo, modo: "local", ts: new Date().toISOString() }) + "\n");
+}
+
+function lerVeredito(git, head) {
+  try {
+    return JSON.parse(readFileSync(caminhoDoVeredito(git, head), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** sha256 dos pareceres da rodada, ordenados por id: o que o veredito julgou. */
+export function impressaoDosPareceres(pareceres, rodada) {
+  const unicos = new Map();
+  for (const p of pareceres) if (p.rodada === rodada && !unicos.has(p.id_parecer)) unicos.set(p.id_parecer, p);
+  const ordem = [...unicos.keys()].sort();
+  return createHash("sha256").update(JSON.stringify(ordem.map((id) => unicos.get(id)))).digest("hex");
+}
+
 // Consultas externas do R3, ligadas ao git e ao gh de verdade.
-function contexto({ a, gh, git, pareceres, head, notas }) {
+function contexto({ a, gh, git, pareceres, head, notas, autores, cardDaPr }) {
   const porId = new Map(pareceres.map((p) => [p.id_parecer, p]));
   // Sem a base remota o "fora da dev" não se prova: recusa em vez de aceitar em silêncio.
   if (executar("git", ["rev-parse", "--verify", "--quiet", `origin/${a.base}`], a.cwd).status !== 0) {
@@ -230,17 +279,13 @@ function contexto({ a, gh, git, pareceres, head, notas }) {
     ehAncestralDoHead: (sha) => git.ehAncestral(sha, head),
     estaNaBase: (sha) => git.ehAncestral(sha, `origin/${a.base}`),
     parecer: (id) => porId.get(id) ?? null,
+    cardDaPr,
     card: (n) => {
-      const r = gh(["issue", "view", String(n), "--repo", a.repo, "--json", "state,body,comments"]);
+      const r = gh(["issue", "view", String(n), "--repo", a.repo, "--json", "state,author,body,comments"]);
       if (r.status !== 0) return null;
-      const issue = jsonDe(r.stdout, "gh issue view");
-      const textos = [issue.body ?? "", ...(Array.isArray(issue.comments) ? issue.comments.map((c) => c?.body ?? "") : [])].join("\n");
-      let citaPr;
-      if (a.pr === null) {
-        citaPr = true; // a PR ainda não existe: a citação é conferida no --publicar e no merge
-        if (!notas.some((n2) => n2.startsWith("card #"))) notas.push("card #n: a citação da PR só pode ser conferida depois de aberta (--publicar e merge)");
-      } else citaPr = new RegExp(`(?:#|/pull/)${a.pr}(?![0-9])`).test(textos);
-      return { estado: issue.state, citaPr };
+      // a PR ainda não existe: a citação é conferida no --publicar e no merge
+      if (a.pr === null && !notas.some((n2) => n2.startsWith("card #"))) notas.push("card #n: a citação da PR só pode ser conferida depois de aberta (--publicar e merge)");
+      return cardDaIssue(jsonDe(r.stdout, "gh issue view"), { pr: a.pr, autores });
     },
   };
 }
@@ -260,22 +305,19 @@ function regraAntiga({ a, comentarios, head, notas, falhas, condicoes, autores }
 
 // `--publicar`: o veredito local do head da PR precisa estar verde; publica o que ainda não está na PR.
 function publicar({ a, gh, git, ok, saida, rodada, pareceres, comentarios, autores }) {
-  const vereditoPath = join(dirname(git.dirDePareceres()), "vereditos", `${saida.head}.json`);
-  let veredito = null;
-  try {
-    veredito = JSON.parse(readFileSync(vereditoPath, "utf8"));
-  } catch {
-    /* sem veredito */
-  }
+  const veredito = lerVeredito(git, saida.head);
   const falhas = [...saida.falhas];
   if (!veredito) falhas.push(`veredito local: nenhum veredito para o head ${saida.head.slice(0, 9)} (rode --local nesse sha)`);
   else if (veredito.head !== saida.head || veredito.ok !== true) falhas.push("veredito local: o do head da PR não está verde");
+  else if (veredito.pareceres_sha256 !== impressaoDosPareceres(pareceres, rodada.rodada)) falhas.push("veredito local: os pareceres da rodada mudaram depois do --local (rode --local de novo)");
   if (falhas.length > 0 || !ok) return { ...saida, ok: false, falhas, publicados: [] };
 
   const jaPublicados = new Set(lerPareceresDeComentarios({ comentarios, autores }).lidos.map((l) => l.parecer?.id_parecer).filter(Boolean));
   const publicados = [];
-  const dir = join(dirname(git.dirDePareceres()), "publicacao");
-  mkdirSync(dir, { recursive: true });
+  // Uma pasta por execução: duas publicações ao mesmo tempo não dividem o arquivo do corpo.
+  const raizPublicacao = join(dirname(git.dirDePareceres()), "publicacao");
+  mkdirSync(raizPublicacao, { recursive: true });
+  const dir = mkdtempSync(join(raizPublicacao, "pub-"));
   for (const p of pareceres.filter((x) => x.rodada === rodada.rodada)) {
     if (jaPublicados.has(p.id_parecer)) continue;
     const corpo = corpoDoParecer(p);
@@ -283,7 +325,7 @@ function publicar({ a, gh, git, ok, saida, rodada, pareceres, comentarios, autor
     const arquivo = join(dir, `${p.papel}.md`);
     writeFileSync(arquivo, corpo);
     const r = gh(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", arquivo]);
-    if (r.status !== 0) throw new ErroDeUso(`gh pr comment falhou: ${r.stderr.trim()}`);
+    if (r.status !== 0) throw new ErroDeUso(`gh pr comment falhou em ${p.id_parecer}: ${r.stderr.trim()} (já publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
     publicados.push(p.id_parecer);
   }
   return { ...saida, publicados };

@@ -42,6 +42,16 @@ afirmar(errosDoParecer({ ...parecer(R1, "revisor"), id_parecer: "revisor" }).len
 afirmar(errosDoParecer({ ...parecer(R1, "revisor"), modelo: "" }).length > 0, "sem modelo é recusado");
 afirmar(errosDoParecer({ ...parecer(R1, "revisor"), achados: [{ id: "x-1", severidade: "alta", titulo: "t" }] }).some((m) => /id incompleto/.test(m)), "achado com id incompleto é recusado");
 afirmar(errosDoParecer("texto").length > 0 && errosDoParecer(null).length > 0, "JSON fora da forma é recusado");
+{
+  const comPapel = (papel) => ({ ...parecer(R1, "revisor"), papel, id_parecer: `${R1}/${papel}`, achados: [] });
+  afirmar(errosDoParecer(comPapel("../../x")).some((m) => /papel fora/.test(m)), "papel com ../ é recusado (vira nome de arquivo no --publicar)");
+  afirmar(errosDoParecer({ ...parecer("../r", "revisor"), achados: [] }).some((m) => /rodada fora/.test(m)), "rodada com ../ é recusada");
+  afirmar(errosDoParecer(parecer(R1, "revisor", { head_revisado: "--output=/tmp/x" })).some((m) => /head_revisado/.test(m)), "head_revisado que não é sha (opção do git) é recusado");
+  afirmar(errosDoParecer(parecer(R1, "revisor", { head_revisado: "origin/dev" })).some((m) => /head_revisado/.test(m)), "head_revisado com nome de ref é recusado");
+  afirmar(errosDoParecer(parecer(R1, "revisor", { head_revisado: null })).some((m) => /ok de codigo sem head_revisado/.test(m)), "parecer ok de codigo sem head_revisado é recusado");
+  afirmar(errosDoParecer(parecer(R1, "revisor", { head_revisado: null, estado: "falhou" })).length === 0, "parecer que falhou pode vir sem head");
+  afirmar(errosDoParecer({ ...parecer("spec-feature-111111111111-20261202T090000", "produto", { head_revisado: null, etapa: "spec-feature" }), achados: [] }).length === 0, "parecer ok de spec (range null) continua válido sem head");
+}
 
 console.log("origens");
 {

@@ -68,6 +68,12 @@ try {
     ["com flag global do gh", "gh -R o/r pr merge 5", "--so-comentarios"],
     ["com caminho absoluto e sudo", "sudo /usr/bin/gh pr create", "--local"],
     ["com variável de ambiente antes", "GH_TOKEN=x gh pr create", "--local"],
+    ["depois de then", "if true; then gh pr merge 3; fi", "--so-comentarios"],
+    ["depois de do", "for i in 1; do gh pr create --fill; done", "--local"],
+    ["depois de !", "! gh pr create --fill", "--local"],
+    ["sudo com flag de valor", "sudo -u alguem gh pr merge 3", "--so-comentarios"],
+    ["env com -i", "env -i PATH=/usr/bin gh pr create", "--local"],
+    ["-R entre pr e a ação", "gh pr -R o/r merge 3", "--so-comentarios"],
   ]) {
     const x = dispara(comando);
     afirmar(x.chamadas.length === 1 && x.chamadas[0][0] === modo, `${rotulo} → portão ${modo}`);

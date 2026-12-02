@@ -25,6 +25,25 @@ export function autoresPermitidos(autores, dono) {
   return new Set(lista.map((l) => String(l).toLowerCase()));
 }
 
+/**
+ * O card de um tratamento `card #n`, a partir do JSON do `gh issue view --json state,author,body,comments`.
+ * A citação da PR só conta em texto de autor permitido: o corpo, se quem abriu a issue está em `autores`,
+ * e os comentários de `comentarioPermitido`. Em repo público, qualquer um comenta. `pr === null` (a PR
+ * ainda não existe) → a citação fica para o `--publicar` e o merge.
+ */
+export function cardDaIssue(issue, { pr, autores }) {
+  const donoDoCorpo = autores.has(String(issue?.author?.login ?? "").toLowerCase());
+  const comentarios = Array.isArray(issue?.comments) ? issue.comments.filter((c) => comentarioPermitido(c, autores)) : [];
+  const textos = [donoDoCorpo ? issue?.body ?? "" : "", ...comentarios.map((c) => c?.body ?? "")].join("\n");
+  return { estado: issue?.state, citaPr: pr === null ? true : new RegExp(`(?:#|/pull/)${pr}(?![0-9])`).test(textos) };
+}
+
+/** O card da própria PR: a linha `Card: #n` (com ou sem negrito) na primeira linha do corpo. */
+export function cardDoCorpoDaPr(corpo) {
+  const m = String(corpo ?? "").split("\n")[0].match(/^\W*Card:\W*#(\d+)\b/i);
+  return m ? Number(m[1]) : null;
+}
+
 /** Comentário vale só se o login está em `autores` E a associação é de escrita. */
 export function comentarioPermitido(comentario, autores) {
   const login = comentario?.author?.login ?? comentario?.user?.login;
@@ -64,6 +83,7 @@ function escapar(texto) {
  *   - `ehAncestralDoHead(sha)`  → o sha está no histórico do head da PR;
  *   - `estaNaBase(sha)`         → o sha já estava na `dev` antes da PR;
  *   - `card(n)`                 → `{estado: "OPEN"|…, citaPr: boolean}` ou `null` se não existe;
+ *   - `cardDaPr` (opcional)     → o número do card da própria PR (`Card: #n`): ele não adia nada;
  *   - `parecer(idParecer)`      → o JSON do parecer v1, ou `null`.
  */
 export function avaliarAchado(achado, linha, ctx) {
@@ -95,6 +115,7 @@ export function avaliarAchado(achado, linha, ctx) {
 
   m = linha.match(/^card\s+#(\d+)\b/i);
   if (m) {
+    if (ctx.cardDaPr != null && Number(m[1]) === Number(ctx.cardDaPr)) return recusa(`card #${m[1]} é o card da própria PR: não adia nada`);
     const card = ctx.card(Number(m[1]));
     if (!card) return recusa(`card #${m[1]} não existe`);
     if (card.estado !== "OPEN") return recusa(`card #${m[1]} não está aberto (${card.estado})`);
