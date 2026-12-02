@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `examples/loja-exemplo/`, `brain-mcp/scripts/smoke.mjs`
