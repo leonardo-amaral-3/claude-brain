@@ -606,6 +606,112 @@ console.log("cópias de hooks para pasta temporária e listas do sync levam o co
   afirmar(/\$hooksVersionados = @\([^)]*'config-efetiva\.cjs'/.test(le("sync.ps1")), "sync.ps1: $hooksVersionados inclui config-efetiva.cjs");
 }
 
+// ------------------------------------------------------------------------------------------
+console.log("painel, qa e autores: padrão do preset, pack, workspace, listas e CLI `painel`");
+{
+  const tem = (lista, trecho) => lista.some((e) => e.includes(trecho));
+  const base = (politica) => ({ schemaVersion: 1, id: "pack-teste", version: "1.0.0", politica });
+  const errosPack = (politica) => M.validarPack(base(politica));
+  // Passa pelo caminho público: um brain-workspaces.json temporário.
+  const arqWs = (entrada, pack) => {
+    const dir = mkdtempSync(join(tmp, "painel-"));
+    const e = { nome: "t", prefixo: dir, ...entrada };
+    if (pack) {
+      writeFileSync(join(dir, "pack.json"), JSON.stringify(pack));
+      e.pack = join(dir, "pack.json");
+    }
+    return { dir, arq: gravar(`${dir.split("/").pop()}/ws.json`, { workspaces: [e] }) };
+  };
+  const resolver = (entrada, pack, repo = "dono/repo") => {
+    const { dir, arq } = arqWs(entrada, pack);
+    return M.resolverPainel({ cwd: dir, repo, arquivo: arq });
+  };
+
+  // Padrão do preset
+  const pad = resolver({});
+  afirmar(pad.painel.gpt === false && pad.painel.versao === 1, "padrão: gpt desligado, versao 1");
+  afirmar(igual(pad.painel.por_etapa["spec-feature"], ["produto", "arquiteto", "seguranca"]), "padrão: spec-feature tem 3 papéis");
+  afirmar(igual(pad.painel.por_etapa.qa, ["qa"]) && igual(pad.painel.distribuicao, { arquiteto: "alternar", revisor: "alternar" }), "padrão: etapa qa e distribuição");
+  afirmar(pad.painel.teto_sessoes === null && igual(pad.painel.orcamento_por_frente, { sessoes: 40, usd: null }), "padrão: teto null, orçamento de 40 sessões");
+  afirmar(igual(pad.qa, { superficie: null, evidencia: "local", console_allowlist: null }), "padrão do qa: evidência local");
+  afirmar(pad.origem["painel.gpt"] === "preset" && pad.origem["qa.evidencia"] === "preset", "origem: preset");
+
+  // Autores: padrão resolvido pelo --repo
+  afirmar(igual(pad.autores, ["dono"]) && pad.origem.autores === "repo", "autores sem declaração → [owner do repo], origem repo");
+  afirmar(igual(resolver({}, null, "outro/x").autores, ["outro"]), "autores acompanha o --repo");
+
+  // Pack: cada chave muda e a origem diz pack
+  const pk = resolver({}, base({
+    painel: { gpt: false, distribuicao: { revisor: "claude" }, por_etapa: { plano: ["arquiteto"] }, teto_sessoes: 2, orcamento_por_frente: { sessoes: 9, usd: 3.5 } },
+    qa: { superficie: "cli", evidencia: "repo", console_allowlist: "qa/allow.txt" },
+    autores: ["fulano", "ciclana"],
+  }));
+  afirmar(igual(pk.painel.distribuicao, { revisor: "claude" }), "pack: a distribuicao do pack substitui a do preset (mescla de primeiro nível)");
+  afirmar(igual(pk.painel.por_etapa, { plano: ["arquiteto"] }), "pack: o por_etapa do pack substitui o inteiro do preset");
+  afirmar(pk.painel.versao === 1 && pk.painel.gpt === false, "pack: as chaves que ele não trouxe seguem do preset");
+  afirmar(pk.painel.teto_sessoes === 2 && igual(pk.painel.orcamento_por_frente, { sessoes: 9, usd: 3.5 }), "pack: teto e orçamento");
+  afirmar(igual(pk.qa, { superficie: "cli", evidencia: "repo", console_allowlist: "qa/allow.txt" }), "pack: qa");
+  afirmar(igual(pk.autores, ["fulano", "ciclana"]) && pk.origem.autores === "pack", "pack: autores declarados, origem pack");
+  afirmar(pk.origem["painel.teto_sessoes"] === "pack" && pk.origem["painel.gpt"] === "pack" && pk.origem["qa.superficie"] === "pack", "origem: pack nas chaves que ele trouxe");
+  afirmar(pk.origem["painel.versao"] === "preset", "origem: preset nas que ele não trouxe");
+
+  // Workspace vence o pack; lista substitui; gpt e gpt_repos só aqui
+  const ws = resolver(
+    { painel: { gpt: true, gpt_repos: ["dono/repo"], por_etapa: { plano: ["dev-dominio", "arquiteto"] }, teto_sessoes: 5 }, qa: { superficie: "electron" }, autores: ["so-eu"] },
+    base({ painel: { por_etapa: { plano: ["arquiteto"] }, teto_sessoes: 2 }, qa: { superficie: "cli", evidencia: "repo" }, autores: ["fulano"] })
+  );
+  afirmar(ws.painel.gpt === true && igual(ws.painel.gpt_repos, ["dono/repo"]), "workspace libera o gpt com a allowlist");
+  afirmar(igual(ws.painel.por_etapa.plano, ["dev-dominio", "arquiteto"]) && ws.painel.teto_sessoes === 5, "workspace vence o pack; lista substitui a lista");
+  afirmar(ws.qa.superficie === "electron" && ws.qa.evidencia === "repo", "qa: o workspace troca só a chave que traz");
+  afirmar(igual(ws.autores, ["so-eu"]) && ws.origem.autores === "workspace" && ws.origem["painel.gpt"] === "workspace", "autores e gpt: origem workspace");
+  afirmar(ws.workspace === "t", "a saída diz o workspace");
+
+  // Pack que tenta liberar o gpt, ou outra permissão, é inválido
+  afirmar(tem(errosPack({ painel: { gpt: true } }), "painel.gpt: true só vale na camada de workspace"), "pack com painel.gpt: true → inválido");
+  afirmar(tem(errosPack({ painel: { gpt_repos: ["a/b"] } }), "gpt_repos só vale na camada de workspace"), "pack com gpt_repos → inválido");
+  afirmar(errosPack({ painel: { gpt: false } }).length === 0, "pack com gpt: false é aceito");
+  const eP = lanca(() => resolver({}, base({ painel: { gpt: true } })));
+  afirmar(eP && eP.codigo === "pack-invalido", "resolver com pack que liga o gpt → pack-invalido");
+  afirmar(tem(errosPack({ painel: { x: 1 } }), "chave não permitida em politica.painel: x"), "painel: chave desconhecida → erro");
+  afirmar(tem(errosPack({ painel: { versao: 2 } }), "painel.versao"), "painel.versao ≠ 1 → erro");
+  afirmar(tem(errosPack({ painel: { por_etapa: { deploy: ["qa"] } } }), "etapa desconhecida: deploy"), "etapa desconhecida → erro");
+  afirmar(tem(errosPack({ painel: { por_etapa: { plano: [] } } }), "lista não vazia"), "etapa sem papéis → erro");
+  afirmar(tem(errosPack({ painel: { por_etapa: { plano: ["Maius"] } } }), "fora do formato de papel"), "papel fora do formato → erro");
+  afirmar(tem(errosPack({ painel: { distribuicao: { revisor: "gemini" } } }), "distribuicao.revisor"), "executor desconhecido → erro");
+  afirmar(tem(errosPack({ painel: { teto_sessoes: 0 } }), "teto_sessoes"), "teto_sessoes 0 → erro");
+  afirmar(tem(errosPack({ painel: { orcamento_por_frente: { usd: -1 } } }), "orcamento_por_frente.usd"), "usd negativo → erro");
+  afirmar(tem(errosPack({ painel: { orcamento_por_frente: { reais: 1 } } }), "orcamento_por_frente: reais"), "orcamento com chave estranha → erro");
+  afirmar(tem(errosPack({ qa: { superficie: "mobile" } }), "qa.superficie"), "superfície desconhecida → erro");
+  afirmar(tem(errosPack({ qa: { evidencia: "nuvem" } }), "qa.evidencia"), "evidência desconhecida → erro");
+  afirmar(tem(errosPack({ qa: { x: 1 } }), "chave não permitida em politica.qa: x"), "qa: chave desconhecida → erro");
+  afirmar(tem(errosPack({ autores: [] }), "politica.autores"), "autores vazio → erro");
+  afirmar(tem(errosPack({ autores: "eu" }), "politica.autores"), "autores que não é lista → erro");
+  // Camada de workspace inválida: código config-invalida
+  const eW = lanca(() => resolver({ painel: { gpt_repos: ["sem-barra"] } }));
+  afirmar(eW && eW.codigo === "config-invalida" && eW.message.includes("gpt_repos[0]"), "workspace com gpt_repos fora do formato → config-invalida");
+
+  // CLI: códigos 0/1/2 e sem segredo na saída
+  const dirCli = mkdtempSync(join(tmp, "painel-cli-"));
+  const wsCli = gravar("painel-cli/ws.json", { workspaces: [{ nome: "cli", prefixo: dirCli, painel: { gpt: true, gpt_repos: ["dono/repo"] } }] });
+  const env = { BRAIN_WORKSPACES: wsCli, SEGREDO_DE_TESTE: "owner-secreto" };
+  const ok = cli(["painel", "--cwd", dirCli, "--repo", "dono/repo"], env);
+  const j = ok.status === 0 ? JSON.parse(ok.stdout) : null;
+  afirmar(ok.status === 0 && j && j.painel.gpt === true && igual(j.autores, ["dono"]) && j.origem.autores === "repo", "CLI painel: código 0 e JSON com painel, qa, autores e origem");
+  const mascarado = cli(["painel", "--cwd", dirCli, "--repo", "owner-secreto/x"], env);
+  afirmar(mascarado.status === 0 && !mascarado.stdout.includes("owner-secreto") && mascarado.stdout.includes("***"), "CLI painel: valor de variável com cara de segredo sai mascarado");
+  const semRepo = cli(["painel", "--cwd", dirCli], env);
+  afirmar(semRepo.status === 1 && semRepo.stderr.includes("--repo"), "CLI painel: autores sem declaração e sem repo → código 1");
+  const comAutores = gravar("painel-cli/ws2.json", { workspaces: [{ nome: "cli", prefixo: dirCli, autores: ["x"] }] });
+  const semRepoOk = cli(["painel", "--cwd", dirCli], { BRAIN_WORKSPACES: comAutores });
+  afirmar(semRepoOk.status === 0 && igual(JSON.parse(semRepoOk.stdout).autores, ["x"]), "CLI painel: autores declarados dispensam o repo");
+  const ruim = gravar("painel-cli/ws3.json", { workspaces: [{ nome: "cli", prefixo: dirCli, qa: { superficie: "x" } }] });
+  const r1 = cli(["painel", "--cwd", dirCli, "--repo", "a/b"], { BRAIN_WORKSPACES: ruim });
+  afirmar(r1.status === 1 && r1.stderr.includes("qa.superficie"), "CLI painel: config inválida → código 1");
+  afirmar(cli(["painel", "--repo", "sem-barra"]).status === 2, "CLI painel: --repo fora do formato → código 2");
+  afirmar(cli(["painel", "--x"]).status === 2, "CLI painel: opção desconhecida → código 2");
+  afirmar(cli(["painel", "--cwd"]).status === 2, "CLI painel: opção sem valor → código 2");
+}
+
 console.log("a cópia do resolvedor no MCP é idêntica à dos hooks (R1.3)");
 {
   const a = readFileSync(join(raiz, "hooks", "config-efetiva.cjs"));
@@ -655,7 +761,12 @@ if (packPrivado || referencia) {
   afirmar(d.search === tool("search_context").description, "descrição de search_context igual à de tools-list.json");
   afirmar(d.repo === tool("search_context").inputSchema.properties.repo.description, "descrição do parâmetro repo igual");
   afirmar(d.vizinhanca === tool("vizinhanca").description, "descrição de vizinhanca igual");
-  afirmar(d.alvo === tool("vizinhanca").inputSchema.properties.alvo.description, "descrição do parâmetro alvo igual");
+  // O `alvo` mudou de propósito (F3 do #100: `repo#<card>`): compara com o texto novo da spec, não com a referência.
+  const ex = efetiva.exemplos;
+  afirmar(
+    d.alvo === `número do card (${ex.card}), #${ex.card}, repo#${ex.card}, slug da feature, ou nome de arquivo (${ex.arquivo})`,
+    "descrição do parâmetro alvo igual ao texto da F3 do #100"
+  );
 }
 
 console.log(falhas === 0 ? "\nTudo verde." : `\n${falhas} caso(s) falharam.`);
