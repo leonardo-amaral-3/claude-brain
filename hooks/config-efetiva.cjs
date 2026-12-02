@@ -548,7 +548,7 @@ function lerWorkspaces({ arquivo } = {}) {
       return x;
     });
     if (!workspaces.length) return null;
-    return { db: c.db ? exp(c.db) : null, workspaces, arquivo: alvo };
+    return { db: c.db ? exp(c.db) : null, workspaces };
   } catch {
     return null;
   }
