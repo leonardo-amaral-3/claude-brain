@@ -641,7 +641,7 @@ export function registerTools(
         "O comentário público no card só sai se escrita.comentarioNoCard da config incluir o repo, e leva estado e hashes, nunca print nem log.",
       inputSchema: {
         acao: z.enum(["registrar", "listar", "transicionar", "novo_head"]),
-        alvo: z.string().describe("o card: owner/repo#n (publica no GitHub se o opt-in deixar) ou repo#n (só grava)"),
+        alvo: z.string().describe("o card: owner/repo#n ou repo#n; o comentário só sai se o repo estiver em escrita.comentarioNoCard (repo#n, só se um único repo do opt-in tiver esse nome)"),
         criterios: z
           .array(z.object({ texto: z.string(), k: z.number().int().min(1).optional() }))
           .optional()
@@ -655,7 +655,7 @@ export function registerTools(
         fala_id: z.string().optional().describe("transicionar: obrigatório em pulado"),
         motivo: z.string().optional().describe("transicionar: obrigatório ao reabrir; útil em reprovado e inconclusivo"),
         head: z.string().optional().describe("novo_head: o sha da ponta da PR"),
-        publicar: z.boolean().optional().describe("comentar no card depois de gravar (padrão: sim, se o opt-in deixar)"),
+        publicar: z.boolean().optional().describe("comentar no card depois de gravar algo novo (padrão: sim, se o opt-in deixar; sem mudança, não comenta)"),
       },
     },
     async (args) => {
@@ -666,12 +666,19 @@ export function registerTools(
       const mostrar = (cs: criterios.Criterio[]) =>
         cs.map((c) => `${c.k}. [${c.estado}] ${c.texto}` + (c.evidencia ? ` (head ${c.evidencia.head.slice(0, 7)})` : "") + (c.fala_id ? ` (fala ${c.fala_id})` : "")).join("\n");
 
-      let alterou = true;
       if (args.acao === "listar") {
         const cs = criterios.listar(db, alvo);
         if (cs.length === 0) return text(`Nenhum critério registrado para ${alvo.repo}#${alvo.card}.`);
-        return text(mostrar(cs) + "\n\n" + JSON.stringify(cs.map((c) => ({ k: c.k, estado: c.estado, historico: c.historico.length }))));
+        return text(
+          mostrar(cs) +
+            "\n\n" +
+            JSON.stringify(cs.map((c) => ({ k: c.k, estado: c.estado, texto_sha256: c.texto_sha256, evidencia: c.evidencia, fala_id: c.fala_id, historico: c.historico.length })))
+        );
       }
+      // Só comenta quando a chamada gravou algo: `registrar` idempotente e `novo_head` repetido não
+      // geram comentário público.
+      const eventos = () => criterios.listar(db, alvo).reduce((n, c) => n + c.historico.length, 0);
+      const antes = eventos();
       if (args.acao === "registrar") {
         if (!args.criterios?.length) return recusado("registrar pede a lista `criterios`");
         const r = criterios.registrar(db, alvo, args.criterios);
@@ -684,10 +691,10 @@ export function registerTools(
         if (!args.head) return recusado("novo_head pede `head`");
         const r = criterios.novoHead(db, alvo, args.head);
         if (!r.ok) return recusado(r.motivo);
-        alterou = r.valor.length > 0;
       }
       grafo.sincronizarCriterios();
       const cs = criterios.listar(db, alvo);
+      const alterou = eventos() > antes;
 
       // Comentário público: o mesmo opt-in e a mesma resolução de alvo do `lembrar`.
       let pub = "";
@@ -701,7 +708,7 @@ export function registerTools(
           : [];
         const entrada: EntradaAlvo = { repos, permitidos: legado ? repos : lista, legado, temCard: () => false };
         const p = criterios.publicarComentario(cs, args.alvo.trim(), entrada, (repoFull, numero, corpo) => {
-          execFileSync("gh", ["issue", "comment", numero, "--repo", repoFull, "--body", corpo], { encoding: "utf8", windowsHide: true });
+          execFileSync("gh", ["issue", "comment", numero, "--repo", repoFull, "--body", corpo], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
         });
         pub = p.onde ? `\nPublicado em ${p.onde}` : `\nNão publicado: ${p.motivo}`;
       }

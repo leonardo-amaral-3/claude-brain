@@ -125,6 +125,22 @@ try {
   r = await optin.chamar("criterio", { acao: "registrar", alvo: "outro/repo#7", criterios: [{ texto: "Quarto" }] });
   afirmar(r.texto.includes("Não publicado:") && r.texto.includes("opt-in"), "repo fora do opt-in: grava e diz por que não publicou");
 
+  // Sem mudança, sem comentário: registrar idempotente e novo_head repetido não falam no card.
+  let antes = readFileSync(ghLog, "utf8").split("\n").filter(Boolean).length;
+  r = await optin.chamar("criterio", { acao: "registrar", alvo: A, criterios: [{ k: 1, texto: "Entrar mostra o painel" }] });
+  afirmar(!r.erro && !r.texto.includes("Publicado") && readFileSync(ghLog, "utf8").split("\n").filter(Boolean).length === antes, "registrar idempotente não comenta no card");
+  r = await optin.chamar("criterio", { acao: "novo_head", alvo: A, head: "def5678" });
+  afirmar(!r.erro && readFileSync(ghLog, "utf8").split("\n").filter(Boolean).length === antes, "novo_head repetido não comenta no card");
+  // O listar devolve, em JSON, o que o portão precisa ler: evidência e fala_id.
+  r = await optin.chamar("criterio", { acao: "transicionar", alvo: A, k: 1, estado: "verificado", evidencia: { ...ev, head: "def5678" }, publicar: false });
+  r = await optin.chamar("criterio", { acao: "listar", alvo: A });
+  const json = JSON.parse(r.texto.slice(r.texto.lastIndexOf("\n[") + 1));
+  afirmar(json[0].evidencia?.head === "def5678" && json[0].evidencia.sha256.length === 1 && "fala_id" in json[0] && typeof json[0].texto_sha256 === "string", "listar devolve evidência, fala_id e texto_sha256 em JSON");
+  // Texto livre no comentário público: sem menção, sem HTML, sem quebra de linha.
+  r = await optin.chamar("criterio", { acao: "registrar", alvo: A, criterios: [{ texto: "avisa @alguem <img src=x>\n# titulo" }] });
+  const corpo = readFileSync(ghCorpo, "utf8");
+  afirmar(r.texto.includes("Publicado") && !corpo.includes("@alguem") && !corpo.includes("<img") && !corpo.includes("\n# titulo"), "o comentário neutraliza menção, HTML e quebra de linha do texto do critério");
+
   // ---- a entidade na vizinhança do card -----------------------------------------------------------
   const viz = await optin.chamar("vizinhanca", { alvo: A });
   afirmar(viz.texto.includes("[criterio]") && viz.texto.includes("Entrar mostra o painel") && viz.texto.includes("pertence"), "a `vizinhanca` do card lista os critérios ligados a ele");

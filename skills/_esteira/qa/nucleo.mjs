@@ -30,9 +30,9 @@
 //   - evidência: no máximo 5 MB por critério, sha256 de cada arquivo, head e executor.
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const TETO_BYTES = 5 * 1024 * 1024;
@@ -131,18 +131,29 @@ export async function executarCriterio(adaptador, criterio, ctx) {
  * Teto de 5 MB por critério: acima disso nada fica gravado e o chamador recebe o erro.
  */
 export function gravarEvidencia({ modo, workspace, repoDir, repoNome, card, pastaPlanning, k, tentativa, tentativas, estado, motivo, head, executor, allowlist }) {
+  // Cada pedaço do caminho vem de fora (o criterios.json, as flags): nada de `..`, barra ou número
+  // torto, porque logo abaixo há um `rmSync` recursivo da pasta.
+  if (!Number.isInteger(k) || k <= 0) throw new Error(`k inválido: ${JSON.stringify(k)} (inteiro positivo)`);
+  if (!Number.isInteger(card) || card <= 0) throw new Error(`card inválido: ${JSON.stringify(card)} (inteiro positivo)`);
+  const nomeSeguro = (v, rotulo) => {
+    if (typeof v !== "string" || !/^[\w.-]+$/.test(v) || /^\.+$/.test(v)) throw new Error(`${rotulo} inválido: ${JSON.stringify(v)} (só letras, dígitos, ponto, hífen e sublinhado)`);
+  };
   let base, dir;
   if (modo === "local") {
     if (!workspace) throw new Error("evidencia=local pede --workspace");
+    nomeSeguro(repoNome, "repoNome");
     base = workspace;
     dir = join(workspace, "claude", "qa", repoNome, String(card), String(k));
   } else if (modo === "repo") {
     if (!pastaPlanning) throw new Error("evidencia=repo pede a pasta de planning do card");
+    nomeSeguro(pastaPlanning, "pastaPlanning");
     base = repoDir;
     dir = join(repoDir, "planning", pastaPlanning, "qa", String(k));
   } else {
     throw new Error(`evidencia inválida: ${modo} (local ou repo)`);
   }
+  const rel = relative(resolve(base), resolve(dir));
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new Error(`pasta da evidência fora de ${base}: ${dir}`);
 
   const { sobra, ignoradas } = filtrarConsole(tentativa.console ?? [], allowlist);
   const arquivos = [];
@@ -209,39 +220,68 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Uma fila por repo: o smoke e o Playwright do repo usam `workers: 1`, então dois QAs do mesmo repo
- * não rodam juntos. A trava é `<git-common-dir>/esteira/qa.lock`, criada com `wx` (atômico) e com o
- * pid de quem a tem; uma trava de pid morto é tomada. Espera até `esperaMs` e então desiste.
+ * não rodam juntos. A trava é `<git-common-dir>/esteira/qa.lock` e nunca existe vazia: o conteúdo
+ * (`<pid> <ficha>`) é escrito num arquivo à parte e ligado ao nome da trava com `link` (atômico, falha
+ * se ela já existe). Uma trava de pid morto é tomada por `rename` (só um processo consegue), e quem
+ * a renomeou confere que levou a trava morta, e não uma recém-criada; se levou a errada, devolve. No
+ * fim, só solta a trava que ainda é sua. Espera até `esperaMs` e então desiste.
  */
 export async function comTrava(repoDir, fn, { esperaMs = 10 * 60 * 1000, passoMs = 50 } = {}) {
   const dir = join(dirComumGit(repoDir), "esteira");
   mkdirSync(dir, { recursive: true });
   const arq = join(dir, "qa.lock");
+  const ficha = `${process.pid} ${randomBytes(8).toString("hex")}`;
+  const ler = (f) => {
+    try {
+      return readFileSync(f, "utf8");
+    } catch {
+      return null;
+    }
+  };
+  const pidDe = (conteudo) => Number(String(conteudo).trim().split(/\s+/)[0]);
   const limite = Date.now() + esperaMs;
   for (;;) {
+    const meu = `${arq}.${randomBytes(6).toString("hex")}.novo`;
+    writeFileSync(meu, ficha);
+    let peguei = false;
     try {
-      const fd = openSync(arq, "wx");
-      writeFileSync(fd, String(process.pid));
-      closeSync(fd);
-      break;
+      linkSync(meu, arq);
+      peguei = true;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
-      let pid = NaN;
-      try {
-        pid = Number(readFileSync(arq, "utf8"));
-      } catch {
-        continue; // sumiu entre o wx e a leitura
-      }
-      if (!Number.isInteger(pid) || pid <= 0 || !vivo(pid)) {
-        rmSync(arq, { force: true });
-        continue;
-      }
-      if (Date.now() > limite) throw new Error(`fila do QA ocupada pelo pid ${pid} há mais de ${esperaMs} ms`);
-      await dormir(passoMs);
+    } finally {
+      rmSync(meu, { force: true });
     }
+    if (peguei) break;
+
+    const visto = ler(arq);
+    if (visto === null) continue; // sumiu entre o link e a leitura
+    const pid = pidDe(visto);
+    if (!Number.isInteger(pid) || pid <= 0 || !vivo(pid)) {
+      const velha = `${arq}.${randomBytes(6).toString("hex")}.velha`;
+      try {
+        renameSync(arq, velha);
+      } catch (err) {
+        if (err.code === "ENOENT") continue; // outro já a tomou
+        throw err;
+      }
+      if (ler(velha) !== visto) {
+        // Entre a leitura e o rename a trava morta saiu e outra, viva, entrou: devolve-a.
+        try {
+          linkSync(velha, arq);
+        } catch {
+          /* já há outra no lugar: a devolvida não faz falta */
+        }
+      }
+      rmSync(velha, { force: true });
+      continue;
+    }
+    if (Date.now() > limite) throw new Error(`fila do QA ocupada pelo pid ${pid} há mais de ${esperaMs} ms`);
+    await dormir(passoMs);
   }
   try {
     return await fn();
   } finally {
-    rmSync(arq, { force: true });
+    if (ler(arq) === ficha) rmSync(arq, { force: true });
   }
 }

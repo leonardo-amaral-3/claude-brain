@@ -2,9 +2,9 @@
 // Interface em ./nucleo.mjs. O critério traz:
 //   cli: { comando, args?, cwd?, env?, stdin?, timeout_ms?,
 //          espera: { nome?, codigo?, saida_contem?: string[], saida_nao_contem?: string[] } }
-// `cwd` é relativo ao repo sob teste. A asserção roda uma vez por execução, sem repetir.
+// `cwd` é relativo ao repo sob teste e não sai dele. A asserção roda uma vez por execução, sem repetir.
 import { spawnSync } from "node:child_process";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 
 export function criar() {
   return {
@@ -16,7 +16,10 @@ export function criar() {
       const c = criterio.cli;
       if (!c || typeof c.comando !== "string") throw new Error(`critério ${criterio.k}: falta o bloco "cli.comando"`);
       const espera = c.espera ?? {};
-      const cwd = c.cwd ? (isAbsolute(c.cwd) ? c.cwd : resolve(ctx.repoDir, c.cwd)) : ctx.repoDir;
+      // `cwd` fica dentro do repo sob teste: caminho absoluto ou `..` que saia dele é recusado.
+      const cwd = c.cwd ? resolve(ctx.repoDir, c.cwd) : ctx.repoDir;
+      const rel = relative(resolve(ctx.repoDir), cwd);
+      if (rel.startsWith("..") || isAbsolute(rel)) throw new Error(`critério ${criterio.k}: cli.cwd sai do repo sob teste (${c.cwd})`);
       const args = c.args ?? [];
       const r = spawnSync(c.comando, args, {
         cwd,

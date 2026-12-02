@@ -74,17 +74,42 @@ export async function executarPassos(pagina, bloco, console_) {
       /* sem ociosidade medida: a leitura segue */
     }
   };
+  const a = bloco.asercao;
+  if (!a || !a.seletor || a.texto === undefined) throw new Error('o bloco precisa de `asercao: { nome, seletor, texto }`');
+  // Seletor que não aparece (o Playwright estoura `TimeoutError`) é o app sob teste falhando, não o
+  // QA: vira tentativa reprovada, com print, e a segunda execução classifica. Outro erro sobe.
+  const sumiu = async (sel, err) => {
+    if (err?.name !== "TimeoutError") throw err;
+    passos.push(`esperar ${sel}: não apareceu`);
+    const png = await pagina.screenshot({ fullPage: true });
+    return {
+      passou: false,
+      asercao: a.nome ?? `${a.seletor} contém ${a.texto}`,
+      passos,
+      detalhe: `${sel} não apareceu (${String(err.message ?? err).split("\n")[0]})`,
+      console: console_,
+      print: { nome: `print-${slug(a.nome ?? a.seletor)}.png`, conteudo: png },
+    };
+  };
   for (const p of bloco.passos ?? []) {
-    if (p.acao === "clicar") await pagina.click(p.seletor);
-    else if (p.acao === "preencher") await pagina.fill(p.seletor, String(p.valor ?? ""));
-    else if (p.acao === "pressionar") await pagina.press(p.seletor, p.tecla);
-    else throw new Error(`passo desconhecido: ${p.acao}`);
+    try {
+      if (p.acao === "clicar") await pagina.click(p.seletor);
+      else if (p.acao === "preencher") await pagina.fill(p.seletor, String(p.valor ?? ""));
+      else if (p.acao === "pressionar") await pagina.press(p.seletor, p.tecla);
+      else throw new Error(`passo desconhecido: ${p.acao}`);
+    } catch (err) {
+      return sumiu(p.seletor, err);
+    }
     passos.push(`${p.acao} ${p.seletor}${p.valor !== undefined ? ` = ${p.valor}` : ""}${p.tecla ? ` (${p.tecla})` : ""}`);
     await quieto();
   }
-  const a = bloco.asercao;
-  if (!a || !a.seletor || a.texto === undefined) throw new Error('o bloco precisa de `asercao: { nome, seletor, texto }`');
-  const real = ((await pagina.textContent(a.seletor)) ?? "").trim();
+  let lido;
+  try {
+    lido = await pagina.textContent(a.seletor);
+  } catch (err) {
+    return sumiu(a.seletor, err);
+  }
+  const real = (lido ?? "").trim();
   const passou = real.includes(a.texto);
   passos.push(`asserir ${a.seletor} contém "${a.texto}"`);
   const png = await pagina.screenshot({ fullPage: true });

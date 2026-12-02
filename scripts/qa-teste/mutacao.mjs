@@ -55,7 +55,11 @@ async function subirApp(dir) {
   const url = await new Promise((res, rej) => {
     filho.stdout.once("data", (d) => res(String(d).match(/http:\/\/\S+/)?.[0]));
     filho.once("exit", () => rej(new Error("o app saiu antes de subir")));
-    setTimeout(() => rej(new Error("o app não subiu em 10 s")), 10000);
+    const t = setTimeout(() => {
+      filho.kill("SIGKILL"); // não deixa o app órfão quando não sobe a tempo
+      rej(new Error("o app não subiu em 10 s"));
+    }, 10000);
+    filho.stdout.once("data", () => clearTimeout(t));
   });
   return {
     url,
