@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `skills/_esteira/lib/frente-estado.mjs`, `scripts/frente-estado-teste.mjs`
