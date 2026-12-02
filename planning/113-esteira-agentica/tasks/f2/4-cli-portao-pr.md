@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 2
 Depende de: 1, 2, 3
 Toca: `skills/_esteira/portao-pr.mjs`, `scripts/portao-pr-teste.mjs`
