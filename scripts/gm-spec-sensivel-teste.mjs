@@ -937,8 +937,11 @@ console.log("strings: deploy nas listas de categorias da Fase 4 e dos docs (CA7)
   // A Fase 4 não traz lista: usa o marcador da política e pede as categorias ao `--categorias`.
   afirmar(fase4.includes("touches any of the ⟨categorias sensíveis⟩"), "a Fase 4 usa o marcador ⟨categorias sensíveis⟩");
   afirmar(fase4.includes('sensivel.mjs" --categorias --spec <path>') && !fase4.includes("--autor dado="), "a Fase 4 pede as categorias ao --categorias e não monta o --autor com lista fixa");
-  afirmar(doc.includes("dado, faturamento, deploy ou migration"), "docs/esteira-gm.md lista as quatro categorias");
-  afirmar(template.includes("(dado, faturamento, deploy, migration)"), "o template lista as quatro categorias");
+  // Os docs também não trazem lista de domínio: a frase nova fala da política do workspace e do preset.
+  const docLinha = doc.replace(/\s+/g, " ");
+  afirmar(docLinha.includes("Spec sensível é a que toca uma das categorias sensíveis da política do workspace — no preset `gm-github`, **dado, deploy ou migration**; um pack pode acrescentar as do seu domínio"), "docs/esteira-gm.md: spec sensível é uma das categorias sensíveis da política");
+  afirmar(doc.includes("\n### A política do workspace\n") && doc.includes("[`pack.md`](pack.md)"), "docs/esteira-gm.md: o parágrafo `### A política do workspace` aponta para docs/pack.md");
+  afirmar(template.includes("(uma das categorias sensíveis da política)"), "o template: spec sensível (uma das categorias sensíveis da política)");
   // Achado 10 do G4: a linha da Verificação pós-deploy do template da spec cita as quatro, como a Fase 4.
   const linhaVerificacao = fase4.split("\n").find((l) => l.startsWith("[query/checagem que prova que funcionou"));
   afirmar(linhaVerificacao?.includes("toca uma das ⟨categorias sensíveis⟩ (Fase 4)") && !linhaVerificacao.includes("dados ou regra de faturamento"), "o template da spec: Verificação pós-deploy obrigatória nas categorias sensíveis da política");
