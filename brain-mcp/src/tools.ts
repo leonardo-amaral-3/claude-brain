@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { SOMENTE_CONSULTA, loadConfig } from "./config.js";
 import { descricoes } from "./descricoes.js";
-import { isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { Indexer } from "./indexer.js";
@@ -189,11 +189,34 @@ export function registerTools(
       const target = isAbsolute(args.path) ? resolve(args.path) : null;
       if (!target) return text("Passe um caminho absoluto (use o path retornado por search_context).");
       const norm = (p: string) => resolve(p).replace(/\\/g, "/").toLowerCase();
-      const allowed = indexer.roots.some((r) => norm(target).startsWith(norm(r.path) + "/") || norm(target) === norm(r.path));
+      // R3.7: compara o caminho CANONICO. Um link simbolico dentro de uma raiz que aponta para fora
+      // passaria por `resolve` (que so normaliza o texto); `realpathSync` o segue. Alvo inexistente
+      // (ENOENT) canoniza o ancestral mais proximo que existe e reanexa o resto: assim uma raiz que
+      // e link simbolico continua dando a resposta de sempre, e um inexistente sob pasta que aponta
+      // para fora e recusado como o existente (sem oraculo de existencia fora das raizes). Raiz que
+      // nao resolve e ignorada, como uma raiz inexistente nunca casou.
+      const canonico = (p: string): string => {
+        try {
+          return realpathSync(p);
+        } catch {
+          const pai = dirname(p);
+          return pai === p ? p : join(canonico(pai), basename(p));
+        }
+      };
+      const real = canonico(target);
+      const raizesReais: string[] = [];
+      for (const r of indexer.roots) {
+        try {
+          raizesReais.push(realpathSync(r.path));
+        } catch {
+          /* raiz que nao resolve nunca casa */
+        }
+      }
+      const allowed = raizesReais.some((r) => norm(real).startsWith(norm(r) + "/") || norm(real) === norm(r));
       if (!allowed) return text("Caminho fora das raízes indexadas pelo cérebro — use as tools de arquivo normais para lê-lo.");
       let content: string;
       try {
-        content = readFileSync(target, "utf8");
+        content = readFileSync(real, "utf8");
       } catch (err) {
         return text(`Não consegui ler ${args.path}: ${(err as Error).message}`);
       }
@@ -559,7 +582,7 @@ export function registerTools(
         escopo: z
           .string()
           .optional()
-          .describe("a que se refere: número do card, slug da feature ou arquivo (liga no grafo)"),
+          .describe("a que se refere: owner/repo#n (card ou PR — é o único que publica no GitHub), repo#n, slug da feature ou arquivo (liga no grafo)"),
         porque: z.string().optional().describe("a razão — é isto que evita refazer a discussão depois"),
         alternativas: z.string().optional().describe("o que foi considerado e descartado, e por quê"),
         refs: z.array(z.string()).optional().describe("links, paths, PRs relacionados"),
@@ -592,7 +615,14 @@ export function registerTools(
         console.error("[brain] contradicao: aviso sem marca:", (err as Error).message);
       }
       const aviso = formatarAviso(relacionadas, marcas);
-      return text(`Registrado como #${r.id} em ${r.path}` + (args.supersede ? ` (substitui #${args.supersede})` : "") + aviso);
+      // R3.4: diz onde foi (ou por que nao foi) o comentario no card. Escopo que nao e card tem
+      // motivo vazio e nao ganha linha.
+      const pub = r.publicacao.onde
+        ? `\nPublicada em ${r.publicacao.onde}`
+        : r.publicacao.motivo
+          ? `\nNão publicada: ${r.publicacao.motivo}`
+          : "";
+      return text(`Registrado como #${r.id} em ${r.path}` + (args.supersede ? ` (substitui #${args.supersede})` : "") + pub + aviso);
     }
   );
 }

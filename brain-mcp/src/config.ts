@@ -31,6 +31,8 @@ export interface ConfigEfetiva {
   produto: string;
   sinonimos: Record<string, string[]>;
   exemplos: Exemplos;
+  /** Diretorio dos espelhos (github/git), ja expandido; `null` sem a chave `dados`. */
+  dados: string | null;
   [chave: string]: unknown;
 }
 
@@ -78,6 +80,16 @@ const resolvedor = createRequire(import.meta.url)("./config-efetiva.cjs") as {
     builtins: Record<string, string>;
   }): { bruto: Omit<BrainConfig, "efetiva" | "produto"> & { produto?: string }; efetiva: ConfigEfetiva };
 };
+
+/**
+ * Diretorio dos espelhos locais (`github/`, `git/`): $BRAIN_DATA, ou `dados` da config, ou
+ * `data/` ao lado do pacote (o padrao de sempre, entao nenhuma instalacao percebe). Nao ha
+ * ${BRAIN_DATA} nos caminhos do config: as raizes `github`/`git` continuam com
+ * ${BRAIN_ROOT}/data/... e quem muda `dados` muda essas duas raizes junto (docs/pack.md).
+ */
+export function dataDir(cfg?: BrainConfig): string {
+  return process.env.BRAIN_DATA || cfg?.efetiva.dados || join(packageRoot, "data");
+}
 
 /** Caminho do config: $BRAIN_CONFIG, ou brain.config.json ao lado do pacote. */
 export const configPath = process.env.BRAIN_CONFIG || join(packageRoot, "brain.config.json");
