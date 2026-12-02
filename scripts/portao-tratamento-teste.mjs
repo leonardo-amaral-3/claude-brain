@@ -48,22 +48,22 @@ const julga = (achado, linha) => avaliarAchado(achado, linha, ctx);
 
 console.log("autor permitido (R11)");
 {
-  const dono = autoresPermitidos(undefined, "Leonardo-Amaral-3");
+  const dono = autoresPermitidos(undefined, "Dono-Do-Repo");
   const c = (login, assoc, corpo) => ({ author: { login }, authorAssociation: assoc, body: corpo });
   const corpo = `<!-- gm:g4 rodada=${RODADA} -->\n${A1}: corrigido em ${SHA_BOM}\n`;
-  afirmar(dono.has("leonardo-amaral-3"), "sem `autores` na política, o dono do repo é o autor padrão");
-  const bom = lerTratamento({ comentarios: [c("leonardo-amaral-3", "OWNER", corpo)], rodada: RODADA, autores: dono });
+  afirmar(dono.has("dono-do-repo"), "sem `autores` na política, o dono do repo é o autor padrão");
+  const bom = lerTratamento({ comentarios: [c("dono-do-repo", "OWNER", corpo)], rodada: RODADA, autores: dono });
   afirmar(bom.comentarioEncontrado && bom.linhas.get(A1) === `corrigido em ${SHA_BOM}`, "comentário do dono com associação de escrita vale");
   const terceiro = lerTratamento({ comentarios: [c("intruso", "NONE", corpo)], rodada: RODADA, autores: dono });
   afirmar(!terceiro.comentarioEncontrado && terceiro.ignorados === 1, "comentário de autor não permitido é ignorado (e contado)");
   const logado = lerTratamento({ comentarios: [c("intruso", "OWNER", corpo)], rodada: RODADA, autores: dono });
   afirmar(!logado.comentarioEncontrado, "associação de escrita sem o login em `autores` não vale");
-  const semEscrita = lerTratamento({ comentarios: [c("leonardo-amaral-3", "CONTRIBUTOR", corpo)], rodada: RODADA, autores: dono });
+  const semEscrita = lerTratamento({ comentarios: [c("dono-do-repo", "CONTRIBUTOR", corpo)], rodada: RODADA, autores: dono });
   afirmar(!semEscrita.comentarioEncontrado, "login permitido sem associação de escrita não vale");
-  const outraRodada = lerTratamento({ comentarios: [c("leonardo-amaral-3", "OWNER", corpo)], rodada: "codigo-bbbbbbbbbbbb-20261202T110000", autores: dono });
+  const outraRodada = lerTratamento({ comentarios: [c("dono-do-repo", "OWNER", corpo)], rodada: "codigo-bbbbbbbbbbbb-20261202T110000", autores: dono });
   afirmar(!outraRodada.comentarioEncontrado, "comentário de outra rodada não vale para esta");
   const lote = lerTratamento({
-    comentarios: [c("leonardo-amaral-3", "OWNER", `<!-- gm:g4 rodada=${RODADA} -->\n- \`${A2}\`, ${A3}: aceito: estilo, sem risco\n`)],
+    comentarios: [c("dono-do-repo", "OWNER", `<!-- gm:g4 rodada=${RODADA} -->\n- \`${A2}\`, ${A3}: aceito: estilo, sem risco\n`)],
     rodada: RODADA, autores: dono,
   });
   afirmar(lote.linhas.get(A2) === "aceito: estilo, sem risco" && lote.linhas.get(A3) === "aceito: estilo, sem risco", "`aceito` em lote: uma linha cobre vários ids");
