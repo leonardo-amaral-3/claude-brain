@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Testa skills/gm-frente/ (ondas.mjs e o condutor frente.mjs) sem rede, sem cota e sem framework
-// (padrão de gm-spec-sensivel-teste.mjs). Tudo em diretório temporário.
+// Testa skills/gm-frente/ (ondas.mjs e o shim frente.mjs) e o condutor skills/_esteira/condutor.mjs, sem
+// rede, sem cota e sem framework (padrão de gm-spec-sensivel-teste.mjs). Tudo em diretório temporário,
+// com CLAUDE_CONFIG_DIR temporário (o semáforo global de vagas mora lá). Roda também os testes dos módulos
+// da F4a (vagas, despacho, frente-estado), para o comando que o CLAUDE.md manda cobrir a fase inteira (E1).
 // Uso: node scripts/gm-frente-teste.mjs
 // Sai 0 se todos os cenários passam, 1 se algum falha.
 import { spawn, spawnSync } from "node:child_process";
@@ -224,7 +226,8 @@ console.log("ondas.mjs: --conferir");
 // CLAUDE_CONFIG_DIR temporário. Nada fora de diretório temporário, nada de rede, nada de cota.
 const CLAUDE_FALSO = join(aqui, "claude-falso.mjs");
 const GH_FALSO = join(aqui, "gh-falso.mjs");
-const FRENTE = join(raiz, "skills", "gm-frente", "frente.mjs");
+const FRENTE = join(raiz, "skills", "gm-frente", "frente.mjs"); // o shim: os cenários de hoje passam por ele
+const CONDUTOR = join(raiz, "skills", "_esteira", "condutor.mjs");
 const OWNER = "own";
 const REPO = "repo";
 
@@ -284,10 +287,16 @@ function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd
   for (const [n, corpos] of Object.entries(comentarios)) {
     escreverJson(join(falso, "comentarios", `${n}.json`), corpos.map((body) => ({ id: ++id, body })));
   }
+  // Pasta de passos vazia: todo passo cai no `/gm-<skill>` (E3), seja qual for o que a F4b já escreveu
+  // em skills/esteira/passos/. O cenário do formato novo põe ali o arquivo do passo que quer.
+  const passos = join(w, "passos");
+  mkdirSync(passos, { recursive: true });
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     CLAUDE_CONFIG_DIR: cfg,
+    ESTEIRA_PASSOS_DIR: passos,
+    GM_FRENTE_VAGA_PASSO_MS: "50",
     FALSO_DIR: falso,
     GIT_AUTHOR_NAME: "t",
     GIT_AUTHOR_EMAIL: "t@t",
@@ -297,7 +306,7 @@ function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd
     GM_FRENTE_ESPERA_MS: "200",
     GM_FRENTE_CI_POLL_MS: "200",
   };
-  const m = { w, origem, ws, checkout, cfg, falso, bin, env };
+  const m = { w, origem, ws, checkout, cfg, falso, bin, env, passos };
   m.estadoDir = (n) => join(cfg, "gm-frente", `${OWNER}-${REPO}-${n}`);
   m.sessoes = () => (existsSync(join(falso, "sessoes.jsonl")) ? readFileSync(join(falso, "sessoes.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   m.prs = () => (existsSync(join(falso, "prs")) ? readdirSync(join(falso, "prs")).map((f) => lerJson(join(falso, "prs", f))) : []);
@@ -410,10 +419,10 @@ function fsPrs(mu) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Ferramentas do condutor
 const ENTREGA = "O humano entregou a frente nesta sessão: as sessões filhas decidem pelo ## Modo despachado das skills.";
-function iniciarFrente(mu, n, extras = [], { entrega = ENTREGA } = {}) {
+function iniciarFrente(mu, n, extras = [], { entrega = ENTREGA, script = FRENTE, checkout = mu.checkout } = {}) {
   const arq = join(mu.w, `entrega-${n}.txt`);
   if (entrega !== null) writeFileSync(arq, entrega);
-  const args = [FRENTE, "iniciar", "--card", `${OWNER}/${REPO}#${n}`, "--workspace", mu.ws, "--checkout", mu.checkout, "--base", "dev", "--entrega-arquivo", arq, ...extras];
+  const args = [script, "iniciar", "--card", `${OWNER}/${REPO}#${n}`, "--workspace", mu.ws, "--checkout", checkout, "--base", "dev", "--entrega-arquivo", arq, ...extras];
   const r = rodar("node", args, { env: mu.env });
   let json = null;
   try {
@@ -539,7 +548,7 @@ console.log("unidades: épico com duas fases promovidas, uma Bloqueado, uma não
   const r = iniciarFrente(mu, 78, ["--paralelo", "2"]);
   afirmar(r.status === 0 && r.json.retomada === false && Number.isInteger(r.json.pid) && r.json.dir === mu.estadoDir(78), "iniciar lança o condutor (retomada: false) e devolve {dir, pid}");
   const est = await esperarCondutor(mu, 78);
-  afirmar(est.versao === 1 && est.card === `${OWNER}/${REPO}#78` && est.paralelo === 2 && est.base === "dev", "estado.json traz versao, card, paralelo e base");
+  afirmar(est.versao === 2 && est.card === `${OWNER}/${REPO}#78` && est.paralelo === 2 && est.base === "dev", "estado.json traz versao, card, paralelo e base");
   afirmar(readFileSync(join(mu.estadoDir(78), "entrega.txt"), "utf8") === ENTREGA, "a entrega foi gravada em entrega.txt");
   afirmar(existsSync(join(mu.estadoDir(78), "frente.log")), "o condutor escreve frente.log");
   afirmar(est.unidades.length === 4, "uma entrada por sub-issue");
@@ -995,6 +1004,126 @@ console.log("G4: trava sem dono escrito");
   iniciarFrente(mu, 78);
   const est2 = await esperarCondutor(mu, 78);
   afirmar(unidade(est2, 79).resultado === "concluida", `trava velha sem dono → tomada (${unidade(est2, 79).motivo || "concluida"})`);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// F4a (#113, task 5): o condutor em skills/_esteira/condutor.mjs, o shim, as vagas globais, o orçamento e
+// o protocolo de despacho.
+console.log("F4a: os testes dos módulos da fase (E1)");
+for (const nome of ["vagas", "despacho", "frente-estado"]) {
+  const r = rodar("node", [join(aqui, `${nome}-teste.mjs`)], { timeout: 300000 });
+  afirmar(r.status === 0, `scripts/${nome}-teste.mjs sai 0${r.status === 0 ? "" : `: ${(r.stdout + r.stderr).trim().split("\n").slice(-5).join(" | ")}`}`);
+}
+
+console.log("F4a: o shim do gm-frente delega ao condutor");
+{
+  const shim = await import(pathToFileURL(FRENTE).href);
+  const cond = await import(pathToFileURL(CONDUTOR).href);
+  afirmar(typeof shim.principal === "function" && shim.principal === cond.principal, "o shim reexporta o `principal` do condutor");
+  const viaShim = rodar("node", [FRENTE, "nada"]);
+  const direto = rodar("node", [CONDUTOR, "nada"]);
+  afirmar(viaShim.status === 2 && direto.status === 2 && viaShim.stderr === direto.stderr, "mesma CLI pelos dois caminhos (uso errado → 2, mesma mensagem)");
+  const linhas = readFileSync(FRENTE, "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("//") && !l.startsWith("#!"));
+  afirmar(linhas.length <= 6, `o shim é fino (${linhas.length} linhas de código)`);
+}
+
+console.log("F4a: o condutor chamado direto leva um card solo até a PR mergeada");
+{
+  const mu = mundoSolo();
+  const ini = iniciarFrente(mu, 5, [], { script: CONDUTOR });
+  const est = await esperarCondutor(mu, 5);
+  afirmar(ini.status === 0 && unidade(est, 5).resultado === "concluida", `concluida (${unidade(est, 5).motivo || ""})`);
+  afirmar(est.versao === 2 && est.orcamento.reservado === 4 && est.orcamento.teto === 40, `estado v2 conta 4 sessões no orçamento padrão de 40 (${JSON.stringify(est.orcamento)})`);
+  afirmar(unidade(est, 5).sessoes.every((x) => typeof x.intencao === "number" && typeof x.pid === "number"), "cada sessão gravou a intenção e depois o PID");
+  const vagas = join(mu.cfg, "esteira", "vagas");
+  afirmar(existsSync(vagas) && readdirSync(vagas).length === 0, "as vagas ficam em <CLAUDE_HOME>/esteira/vagas/ e saem todas soltas no fim");
+  const log = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
+  afirmar(/teto 3, orçamento 0\/40/.test(log), "sem --paralelo nem config, teto 3 (padrão da linha Paralelo) e orçamento 40");
+}
+
+// Dois cards solo (#5 e #6), cada um numa frente e num condutor, com checkouts separados da mesma origin
+// (para dois processos git não brigarem pelo mesmo .git) e o MESMO CLAUDE_CONFIG_DIR: as mesmas vagas.
+function mundoDuasFrentes() {
+  const tasks = [{ nome: "1-a.md" }];
+  const mu = mundo({
+    issues: { "5": {}, "6": {} },
+    comentarios: { "5": ["<!-- gm:tasks -->\n- [ ] 1 — a"], "6": ["<!-- gm:tasks -->\n- [ ] 1 — a"] },
+    claude: { duracaoMs: 400, cards: { "5": { pasta: "5-solo", tasks }, "6": { pasta: "6-solo", tasks } } },
+  });
+  mu.checkout2 = join(mu.ws, "repo-segundo");
+  git(mu.w, "clone", "-q", "-b", "dev", mu.origem, mu.checkout2);
+  for (const [co, n] of [[mu.checkout, 5], [mu.checkout2, 6]]) {
+    mkdirSync(join(co, "planning", `${n}-solo`), { recursive: true });
+    writeFileSync(join(co, "planning", `${n}-solo`, "spec.md"), `# spec\n\n## Execution\n- Feature branch: \`feat/${n}-solo\`\n`);
+  }
+  return mu;
+}
+async function duasFrentes(paralelo) {
+  const mu = mundoDuasFrentes();
+  iniciarFrente(mu, 5, ["--paralelo", String(paralelo)]);
+  iniciarFrente(mu, 6, ["--paralelo", String(paralelo)], { checkout: mu.checkout2 });
+  const e5 = await esperarCondutor(mu, 5, 120000);
+  const e6 = await esperarCondutor(mu, 6, 120000);
+  const iv = intervalos(mu).filter((x) => x.fim !== null);
+  const cruzadas = iv.filter((a) => a.card === 5).some((a) => iv.filter((b) => b.card === 6).some((b) => sobrepoe(a, b)));
+  const qualquer = iv.some((a, i) => iv.some((b, j) => i < j && sobrepoe(a, b)));
+  return { mu, e5, e6, iv, cruzadas, qualquer };
+}
+
+console.log("F4a: várias frentes sob o mesmo semáforo global (R8)");
+{
+  const r = await duasFrentes(1);
+  afirmar(unidade(r.e5, 5).resultado === "concluida" && unidade(r.e6, 6).resultado === "concluida", `teto 1: as duas frentes concluem (${unidade(r.e5, 5).motivo || ""} ${unidade(r.e6, 6).motivo || ""})`);
+  afirmar(r.iv.length === 8 && !r.qualquer, `teto global 1: nenhuma das ${r.iv.length} sessões das duas frentes se sobrepõe`);
+}
+{
+  const r = await duasFrentes(2);
+  afirmar(unidade(r.e5, 5).resultado === "concluida" && unidade(r.e6, 6).resultado === "concluida", "teto 2: as duas frentes concluem");
+  afirmar(r.cruzadas, "teto global 2: sessões das duas frentes se sobrepõem no tempo");
+}
+
+console.log("F4a: orçamento da frente (E5, R9 d)");
+{
+  const mu = mundoSolo();
+  mu.iniciar(["--orcamento", "2"]);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "d" && /orçamento da frente esgotado: 2 de 2/.test(u.motivo), `a terceira sessão estoura o orçamento → parada caso=d (${u.caso} ${u.motivo})`);
+  afirmar(est.orcamento.reservado === 2 && u.sessoes.length === 2 && mu.sessoes().filter((x) => x.evento === "inicio").length === 2, "o estado guarda 2 reservadas e só 2 sessões nasceram");
+  const viaEstado = JSON.parse(rodar("node", [FRENTE, "estado", "--dir", mu.estadoDir(5)], { env: mu.env }).stdout);
+  afirmar(viaEstado.orcamento.reservado === 2 && viaEstado.unidades[0].caso === "d", "o comando estado mostra o orçamento e o caso");
+  // Reiniciar não zera: reabrir com o mesmo teto para de novo, sem abrir sessão.
+  mu.iniciar(["--reabrir"]);
+  const est2 = await esperarCondutor(mu, 5);
+  afirmar(unidade(est2, 5).caso === "d" && est2.orcamento.reservado === 2 && mu.sessoes().filter((x) => x.evento === "inicio").length === 2, "reiniciado, o orçamento segue gasto: para em caso=d sem abrir sessão");
+  // Teto maior na retomada: segue de onde estava.
+  mu.iniciar(["--reabrir", "--orcamento", "10"]);
+  const est3 = await esperarCondutor(mu, 5);
+  afirmar(unidade(est3, 5).resultado === "concluida" && est3.orcamento.reservado === 4, `com teto 10 a frente conclui, e a conta continua (${est3.orcamento.reservado})`);
+}
+
+console.log("F4a: protocolo de despacho — passo com arquivo no formato novo, sem arquivo no /gm-<skill> (E3)");
+{
+  const mu = mundoSolo();
+  writeFileSync(join(mu.passos, "implementar.md"), "# Passo implementar\n\nImplemente a task do argumento.\n");
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  afirmar(unidade(est, 5).resultado === "concluida", `concluida (${unidade(est, 5).motivo || ""})`);
+  const dir = mu.estadoDir(5);
+  const ler = (f) => readFileSync(join(dir, f), "utf8");
+  const impl = ler("prompt-5-implement-t1-1.txt").split("\n");
+  afirmar(impl[0] === "[esteira passo=implementar card=own/repo#5 fase=1]" && impl.includes("# Passo implementar"), "implementar sai com o marcador e o conteúdo do passo");
+  afirmar(impl.includes("Argumento: 5-solo --card 5 --branch feat/5-solo --task planning/5-solo/tasks/1-a.md"), "o argumento vai na linha Argumento:");
+  afirmar(/^\/gm-plan-tasks 5-solo --card 5$/.test(ler("prompt-5-plan-tasks-1.txt").split("\n")[0]) && /^\/gm-ship 5-solo --card 5$/.test(ler("prompt-5-ship-1.txt").split("\n")[0]), "planejar e entregar, sem arquivo, caem no /gm-<skill>");
+  afirmar(/^PROXIMO: passo:implementar /.test(JSON.parse(ler("saida-5-implement-t1-1.json")).result.trim().split("\n").pop()), "a sessão do passo novo fechou em PROXIMO: passo:… e o condutor seguiu");
+}
+{
+  // PARADA caso=<x> do passo novo chega à unidade.
+  const mu = mundoSolo({ claude: { comportamento: { "implement:5:1": { acao: "parada", motivo: "escolha de produto", caso: "b" } } } });
+  writeFileSync(join(mu.passos, "implementar.md"), "# Passo implementar\n");
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "parada" && u.caso === "b" && u.motivo === "escolha de produto", `PARADA caso=b: a unidade para com o caso (${u.caso} ${u.motivo})`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
