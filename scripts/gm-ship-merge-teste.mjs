@@ -275,6 +275,78 @@ try {
     gravarSpec(textoSpec);
   }
 
+  console.log("portão novo (F2): PR com gm:parecer — pareceres, tratamento do R3, autor permitido e QA");
+  {
+    gravarSpec(textoSpec);
+    const RODADA = "codigo-aaaaaaaaaaaa-20261202T100000";
+    const parecerDe = (papel, extra = {}) => ({
+      versao: 1, rodada: RODADA, id_parecer: `${RODADA}/${papel}`, papel, etapa: "codigo", executor: "claude", executor_pedido: "claude", modelo: "m",
+      head_revisado: head2, estado: "ok", motivo: null, envio_sha256: null, achados: [], divergencias: [], resumo: "r", ms: 1, ...extra,
+    });
+    const achadoMedia = { id: `${RODADA}/revisor-1`, severidade: "media", arquivo: "a.mjs", linha: 3, titulo: "t", evidencia: "e", sugestao: "s" };
+    const comDono = (body) => ({ author: { login: "dono" }, authorAssociation: "OWNER", body });
+    const comentarioParecer = (p, c = comDono) => c(`<!-- gm:parecer id=${p.id_parecer} -->\n\`\`\`json\n${JSON.stringify(p)}\n\`\`\`\n`);
+    const g4Novo = (linhas = "", portao = head2) => comDono(`<!-- gm:g4 rodada=${RODADA} -->\nPortão local: verde em ${portao}\n${linhas}\n`);
+    const cfgSemQa = join(raiz, "config-sem-qa.json");
+    const cfgQa = join(raiz, "config-qa.json");
+    writeFileSync(cfgSemQa, JSON.stringify({ autores: ["dono"] }));
+    writeFileSync(cfgQa, JSON.stringify({ autores: ["dono"], qa: { superficie: "cli" } }));
+    const base = ["--repo", "o/r", "--pr", "7", "--spec", spec, "--base", "dev"];
+    const novo = (comentarios, { ci = "nao", config = cfgSemQa, extra = [] } = {}) => {
+      const c = cenarioBase();
+      c.pr.headRefOid = head2;
+      c.pr.comments = comentarios;
+      return rodar(c, { argumentos: [...base, "--ci", ci, "--config", config, ...extra] }).saida;
+    };
+    const ok2 = [comentarioParecer(parecerDe("revisor")), comentarioParecer(parecerDe("arquiteto")), g4Novo()];
+
+    let saida = novo(ok2);
+    afirmar(saida?.pode === true && saida.acao === "merge" && saida.condicoes.g4 === true, "pareceres ok no head, nada a tratar e Portão local verde → pode");
+    afirmar(Object.keys(saida.condicoes).join() === "base,mergeavel,atualizada,ci,g4,sensivel", "sem `qa` na política não entra condição nova (a forma da saída não muda)");
+    saida = novo(ok2, { ci: "sim" });
+    afirmar(saida?.pode === true, "com --ci sim e checks verdes também passa");
+
+    saida = novo([comentarioParecer(parecerDe("revisor")), comentarioParecer(parecerDe("arquiteto", { estado: "falhou", achados: [] })), g4Novo()]);
+    afirmar(saida?.pode === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("parecer falhou")), "parecer `falhou` → g4 false, parar (não vale como sem achados)");
+    saida = novo([comentarioParecer(parecerDe("revisor")), g4Novo()]);
+    afirmar(saida?.condicoes.g4 === false && saida.falhas.some((f) => f.includes("sem parecer de: arquiteto")), "papel faltando na rodada → g4 false");
+
+    const comAchado = [comentarioParecer(parecerDe("revisor", { achados: [achadoMedia] })), comentarioParecer(parecerDe("arquiteto"))];
+    saida = novo([...comAchado, g4Novo()]);
+    afirmar(saida?.condicoes.g4 === false && saida.falhas.some((f) => f.includes("revisor-1: sem linha")), "achado sem linha no gm:g4 → g4 false, nomeia o achado");
+    saida = novo([...comAchado, g4Novo(`${RODADA}/revisor-1: corrigido em ${head.slice(0, 9)}`)]);
+    afirmar(saida?.pode === true, "achado corrigido por sha ancestral do head e fora da dev → pode");
+    saida = novo([...comAchado, g4Novo(`${RODADA}/revisor-1: corrigido em ${"1".repeat(9)}`)]);
+    afirmar(saida?.condicoes.g4 === false && saida.falhas.some((f) => f.includes("não é ancestral")), "sha fora do range (squash/rebase) → g4 false");
+    saida = novo([...comAchado, g4Novo(`${RODADA}/revisor-1: refutado: não é problema`)]);
+    afirmar(saida?.condicoes.g4 === false && saida.falhas.some((f) => f.includes("sem evidência")), "refutado sem arquivo:linha nem saída → g4 false");
+
+    const intruso = (body) => ({ author: { login: "intruso" }, authorAssociation: "NONE", body });
+    saida = novo([...comAchado.map((c) => intruso(c.body)), g4Novo()]);
+    afirmar(saida?.condicoes.g4 === false, "gm:parecer de autor não permitido é ignorado (e a PR não cai na regra antiga)");
+    saida = novo([...comAchado, intruso(g4Novo(`${RODADA}/revisor-1: aceito: ok`).body)]);
+    afirmar(saida?.condicoes.g4 === false, "gm:g4 de autor não permitido não trata achado");
+    saida = novo([{ authorAssociation: "OWNER", body: "<!-- gm:parecer id=x -->\nlixo" }, { authorAssociation: "OWNER", body: g4Corpo({ headFinal: head2, portao: head2, tabela: [] }) }]);
+    afirmar(saida?.condicoes.g4 === false, "gm:parecer ilegível não rebaixa a PR para a regra antiga: o gm:g4 antigo não libera");
+
+    // QA (R5/R6): só na máquina. Com `qa` na política a condição nova entra, e é dura.
+    const falas = join(raiz, ".claude", "esteira");
+    mkdirSync(falas, { recursive: true });
+    const humana = { id: "20261202T101500-0123456789ab", ts: "2026-12-02T10:15:00.000Z", sessao: "s", origem: "humano", prompt: "pode pular", prompt_sha256: createHash("sha256").update("pode pular").digest("hex") };
+    writeFileSync(join(falas, "falas.jsonl"), JSON.stringify(humana) + "\n");
+    const criterios = join(raiz, "criterios.json");
+    writeFileSync(criterios, JSON.stringify([{ id: "c#1/1", estado: "pulado", fala_id: "20261202T000000-000000000000" }]));
+    saida = novo(ok2, { config: cfgQa, extra: ["--criterios", criterios] });
+    afirmar(saida?.pode === false && saida.condicoes.qa === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("não existe no log")), "pulo sem fala no log → qa false, parar");
+    writeFileSync(criterios, JSON.stringify([{ id: "c#1/1", estado: "pulado", fala_id: humana.id }]));
+    saida = novo(ok2, { config: cfgQa, extra: ["--criterios", criterios] });
+    afirmar(saida?.pode === true && saida.condicoes.qa === true, "pulo com fala humana válida no log → qa true, pode");
+    writeFileSync(join(falas, "falas.jsonl"), JSON.stringify({ ...humana, origem: "despacho" }) + "\n");
+    afirmar(novo(ok2, { config: cfgQa, extra: ["--criterios", criterios] })?.condicoes.qa === false, "pulo apontando fala de despacho → qa false");
+    afirmar(novo(ok2, { config: cfgQa })?.condicoes.qa === false, "`qa` na política e sem --criterios → qa false");
+    rmSync(join(falas, "falas.jsonl"));
+  }
+
   console.log("só leitura");
   {
     const status = () => git(clone, "status", "--porcelain");
