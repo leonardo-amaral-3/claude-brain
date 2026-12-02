@@ -553,5 +553,57 @@ console.log("CLI: códigos 0/1/2, avisos e `mostrar`");
   afirmar(r.status === 0 && r.stdout.includes("workspace: nenhum"), "mostrar sem arquivo de workspaces → padrão + preset");
 }
 
+// ------------------------------------------------------------------------------------------
+console.log("fachada hooks/brain-config.js: com o .cjs, sem o .cjs (cai no legado) e a API de sempre");
+{
+  const copiar = (comResolvedor) => {
+    const d = mkdtempSync(join(tmp, "fachada-"));
+    writeFileSync(join(d, "brain-config.js"), readFileSync(join(raiz, "hooks", "brain-config.js")));
+    if (comResolvedor) writeFileSync(join(d, "config-efetiva.cjs"), readFileSync(caminhoModulo));
+    return join(d, "brain-config.js");
+  };
+  const arq = gravar("fachada/ws.json", {
+    db: "${HOME}/x/brain.db",
+    workspaces: [
+      { nome: "trabalho", prefixo: "${HOME}/trabalho", exceto: ["a"] },
+      { nome: "pessoal", prefixo: "${HOME}/pessoal", repos: ["b"], pack: "${HOME}/qualquer/pack/que/nao/existe" },
+    ],
+  });
+  const sonda = (fachada, cwd) => {
+    const codigo = `const c=require(${JSON.stringify(fachada)});
+      const ws=c.doCwd(process.argv[1]);
+      console.log(JSON.stringify({nome:ws&&ws.nome,db:ws&&ws.db,prefixo:ws&&ws.prefixo,
+        exp:c.expandir("${"$"}{HOME}/a/${"$"}{NAO_EXISTE_QQ}"),barras:c.barras(["C:","x","y"].join(String.fromCharCode(92))),
+        carregar:Object.keys(c.carregar()||{}),exports:Object.keys(c).sort()}))`;
+    const r = spawnSync("node", ["-e", codigo, cwd], { encoding: "utf8", env: ambienteLimpo({ BRAIN_WORKSPACES: arq, HOME: "/home/teste" }) });
+    return r.status === 0 ? JSON.parse(r.stdout) : { erro: r.stderr };
+  };
+  const com = copiar(true);
+  const sem = copiar(false);
+  for (const cwd of ["/home/teste/trabalho/x", "/home/teste/pessoal", "/home/teste/pessoal/y/z", "/fora"]) {
+    afirmar(igual(sonda(com, cwd), sonda(sem, cwd)), `com e sem o .cjs: o mesmo doCwd para ${cwd}`);
+  }
+  const a = sonda(com, "/home/teste/pessoal/y");
+  afirmar(a.nome === "pessoal" && a.db === "/home/teste/x/brain.db", "doCwd devolve o workspace com o db junto (pack declarado passa sem ser lido)");
+  afirmar(igual(a.exports, ["ARQUIVO", "barras", "carregar", "doCwd", "expandir"]), "a fachada exporta os mesmos nomes de sempre");
+  afirmar(a.exp === "/home/teste/a/" && a.barras === "C:/x/y", "expandir não estrito e barras como antes");
+  afirmar(igual(a.carregar, ["db", "workspaces"]), "carregar devolve {db, workspaces}");
+  // a única diferença sabida entre as duas: a fronteira de pasta (R1.7) só existe com o resolvedor.
+  afirmar(sonda(com, "/home/teste/pessoal-x").nome === null, "com o resolvedor: ~/pessoal-x não casa ~/pessoal (R1.7)");
+  afirmar(sonda(sem, "/home/teste/pessoal-x").nome === "pessoal", "legado: mantém o casamento por prefixo de antes (sem fronteira)");
+  const fachadaSemArquivo = spawnSync("node", ["-e", `console.log(JSON.stringify(require(${JSON.stringify(com)}).carregar()))`], { encoding: "utf8", env: ambienteLimpo({ BRAIN_WORKSPACES: join(tmp, "nao-existe.json") }) });
+  afirmar(fachadaSemArquivo.status === 0 && fachadaSemArquivo.stdout.trim() === "null", "sem arquivo de workspaces: carregar → null, sem lançar");
+}
+
+console.log("cópias de hooks para pasta temporária e listas do sync levam o config-efetiva.cjs");
+{
+  const le = (...p) => readFileSync(join(raiz, ...p), "utf8");
+  for (const f of ["injecao.mjs", "jev.mjs", "telemetria.mjs"]) {
+    afirmar(le("brain-mcp", "scripts", f).includes("config-efetiva.cjs"), `brain-mcp/scripts/${f} copia o config-efetiva.cjs`);
+  }
+  afirmar(/HOOKS_VERSIONADOS='[^']*\bconfig-efetiva\.cjs\b/.test(le("sync.sh")), "sync.sh: HOOKS_VERSIONADOS inclui config-efetiva.cjs");
+  afirmar(/\$hooksVersionados = @\([^)]*'config-efetiva\.cjs'/.test(le("sync.ps1")), "sync.ps1: $hooksVersionados inclui config-efetiva.cjs");
+}
+
 console.log(falhas === 0 ? "\nTudo verde." : `\n${falhas} caso(s) falharam.`);
 process.exit(falhas === 0 ? 0 : 1);

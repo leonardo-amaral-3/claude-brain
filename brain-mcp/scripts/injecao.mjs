@@ -401,9 +401,13 @@ function resolverBase() {
   if (daRef !== null) {
     // O hook faz require('./brain-config.js'), relativo ao próprio arquivo: o temp precisa dos
     // dois lado a lado. O brain-config vem da mesma ref, para a referência ser inteira dela.
+    // O config-efetiva.cjs também, quando a ref o tem: a fachada nova o carrega ao lado, e numa
+    // ref que ainda não o tem ela cai no `legado` que mora no próprio arquivo.
     const dir = fs.mkdtempSync(join(os.tmpdir(), "injecao-base-"));
     fs.writeFileSync(join(dir, "brain-contexto.js"), daRef);
     fs.writeFileSync(join(dir, "brain-config.js"), doGit("brain-config.js") ?? fs.readFileSync(cfgPath, "utf8"));
+    const resolvedorDaRef = doGit("config-efetiva.cjs");
+    if (resolvedorDaRef !== null) fs.writeFileSync(join(dir, "config-efetiva.cjs"), resolvedorDaRef);
     return {
       path: join(dir, "brain-contexto.js"),
       fonte: `git show ${baseRef}:hooks/brain-contexto.js`,
