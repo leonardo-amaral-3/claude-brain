@@ -1,7 +1,9 @@
 ✅ Status: Complete
 Onda: 3
 Depende de: 2
-Toca: `hooks/brain-config.js`, `sync.sh`, `sync.ps1`, `brain-mcp/scripts/injecao.mjs`, `brain-mcp/scripts/jev.mjs`, `brain-mcp/scripts/telemetria.mjs`, `scripts/config-efetiva-teste.mjs`
+Toca: `hooks/brain-config.js`, `sync.sh`, `sync.ps1`, `brain-mcp/scripts/injecao.mjs`, `brain-mcp/scripts/jev.mjs`, `brain-mcp/scripts/telemetria.mjs`, `scripts/config-efetiva-teste.mjs`, `hooks/config-efetiva.cjs`
+
+Emenda 2026-12-02: `hooks/config-efetiva.cjs` entra no `Toca:`. A linha de `lerWorkspaces` ficou, porque alinha o retorno ao contrato da spec (spec.md:271) e nenhum consumidor lê `.arquivo`. Decisão do braço direito, registrada no cofre (escopo claude-brain#101).
 
 # Task 3: Hooks pelo resolvedor, com queda no legado
 
