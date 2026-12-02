@@ -138,7 +138,10 @@ function rodar(a) {
   for (const i of invalidos) notas.push(`parecer ilegível ou fora da forma (${i.origem}): ${i.erros.join("; ")}`);
 
   // Transição (até a F4c): PR sem nenhum `gm:parecer` segue a regra antiga, o `gm:g4`.
-  const semParecer = pareceres.length === 0;
+  // Um marcador `gm:parecer` de qualquer autor, mesmo ilegível, tira a PR da regra antiga: senão um parecer
+  // malformado (ou de terceiro) rebaixaria o portão para o gm:g4.
+  const temMarcador = comentarios.some((c) => typeof c?.body === "string" && c.body.includes("<!-- gm:parecer"));
+  const semParecer = lidos.length === 0 && !temMarcador;
   if (semParecer && a.modo === "so-comentarios") return regraAntiga({ a, comentarios, head, notas, falhas, condicoes, autores });
   if (semParecer && a.modo === "local") {
     notas.push("transição: nenhum parecer local; vale a regra antiga (gm:g4) até a F4c");
