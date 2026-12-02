@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { loadConfig, dbPath, packageRoot, SOMENTE_CONSULTA } from "./config.js";
+import { loadConfig, dbPath, dataDir, SOMENTE_CONSULTA } from "./config.js";
 import { openDb, versaoIndice, bumpVersaoIndice } from "./db.js";
 import { Indexer } from "./indexer.js";
 import { GithubSyncer } from "./githubSync.js";
@@ -32,10 +32,10 @@ const indexer = new Indexer(db, config, () => {
 });
 const buscador = new Buscador(db, vec);
 const grafo = new Grafo(db, {
-  dir: join(packageRoot, "data", "git"),
+  dir: join(dataDir(config), "git"),
   repos: config.git.repos.map((r) => r.repo),
 });
-const syncer = new GithubSyncer(config.github, join(packageRoot, "data", "github"), () => {
+const syncer = new GithubSyncer(config.github, join(dataDir(config), "github"), () => {
   const s = indexer.scan();
   console.error(`[brain] scan pós-sync GitHub: ${s.indexed} reindexados`);
 });
