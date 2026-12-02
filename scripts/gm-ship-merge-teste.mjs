@@ -88,7 +88,7 @@ try {
       "| achado | arquivo:linha | tratamento |", "|---|---|---|", ...tabela.map((l) => `| ${l.join(" | ")} |`)].join("\n");
 
   const cenarioBase = () => ({
-    pr: { state: "OPEN", baseRefName: "dev", mergeable: "MERGEABLE", headRefOid: head, comments: [{ body: "um comentário qualquer" }, { body: g4Corpo() }] },
+    pr: { state: "OPEN", baseRefName: "dev", mergeable: "MERGEABLE", headRefOid: head, comments: [{ body: "um comentário qualquer" }, { authorAssociation: "OWNER", body: g4Corpo() }] },
     checks: [{ bucket: "pass" }, { bucket: "skipping" }],
   });
   const arquivoCenario = join(raiz, "cenario.json");
@@ -102,7 +102,7 @@ try {
     return { r, saida };
   };
   const mudar = (fn, ci) => { const c = cenarioBase(); fn(c); return rodar(c, { ci }); };
-  const comentarioG4 = (c, opcoes) => { c.pr.comments = [{ body: g4Corpo(opcoes) }]; };
+  const comentarioG4 = (c, opcoes) => { c.pr.comments = [{ authorAssociation: "OWNER", body: g4Corpo(opcoes) }]; };
 
   console.log("R3.1: as seis condições verdes → pode, acao merge");
   {
@@ -169,7 +169,7 @@ try {
     const novoHead = git(clone, "rev-parse", "HEAD");
     const c = cenarioBase();
     c.pr.headRefOid = novoHead;
-    c.pr.comments = [{ body: g4Corpo({ headFinal: novoHead, portao: novoHead, tabela: [] }) }];
+    c.pr.comments = [{ authorAssociation: "OWNER", body: g4Corpo({ headFinal: novoHead, portao: novoHead, tabela: [] }) }];
     const depois = rodar(c).saida;
     afirmar(depois?.pode === true && depois.condicoes.atualizada === true && depois.head === novoHead, "depois de juntar a dev → atualizada true, pode true (G4 sem achados)");
     // Daqui para a frente, o head da feature é o novo.
@@ -198,7 +198,7 @@ try {
     afirmar(!readFileSync(arquivoCenario + ".chamadas", "utf8").split("\n").at(-2).includes("checks"), "--ci nao não chama gh pr checks");
     ({ saida } = mudar((c) => { doHead(c, { portao: head }); }, "nao"));
     afirmar(saida?.pode === false && saida.condicoes.ci === false && saida.acao === "parar", "Portão local verde em head antigo → ci false, parar");
-    ({ saida } = mudar((c) => { c.pr.headRefOid = head2; c.pr.comments = [{ body: "<!-- gm:g4 -->\nHead final: " + head2 + "\n" }]; }, "nao"));
+    ({ saida } = mudar((c) => { c.pr.headRefOid = head2; c.pr.comments = [{ authorAssociation: "OWNER", body: "<!-- gm:g4 -->\nHead final: " + head2 + "\n" }]; }, "nao"));
     afirmar(saida?.condicoes.ci === false, "gm:g4 sem a linha do Portão local → ci false");
   }
 
@@ -219,8 +219,14 @@ try {
     afirmar(saida?.condicoes.g4 === false, "tratamento vazio → g4 false");
     ({ saida } = mudar((c) => doHead(c, { headFinal: head })));
     afirmar(saida?.condicoes.g4 === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("Head final")), "Head final ≠ head atual → g4 false");
-    ({ saida } = mudar((c) => { doHead(c); c.pr.comments.unshift({ body: g4Corpo({ tabela: [["achado velho", "a.mjs:1", "pendente"]] }) }); }));
+    ({ saida } = mudar((c) => { doHead(c); c.pr.comments.unshift({ authorAssociation: "OWNER", body: g4Corpo({ tabela: [["achado velho", "a.mjs:1", "pendente"]] }) }); }));
     afirmar(saida?.condicoes.g4 === true, "com dois gm:g4, vale o último");
+    ({ saida } = mudar((c) => { doHead(c); c.pr.comments.push({ authorAssociation: "NONE", body: g4Corpo({ headFinal: head2, portao: head2, tabela: [] }) }); }));
+    afirmar(saida?.condicoes.g4 === true, "gm:g4 de terceiro (NONE) depois do válido é ignorado");
+    ({ saida } = mudar((c) => { c.pr.headRefOid = head2; c.pr.comments = [{ authorAssociation: "NONE", body: g4Corpo({ headFinal: head2, portao: head2, tabela: [] }) }]; }));
+    afirmar(saida?.condicoes.g4 === false, "só gm:g4 de terceiro → g4 false (não libera merge)");
+    ({ saida } = mudar((c) => { c.pr.headRefOid = head2; c.pr.comments = [{ body: g4Corpo({ headFinal: head2, portao: head2, tabela: [] }) }]; }));
+    afirmar(saida?.condicoes.g4 === false, "gm:g4 sem authorAssociation → g4 false");
     ({ saida } = mudar((c) => { doHead(c); c.pr.comments.push({ body: "outro comentário depois" }); }));
     afirmar(saida?.condicoes.g4 === true, "comentário comum depois do gm:g4 não atrapalha");
     ({ saida } = mudar((c) => doHead(c, { headFinal: head2.slice(0, 7) })));
