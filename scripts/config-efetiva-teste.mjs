@@ -3,13 +3,14 @@
 // Uso: node scripts/config-efetiva-teste.mjs
 // Sai 0 se tudo passa, 1 se algum caso falha (vermelho: a PR não abre), 2 se o ambiente não deixa medir.
 // Modo privado (só na máquina do mantenedor): `--pack <pasta do pack> --referencia <pasta congelada>`
-// entra na task 5; aqui só o modo público, que depende apenas do módulo e dos fixtures do repo.
+// confere a equivalência com o pack (R1.5a e R1.5b); sem eles, só o modo público, que depende
+// apenas do módulo e dos fixtures do repo.
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
@@ -603,6 +604,58 @@ console.log("cópias de hooks para pasta temporária e listas do sync levam o co
   }
   afirmar(/HOOKS_VERSIONADOS='[^']*\bconfig-efetiva\.cjs\b/.test(le("sync.sh")), "sync.sh: HOOKS_VERSIONADOS inclui config-efetiva.cjs");
   afirmar(/\$hooksVersionados = @\([^)]*'config-efetiva\.cjs'/.test(le("sync.ps1")), "sync.ps1: $hooksVersionados inclui config-efetiva.cjs");
+}
+
+console.log("a cópia do resolvedor no MCP é idêntica à dos hooks (R1.3)");
+{
+  const a = readFileSync(join(raiz, "hooks", "config-efetiva.cjs"));
+  const b = readFileSync(join(raiz, "brain-mcp", "src", "config-efetiva.cjs"));
+  afirmar(a.equals(b), "hooks/config-efetiva.cjs e brain-mcp/src/config-efetiva.cjs são iguais byte a byte");
+}
+
+// ---- modo privado: só na máquina do mantenedor ----
+const argValor = (nome) => {
+  const i = process.argv.indexOf(nome);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+};
+const packPrivado = argValor("--pack");
+const referencia = argValor("--referencia");
+if (packPrivado || referencia) {
+  console.log("modo privado: equivalência com o pack (R1.5a e R1.5b)");
+  if (!packPrivado || !referencia || !existsSync(referencia) || !existsSync(join(packPrivado))) {
+    console.error("modo privado: use --pack <pasta do pack> --referencia <pasta congelada>, as duas existentes");
+    process.exit(2);
+  }
+  const dist = join(raiz, "brain-mcp", "dist", "descricoes.js");
+  if (!existsSync(dist)) {
+    console.error("modo privado: falta brain-mcp/dist (rode `npm run build` em brain-mcp/)");
+    process.exit(2);
+  }
+  const lerRef = (n) => JSON.parse(readFileSync(join(referencia, n), "utf8"));
+  const cfg = lerRef("brain.config.json");
+  cfg.pack = packPrivado;
+  const arqCfg = gravar("privado/brain.config.json", cfg);
+  const { efetiva } = M.resolverMcp({ arquivo: arqCfg, builtins: { HOME: process.env.HOME, CLAUDE_HOME: join(process.env.HOME, ".claude"), BRAIN_ROOT: join(raiz, "brain-mcp") } });
+  // (a) sinônimos como mapa de conjuntos
+  const conjuntos = (m) => Object.fromEntries(Object.keys(m).sort().map((k) => [k, [...new Set(m[k])].sort()]));
+  const esperado = conjuntos(lerRef("sinonimos.json"));
+  const obtido = conjuntos(efetiva.sinonimos);
+  // o padrão e o preset trazem `spec` e `esteira`, que a referência já tem embutidos no search.ts de origin/dev
+  afirmar(igual(obtido, esperado), "sinônimos efetivos (config viva + pack) iguais a sinonimos.json, como mapa de conjuntos");
+  if (!igual(obtido, esperado)) {
+    for (const k of new Set([...Object.keys(obtido), ...Object.keys(esperado)])) {
+      if (!igual(obtido[k], esperado[k])) console.log(`    ${k}: obtido=${JSON.stringify(obtido[k])} esperado=${JSON.stringify(esperado[k])}`);
+    }
+  }
+  // (b) as quatro strings das descrições
+  const { descricoes } = await import(pathToFileURL(dist).href);
+  const lista = lerRef("tools-list.json");
+  const tool = (n) => lista.tools.find((t) => t.name === n);
+  const d = descricoes(efetiva.produto, efetiva.exemplos);
+  afirmar(d.search === tool("search_context").description, "descrição de search_context igual à de tools-list.json");
+  afirmar(d.repo === tool("search_context").inputSchema.properties.repo.description, "descrição do parâmetro repo igual");
+  afirmar(d.vizinhanca === tool("vizinhanca").description, "descrição de vizinhanca igual");
+  afirmar(d.alvo === tool("vizinhanca").inputSchema.properties.alvo.description, "descrição do parâmetro alvo igual");
 }
 
 console.log(falhas === 0 ? "\nTudo verde." : `\n${falhas} caso(s) falharam.`);
