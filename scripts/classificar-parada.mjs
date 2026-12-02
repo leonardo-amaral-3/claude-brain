@@ -103,12 +103,15 @@ export function lerEntrada(texto) {
   const ultima = linhas.findLast((linha) => linha.trim() !== "");
   if (ultima === undefined) return { erro: "entrada vazia" };
 
-  const casou = /^PARADA:\s*(.*)$/.exec(ultima.trim());
+  // Protocolo novo (F4a): `PARADA caso=<a-e>: <motivo>`. A forma antiga `PARADA: <motivo>` segue aceita.
+  const casou = /^PARADA(?:\s+caso=(\S*))?:\s*(.*)$/.exec(ultima.trim());
   if (!casou) return { erro: "a última linha não é PARADA:" };
 
-  const motivo = casou[1].trim();
+  const caso = casou[1];
+  if (caso !== undefined && !/^[a-e]$/.test(caso)) return { erro: `caso inválido: ${JSON.stringify(caso)} (esperado a-e)` };
+  const motivo = casou[2].trim();
   if (motivo === "") return { erro: "PARADA sem motivo" };
-  return { motivo };
+  return caso === undefined ? { motivo } : { motivo, caso };
 }
 
 // As 1ªs células das linhas da tabela do `## Modo despachado` cuja 3ª célula começa com `**para**`.
@@ -311,7 +314,10 @@ export async function executar(textoEntrada, deps = {}) {
   if (entrada.erro !== undefined) return { codigo: 2, saida: "", erro: entrada.erro };
 
   const { resultado, aviso } = await classificar(entrada.motivo, deps);
-  return { codigo: 0, saida: JSON.stringify(resultado), erro: aviso };
+  // O `caso` (a-e) chega a quem orquestra, ao lado da classificação. É informação: os casos são
+  // paradas humanas e um `caso` presente nunca rebaixa a escalada (R9).
+  const comCaso = entrada.caso === undefined ? resultado : { ...resultado, caso: entrada.caso };
+  return { codigo: 0, saida: JSON.stringify(comCaso), erro: aviso };
 }
 
 const USO_DA_CLI = "uso: printf 'PARADA: <motivo>\\n' | node scripts/classificar-parada.mjs (sem argumentos; o motivo vem do stdin)";

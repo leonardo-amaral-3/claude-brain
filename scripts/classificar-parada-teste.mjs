@@ -459,6 +459,31 @@ const ambienteIsolado = () => {
   afirmar(g.status === 2 && g.signal === null, `(g) stdin aberta → status 2, sem ser morto (status ${g.status}, signal ${g.signal}, ${levou} ms)`);
   afirmar(g.stdout === "" && g.stderr.includes("não fechou em 300 ms"), "(g) stdout vazio e o stderr diz que a stdin não fechou");
 }
+console.log("C10 — PARADA caso=<a-e> (protocolo novo da F4a)");
+for (const caso of ["a", "b", "c", "d", "e"]) {
+  const l = lerEntrada(`texto\nPARADA caso=${caso}: o motivo`);
+  afirmar(l.caso === caso && l.motivo === "o motivo", `lerEntrada lê caso=${caso} e o motivo`);
+}
+for (const ruim of ["f", "ab", "", "A"]) {
+  const l = lerEntrada(`PARADA caso=${ruim}: x`);
+  afirmar(l.erro !== undefined && l.caso === undefined, `caso=${JSON.stringify(ruim)} é recusado`);
+}
+{
+  const forma = lerEntrada("PARADA: o motivo antigo");
+  afirmar(mesmaLista(Object.keys(forma), ["motivo"]) && forma.motivo === "o motivo antigo", "a forma antiga segue igual, sem caso");
+  const semMotivo = lerEntrada("PARADA caso=a:   ");
+  afirmar(semMotivo.erro === "PARADA sem motivo", "caso sem motivo é recusado");
+  for (const caso of ["a", "b", "c", "d", "e"]) {
+    const cliente = criarJevFalso();
+    const r = await executar(`PARADA caso=${caso}: o merge na main é do Leonardo`, { cliente });
+    const j = JSON.parse(r.saida);
+    afirmar(r.codigo === 0 && j.caso === caso && j.escala === true, `executar devolve caso=${caso} na saída e escala`);
+  }
+  const antigo = await executar("PARADA: o merge na main é do Leonardo", { cliente: criarJevFalso() });
+  afirmar(!("caso" in JSON.parse(antigo.saida)), "forma antiga: a saída não ganha a chave caso");
+  const invalido = await executar("PARADA caso=z: x", { cliente: criarJevFalso() });
+  afirmar(invalido.codigo === 2 && invalido.saida === "", "caso inválido → código 2 e stdout vazio");
+}
 for (const dir of diretoriosTemporarios) rmSync(dir, { recursive: true, force: true });
 
 console.log(falhas === 0 ? "\nclassificar-parada: tudo ok" : `\nclassificar-parada: ${falhas} falha(s)`);
