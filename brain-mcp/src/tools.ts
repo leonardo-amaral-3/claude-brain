@@ -10,7 +10,9 @@ import type { GithubSyncer } from "./githubSync.js";
 import type { Buscador, Diagnostico, Filtros } from "./search.js";
 import { matchExpr, normalizar as normalize } from "./search.js";
 import type { Grafo, Entidade } from "./grafo.js";
-import { registrarDecisao, decisoesRelacionadas } from "./memoria.js";
+import { registrarDecisao, decisoesRelacionadas, type EntradaAlvo } from "./memoria.js";
+import * as criterios from "./criterio.js";
+import { execFileSync } from "node:child_process";
 import { julgarContradicoes, formatarAviso } from "./contradicao.js";
 import { obterJulgarPar } from "./juizJev.js";
 import type { Lease } from "./lease.js";
@@ -623,6 +625,87 @@ export function registerTools(
           ? `\nNão publicada: ${r.publicacao.motivo}`
           : "";
       return text(`Registrado como #${r.id} em ${r.path}` + (args.supersede ? ` (substitui #${args.supersede})` : "") + pub + aviso);
+    }
+  );
+
+  registerTool(
+    "criterio",
+    {
+      title: "Critérios de aceite de um card",
+      description:
+        "Guarda os critérios de aceite de um card e o veredito de cada um, no grafo: cada critério vira uma entidade ligada ao card (vizinhanca a mostra). " +
+        "Ações: 'registrar' (lista de critérios do card; texto novo para um k existente invalida a evidência), 'listar' (estado e histórico), " +
+        "'transicionar' (aberto → verificado | reprovado | inconclusivo | pulado) e 'novo_head' (um push novo na PR devolve os verificados a aberto, porque a evidência ficou velha). " +
+        "A tool RECUSA, com o motivo, a transição sem o que o estado exige: 'verificado' pede evidência (arquivos, um sha256 por arquivo, head e executor) e o head do card; " +
+        "'pulado' pede fala_id, o id da fala humana que mandou não testar; reabrir pede motivo. O histórico só cresce. " +
+        "O comentário público no card só sai se escrita.comentarioNoCard da config incluir o repo, e leva estado e hashes, nunca print nem log.",
+      inputSchema: {
+        acao: z.enum(["registrar", "listar", "transicionar", "novo_head"]),
+        alvo: z.string().describe("o card: owner/repo#n (publica no GitHub se o opt-in deixar) ou repo#n (só grava)"),
+        criterios: z
+          .array(z.object({ texto: z.string(), k: z.number().int().min(1).optional() }))
+          .optional()
+          .describe("registrar: os critérios; sem k, entram como novos, na ordem"),
+        k: z.number().int().min(1).optional().describe("transicionar: o critério"),
+        estado: z.enum(criterios.ESTADOS).optional().describe("transicionar: o estado de destino"),
+        evidencia: z
+          .object({ arquivos: z.array(z.string()), sha256: z.array(z.string()), head: z.string(), executor: z.string() })
+          .optional()
+          .describe("transicionar: obrigatória em verificado"),
+        fala_id: z.string().optional().describe("transicionar: obrigatório em pulado"),
+        motivo: z.string().optional().describe("transicionar: obrigatório ao reabrir; útil em reprovado e inconclusivo"),
+        head: z.string().optional().describe("novo_head: o sha da ponta da PR"),
+        publicar: z.boolean().optional().describe("comentar no card depois de gravar (padrão: sim, se o opt-in deixar)"),
+      },
+    },
+    async (args) => {
+      const m = /^(?:[\w.-]+\/)?([\w.-]+)#(\d+)$/.exec(args.alvo.trim());
+      if (!m) return { ...text("Recusado: o alvo tem de ser owner/repo#n ou repo#n (o card)."), isError: true };
+      const alvo = { repo: m[1], card: Number(m[2]) };
+      const recusado = (motivo: string) => ({ ...text(`Recusado: ${motivo}`), isError: true });
+      const mostrar = (cs: criterios.Criterio[]) =>
+        cs.map((c) => `${c.k}. [${c.estado}] ${c.texto}` + (c.evidencia ? ` (head ${c.evidencia.head.slice(0, 7)})` : "") + (c.fala_id ? ` (fala ${c.fala_id})` : "")).join("\n");
+
+      let alterou = true;
+      if (args.acao === "listar") {
+        const cs = criterios.listar(db, alvo);
+        if (cs.length === 0) return text(`Nenhum critério registrado para ${alvo.repo}#${alvo.card}.`);
+        return text(mostrar(cs) + "\n\n" + JSON.stringify(cs.map((c) => ({ k: c.k, estado: c.estado, historico: c.historico.length }))));
+      }
+      if (args.acao === "registrar") {
+        if (!args.criterios?.length) return recusado("registrar pede a lista `criterios`");
+        const r = criterios.registrar(db, alvo, args.criterios);
+        if (!r.ok) return recusado(r.motivo);
+      } else if (args.acao === "transicionar") {
+        if (args.k === undefined || !args.estado) return recusado("transicionar pede `k` e `estado`");
+        const r = criterios.transicionar(db, alvo, { k: args.k, estado: args.estado, evidencia: args.evidencia, fala_id: args.fala_id, motivo: args.motivo });
+        if (!r.ok) return recusado(r.motivo);
+      } else {
+        if (!args.head) return recusado("novo_head pede `head`");
+        const r = criterios.novoHead(db, alvo, args.head);
+        if (!r.ok) return recusado(r.motivo);
+        alterou = r.valor.length > 0;
+      }
+      grafo.sincronizarCriterios();
+      const cs = criterios.listar(db, alvo);
+
+      // Comentário público: o mesmo opt-in e a mesma resolução de alvo do `lembrar`.
+      let pub = "";
+      if (alterou && args.publicar !== false) {
+        const cfg = loadConfig();
+        const repos = cfg.github?.repos ?? [];
+        const escrita = cfg.efetiva.escrita;
+        const legado = escrita === null || escrita === undefined;
+        const lista = !legado && Array.isArray((escrita as { comentarioNoCard?: unknown }).comentarioNoCard)
+          ? ((escrita as { comentarioNoCard: unknown[] }).comentarioNoCard.filter((r) => typeof r === "string") as string[])
+          : [];
+        const entrada: EntradaAlvo = { repos, permitidos: legado ? repos : lista, legado, temCard: () => false };
+        const p = criterios.publicarComentario(cs, args.alvo.trim(), entrada, (repoFull, numero, corpo) => {
+          execFileSync("gh", ["issue", "comment", numero, "--repo", repoFull, "--body", corpo], { encoding: "utf8", windowsHide: true });
+        });
+        pub = p.onde ? `\nPublicado em ${p.onde}` : `\nNão publicado: ${p.motivo}`;
+      }
+      return text(mostrar(cs) + pub);
     }
   );
 }
