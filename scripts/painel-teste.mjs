@@ -6,6 +6,7 @@
 // Sai 0 se tudo passa, 1 se algum caso falha (vermelho: a PR não abre), 2 se o ambiente não deixa medir.
 // (Não confundir com brain-mcp/scripts/painel-teste.mjs, que é da telemetria do #66.)
 import { spawnSync } from "node:child_process";
+import { chmodSync, lstatSync, readlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,22 +45,24 @@ const gravar = (caminho, conteudo) => {
 // de comando cita (`--settings`, `--mcp-config`: o painel os apaga no fim) e os horários.
 // ---------------------------------------------------------------------------------------------
 const FALSO = `
-import { appendFileSync, readFileSync, existsSync } from "node:fs";
+import { appendFileSync, readFileSync, existsSync, lstatSync, readlinkSync, readdirSync } from "node:fs";
 const [binario, ...args] = process.argv.slice(2);
 let stdin = "";
 for await (const c of process.stdin) stdin += c;
 const papel = (/papel=([a-z0-9-]+)/.exec(stdin.split("\\n")[0]) || [])[1] || "?";
 const lerArq = (flag) => { const i = args.indexOf(flag); return i >= 0 && existsSync(args[i + 1]) ? readFileSync(args[i + 1], "utf8") : null; };
 const inicio = Date.now();
+const ch = process.env.CODEX_HOME;
+const codexHome = binario === "codex" && ch ? { config: existsSync(ch + "/config.toml") ? readFileSync(ch + "/config.toml", "utf8") : null, ehLink: existsSync(ch + "/auth.json") ? lstatSync(ch + "/auth.json").isSymbolicLink() : null, alvo: existsSync(ch + "/auth.json") ? readlinkSync(ch + "/auth.json") : null, arquivos: readdirSync(ch), pasta: ch, cwdArquivos: readdirSync(process.cwd()) } : null;
 const casos = process.env.FALSO_CASOS && existsSync(process.env.FALSO_CASOS) ? JSON.parse(readFileSync(process.env.FALSO_CASOS, "utf8")) : {};
 const caso = casos[binario + ":" + papel] || casos[binario] || casos["*"] || {};
-const registro = (extra) => appendFileSync(process.env.FALSO_LOG, JSON.stringify({ binario, papel, args, cwd: process.cwd(), stdin, settings: lerArq("--settings"), mcp: lerArq("--mcp-config"), env: { CODEX_HOME: process.env.CODEX_HOME || null }, inicio, fim: Date.now(), ...extra }) + "\\n");
+const registro = (extra) => appendFileSync(process.env.FALSO_LOG, JSON.stringify({ binario, papel, args, cwd: process.cwd(), stdin, settings: lerArq("--settings"), mcp: lerArq("--mcp-config"), codexHome, inicio, fim: Date.now(), ...extra }) + "\\n");
 if (caso.dormir) await new Promise((r) => setTimeout(r, caso.dormir));
 const resposta = caso.resposta || { estado: "ok", motivo: null, resumo: "sem achados", achados: caso.achados || [] };
 const texto = caso.texto !== undefined ? caso.texto : JSON.stringify(resposta);
 registro({ caso: Object.keys(caso) });
 if (caso.codigo) { process.stderr.write("falhou de propósito\\n"); process.exit(caso.codigo); }
-if (caso.cru) process.stdout.write(texto);
+if (caso.cru || binario !== "claude") process.stdout.write(texto);
 else process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: texto, modelUsage: { [caso.modelo || "modelo-falso-1"]: { inputTokens: 1 } } }));
 `;
 const falso = gravar(join(tmp, "falso.mjs"), FALSO);
@@ -88,8 +91,11 @@ function ambiente({ workspace = {}, pack = null, spec = "# Spec\n\nUma spec de t
   gravar(join(claudeHome, ".claude.json"), { mcpServers: { brain: { command: "node", args: ["/brain/dist/index.js"] }, outro: { command: "x" } } });
   const log = join(dir, "falso.log");
   const casos = join(dir, "casos.json");
+  const codexOrigem = join(dir, "codex-origem");
+  gravar(join(codexOrigem, "auth.json"), '{"token":"SEGREDO-DO-LOGIN-NAO-VAZAR"}');
   const env = {
     ...process.env,
+    CODEX_HOME: codexOrigem,
     BRAIN_WORKSPACES: ws,
     CLAUDE_CONFIG_DIR: claudeHome,
     BRAIN_PAINEL_FALSO: falso,
@@ -108,7 +114,7 @@ function ambiente({ workspace = {}, pack = null, spec = "# Spec\n\nUma spec de t
     return { ...r, saida };
   };
   const parecer = (saida, papel) => JSON.parse(readFileSync(join(saida.dir, `${papel}.json`), "utf8"));
-  return { dir, repo, base, head, arqSpec, env, definir, chamadas, cli, rodar, parecer, log };
+  return { dir, repo, base, head, arqSpec, env, codexOrigem, definir, chamadas, cli, rodar, parecer, log };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -328,6 +334,139 @@ console.log("range: head revisado no parecer; limite local de sessões; papéis 
   const rp = p.rodar("plano", []);
   afirmar(rp.status === 0 && igual(rp.saida.pareceres.map((x) => x.papel), ["arquiteto", "dominio-x"]), "um papel do pack roda como os do repo");
   afirmar(p.chamadas().find((c) => c.papel === "dominio-x").stdin.includes("Mandato do pack, com texto próprio."), "e leva o mandato do pack");
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log("GPT (R7): escolha do executor, opt-in de máquina e de repo, alternar e precisa_brain");
+{
+  const papeis = P.carregarPapeis([P.PASTA_PAPEIS]);
+  const cfg = (painel, origem = {}) => ({ painel: { gpt: true, gpt_repos: ["dono/repo"], distribuicao: { arquiteto: "alternar", revisor: "gpt" }, ...painel }, origem: { "painel.gpt": "workspace", "painel.gpt_repos": "workspace", ...origem } });
+  const esc = (id, numero, config, extra = {}) => P.escolherExecutor({ papel: papeis.get(id), card: { numero }, repo: "dono/repo", config, ...extra });
+  afirmar(igual(esc("arquiteto", 7, cfg({})), { pedido: "gpt", bloqueio: null }), "alternar: card ímpar → GPT");
+  afirmar(esc("arquiteto", 8, cfg({})).pedido === "claude", "alternar: card par → Claude");
+  afirmar(esc("revisor", 8, cfg({})).pedido === "gpt", "distribuicao `gpt` vale em qualquer card");
+  afirmar(esc("seguranca", 7, cfg({})).pedido === "claude", "seguranca: padrão Claude (não consta na distribuição)");
+  afirmar(esc("revisor", 7, cfg({ gpt: false })).pedido === "claude", "gpt desligado: todos com Claude, sem pedido de GPT");
+  afirmar(esc("revisor", 7, cfg({ gpt_repos: ["outro/repo"] })).bloqueio === "bloqueado-por-politica", "repo fora da allowlist → bloqueado-por-politica");
+  afirmar(esc("revisor", 7, cfg({ gpt_repos: [] })).bloqueio === "bloqueado-por-politica", "gpt sem lista → bloqueado-por-politica");
+  afirmar(esc("revisor", 7, cfg({}, { "painel.gpt": "pack" })).bloqueio === "bloqueado-por-politica", "gpt que não vem do workspace (pack) → bloqueado-por-politica");
+  afirmar(esc("dev-dominio", 7, cfg({ distribuicao: { "dev-dominio": "gpt" } })).pedido === "claude", "precisa_brain sem contexto calculado → Claude");
+  afirmar(esc("dev-dominio", 7, cfg({ distribuicao: { "dev-dominio": "gpt" } }), { contextoBrain: { vizinhanca: "x" } }).pedido === "gpt", "precisa_brain com contexto calculado → GPT");
+}
+
+console.log("scanner de segredo: regex do repo, gitleaks e o que nunca é impresso");
+{
+  const aws = "AKIA" + "IOSFODNN7EXAMPLE";
+  const gh = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
+  afirmar(igual(P.escanearComRegex(`a chave é ${aws}`), ["chave-aws"]), "chave AWS sintética → chave-aws");
+  afirmar(P.escanearComRegex(gh).includes("token-github"), "token do GitHub sintético → token-github");
+  afirmar(P.escanearComRegex("-----BEGIN RSA PRIVATE KEY-----\nx").includes("chave-privada"), "bloco de chave privada");
+  afirmar(P.escanearComRegex("postgres://app:hunter2senha@db:5432/x").includes("url-com-senha"), "URL com senha");
+  afirmar(P.escanearComRegex('api_key = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA"').includes("atribuicao-de-segredo"), "atribuição de api_key");
+  afirmar(igual(P.escanearComRegex("A spec fala de token e de senha, sem valor nenhum.\nVersão 1.2.3, sha abc123."), []), "texto comum não casa");
+  const fake = join(tmp, "bin-gitleaks");
+  gravar(join(fake, "gitleaks"), '#!/bin/sh\nif grep -rq "ACHE-ISTO" "$4" 2>/dev/null; then exit 1; fi\nexit 0\n');
+  chmodSync(join(fake, "gitleaks"), 0o755);
+  const envG = { ...process.env, PATH: `${fake}:${process.env.PATH}` };
+  afirmar(P.escanearComRegex("ACHE-ISTO").length === 0 && igual(P.escanearEnvelope("ACHE-ISTO", envG), ["gitleaks"]), "gitleaks instalado (falso no PATH) que acha → aborta");
+  afirmar(igual(P.escanearEnvelope("limpo", envG), []), "gitleaks que não acha, texto limpo → liberado");
+}
+
+console.log("GPT: CODEX_HOME isolado, cópia mínima, envelope, fallback em cada motivo e nenhum papel pulado");
+{
+  const gptLiberado = { painel: { gpt: true, gpt_repos: ["dono/repo"], distribuicao: { arquiteto: "gpt" } } };
+  const a = ambiente({ workspace: gptLiberado });
+  const r = a.rodar("plano", []);
+  const por = Object.fromEntries(r.saida.pareceres.map((p) => [p.papel, p]));
+  afirmar(r.status === 0 && por.arquiteto.executor === "gpt" && por.arquiteto.executor_pedido === "gpt" && por["dev-dominio"].executor === "claude", "arquiteto roda com GPT, dev-dominio (sem contexto) com Claude");
+  const c = a.chamadas().find((x) => x.binario === "codex");
+  const parecer = a.parecer(r.saida, "arquiteto");
+  afirmar(parecer.modelo.length > 0 && parecer.motivo === null, "parecer do GPT: modelo gravado, sem motivo de fallback");
+  afirmar(c.args[0] === "exec" && c.args[c.args.indexOf("--sandbox") + 1] === "read-only" && c.args.includes("--skip-git-repo-check") && c.args.includes("--ephemeral") && c.args.includes("--output-schema") && c.args.at(-1) === "-", "codex exec --sandbox read-only, sem sessão, prompt pelo stdin");
+  afirmar(!c.args.includes("--ignore-user-config") && !c.args.some((x) => x.includes("mcp")), "nenhum argumento de MCP");
+  afirmar(c.codexHome && !c.codexHome.config.includes("mcp_servers") && !c.codexHome.config.includes("[profiles") && c.codexHome.config.includes('sandbox_mode = "read-only"'), "config.toml gerado: sem mcp_servers e sem perfis");
+  afirmar(c.codexHome.ehLink === true && c.codexHome.alvo === join(a.codexOrigem, "auth.json"), "auth.json é link para o da origem, nunca cópia");
+  afirmar(igual(c.codexHome.arquivos.sort(), ["auth.json", "config.toml"]), "o CODEX_HOME só tem config.toml e o link");
+  afirmar(c.codexHome.pasta !== a.codexOrigem && !existsSync(c.codexHome.pasta), "CODEX_HOME é temporário e é apagado no fim");
+  afirmar(igual(c.codexHome.cwdArquivos, ["artefato.md"]) && c.cwd !== a.repo, "cwd é uma cópia mínima: só o artefato, fora do repo");
+  afirmar(!JSON.stringify(c).includes("SEGREDO-DO-LOGIN-NAO-VAZAR") && !readFileSync(join(r.saida.dir, "arquiteto.json"), "utf8").includes("SEGREDO-DO-LOGIN"), "o conteúdo do auth.json nunca aparece (stdin, log, parecer)");
+  afirmar(!c.stdin.includes(a.repo) && c.stdin.includes("Uma spec de teste.") && c.stdin.includes('"caminho": "artefato.md"'), "o envelope leva o artefato e não o caminho do repo");
+  const { createHash } = await import("node:crypto");
+  afirmar(parecer.envio_sha256 === createHash("sha256").update(c.stdin).digest("hex"), "envio_sha256 = hash do que saiu (o stdin do codex)");
+  afirmar(!a.chamadas().some((x) => x.binario === "claude" && x.papel === "arquiteto"), "GPT ok: o papel não roda de novo com Claude");
+
+  // Fallback, um por motivo. Cada um roda o papel de novo, do zero, com Claude: nenhum papel é pulado.
+  const caso = (casos, config = gptLiberado, extraEnv = {}) => {
+    const b = ambiente({ workspace: config });
+    b.definir(casos);
+    const rb = b.rodar("plano", [], extraEnv);
+    const arq = rb.saida.pareceres.find((p) => p.papel === "arquiteto");
+    return { b, rb, arq, parecer: b.parecer(rb.saida, "arquiteto") };
+  };
+  const confere = (x, motivo, rotulo) => {
+    afirmar(x.rb.status === 0 && x.rb.saida.pareceres.length === 2, `${rotulo}: os dois papéis têm parecer (nenhum pulado)`);
+    afirmar(x.parecer.executor === "claude" && x.parecer.executor_pedido === "gpt" && x.parecer.estado === "ok" && x.parecer.motivo === motivo, `${rotulo}: Claude do zero, executor_pedido "gpt", motivo "${motivo}"`);
+    afirmar(x.b.chamadas().some((c) => c.binario === "claude" && c.papel === "arquiteto"), `${rotulo}: o Claude rodou o papel`);
+  };
+  const t = caso({ "codex:arquiteto": { dormir: 4000 } }, gptLiberado, { BRAIN_PAINEL_TIMEOUT_MS: "400" });
+  confere(t, "timeout", "timeout do codex");
+  afirmar(t.parecer.envio_sha256 && t.parecer.envio_sha256.length === 64, "timeout: o hash do que saiu fica no parecer");
+  confere(caso({ "codex:arquiteto": { texto: '{"estado":"ok","resumo":"cor', cru: true } }), "invalido", "JSON parcial do codex");
+  const cod = caso({ "codex:arquiteto": { codigo: 2, resposta: { estado: "ok", motivo: null, resumo: "válido", achados: [] } } });
+  confere(cod, "invalido", "codex com código ≠ 0");
+  afirmar(cod.parecer.resumo !== "válido", "código ≠ 0 com stdout válido: o stdout é descartado");
+  const bloq = caso({}, { painel: { gpt: true, gpt_repos: ["outro/repo"], distribuicao: { arquiteto: "gpt" } } });
+  confere(bloq, "bloqueado-por-politica", "repo fora da allowlist");
+  afirmar(!bloq.b.chamadas().some((c) => c.binario === "codex") && bloq.parecer.envio_sha256 === null, "bloqueado: nada foi enviado (nem chamada, nem hash)");
+
+  // Segredo plantado no artefato: o envio aborta antes de existir um CODEX_HOME.
+  const aws = "AKIA" + "IOSFODNN7EXAMPLE";
+  const s = ambiente({ workspace: gptLiberado, spec: `# Spec\n\nA chave de teste é ${aws}.\n` });
+  const rs = s.rodar("plano", []);
+  const ps = s.parecer(rs.saida, "arquiteto");
+  afirmar(!s.chamadas().some((c) => c.binario === "codex"), "segredo no envelope: o codex nem é chamado");
+  afirmar(ps.executor === "claude" && ps.executor_pedido === "gpt" && ps.motivo === "segredo-no-envelope" && ps.envio_sha256 === null, "segredo no envelope: fallback Claude, motivo segredo-no-envelope, nada saiu");
+  afirmar(!readFileSync(join(rs.saida.dir, "arquiteto.json"), "utf8").includes(aws) && !rs.stdout.includes(aws), "o segredo não é gravado nem impresso no parecer");
+
+  // gitleaks (falso) acha o que a regex não acha.
+  const bin = join(tmp, "bin-g2");
+  gravar(join(bin, "gitleaks"), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(bin, "gitleaks"), 0o755);
+  const g = ambiente({ workspace: gptLiberado });
+  const rg = g.rodar("plano", [], { PATH: `${bin}:${process.env.PATH}` });
+  afirmar(g.parecer(rg.saida, "arquiteto").motivo === "segredo-no-envelope" && !g.chamadas().some((c) => c.binario === "codex"), "gitleaks (falso) que acha → aborta o envio");
+
+  // O fallback do Claude também falhando: falhou, com os dois motivos.
+  const dd = ambiente({ workspace: gptLiberado });
+  dd.definir({ "codex:arquiteto": { codigo: 1 }, "claude:arquiteto": { codigo: 4 } });
+  const rdd = dd.rodar("plano", []);
+  const pdd = dd.parecer(rdd.saida, "arquiteto");
+  afirmar(rdd.status === 1 && pdd.estado === "falhou" && pdd.motivo.startsWith("invalido →") && pdd.motivo.includes("codigo-4"), "GPT e fallback falham: estado falhou, motivo com os dois");
+}
+
+console.log("alternar por número do card e contexto_brain para papel que precisa do brain");
+{
+  const cfg = { painel: { gpt: true, gpt_repos: ["dono/repo"], distribuicao: { arquiteto: "alternar" } } };
+  const usa = (card) => {
+    const a = ambiente({ workspace: cfg });
+    const r = a.cli(["plano", "--card", `dono/repo#${card}`, "--artefato", a.arqSpec]);
+    return JSON.parse(r.stdout).pareceres.find((p) => p.papel === "arquiteto").executor;
+  };
+  afirmar(usa(8) === "claude" && usa(9) === "gpt", "alternar: card 8 (par) com Claude, card 9 (ímpar) com GPT");
+
+  const b = ambiente({ workspace: { painel: { gpt: true, gpt_repos: ["dono/repo"], distribuicao: { "dev-dominio": "gpt" } } } });
+  const ctxArq = gravar(join(b.dir, "contexto.json"), { vizinhanca: "card 7 puxa o arquivo x", search_context: ["achado 1"] });
+  const r = b.rodar("plano", ["--contexto-brain", ctxArq]);
+  const dev = r.saida.pareceres.find((p) => p.papel === "dev-dominio");
+  const cod = b.chamadas().find((c) => c.binario === "codex");
+  afirmar(dev.executor === "gpt" && cod.stdin.includes("card 7 puxa o arquivo x") && cod.stdin.includes('"contexto_brain"'), "precisa_brain com contexto calculado: GPT, e o contexto vai no envelope");
+  const sem = ambiente({ workspace: { painel: { gpt: true, gpt_repos: ["dono/repo"], distribuicao: { "dev-dominio": "gpt" } } } });
+  const rsem = sem.rodar("plano", []);
+  afirmar(rsem.saida.pareceres.find((p) => p.papel === "dev-dominio").executor === "claude" && !sem.chamadas().some((c) => c.binario === "codex"), "precisa_brain sem contexto: Claude, nada vai ao GPT");
+  afirmar(sem.cli(["plano", "--card", "dono/repo#7", "--artefato", sem.arqSpec, "--contexto-brain", join(sem.dir, "nao.json")]).status === 2, "--contexto-brain ilegível → 2");
+  const nunca = ambiente({ workspace: { painel: { gpt: false, distribuicao: { arquiteto: "gpt" } } } });
+  nunca.rodar("plano", []);
+  afirmar(!nunca.chamadas().some((c) => c.binario === "codex"), "gpt: false → nenhum papel vai ao GPT");
 }
 
 console.log(falhas === 0 ? "\nTudo verde." : `\n${falhas} caso(s) falharam.`);

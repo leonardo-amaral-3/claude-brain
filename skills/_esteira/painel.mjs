@@ -8,11 +8,17 @@
 //
 // Uso:
 //   node painel.mjs <etapa> --card <repo>#<n> --artefato <arquivo> [--range <base>..<head>]
-//                   [--cwd <dir>] [--sensivel sim|nao]
+//                   [--cwd <dir>] [--sensivel sim|nao] [--contexto-brain <json>]
 // Etapas: spec-feature, spec-correcao, plano, codigo, sob-demanda, qa.
 // Saída: um JSON no stdout (a rodada, os pareceres, as divergências). Código 0 quando todos os pareceres
 // estão `ok`; 1 quando algum `falhou` (um `falhou` nunca vale como "sem achados"); 2 é erro de uso ou
 // de ambiente (a mensagem em pt-BR vai ao stderr).
+//
+// GPT (R7): opcional e isolado. Só sai da máquina com opt-in de máquina e de repo (`painel.gpt` e
+// `painel.gpt_repos`, só na camada de workspace). Roda com `CODEX_HOME` temporário (config sem `mcp_servers`,
+// login por link), cwd numa cópia mínima do artefato, e só depois do scanner de segredo. Qualquer falha —
+// bloqueio de política, segredo, timeout, saída inválida — roda o papel de novo, do zero, com Claude, e o
+// parecer registra `executor_pedido: "gpt"` e o motivo.
 //
 // Onde mora: `skills/_esteira/` — instalado em `~/.claude/skills/_esteira/`, de onde o resolvedor da
 // config está em `../../hooks/config-efetiva.cjs` e os papéis em `../_papeis/` (Emenda 1 da spec).
@@ -23,9 +29,9 @@
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -433,12 +439,166 @@ async function executarClaude({ papel, entrada, prompt, cwd, env, timeoutMs, fal
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Escolha do executor
+// ---------------------------------------------------------------------------------------------
+
 /**
- * O ponto único da escolha do executor. Aqui todo papel roda com Claude; a task do GPT estende esta função
- * (`distribuicao`, `alternar`, opt-in de máquina e de repo) devolvendo `{pedido: "gpt", ...}`.
+ * O ponto único da escolha do executor. `{pedido, bloqueio}`: `pedido` é o que a config pede ("claude" ou
+ * "gpt"); `bloqueio` é o motivo pelo qual um pedido de GPT não pode sair (`bloqueado-por-politica`).
+ *  - `distribuicao[papel]`: "claude" (padrão, também para quem não consta), "gpt" ou "alternar" (Claude no
+ *    card par, GPT no ímpar);
+ *  - com `gpt: false` todos os papéis rodam com Claude, sem rastro de pedido;
+ *  - o opt-in vale na camada de workspace: `gpt` e `gpt_repos` de outra origem, ou o repo fora da lista,
+ *    bloqueiam;
+ *  - papel com `precisa_brain` só vai ao GPT com o `contexto_brain` já calculado no envelope.
  */
-export function escolherExecutor(_ctx) {
-  return { pedido: "claude", bloqueio: null };
+export function escolherExecutor({ papel, card, repo, config, contextoBrain }) {
+  const painel = config.painel;
+  const dist = (painel.distribuicao || {})[papel.id] || "claude";
+  const querGpt = dist === "gpt" || (dist === "alternar" && card.numero % 2 === 1);
+  if (!querGpt || painel.gpt !== true) return { pedido: "claude", bloqueio: null };
+  if (papel.precisa_brain && !contextoBrain) return { pedido: "claude", bloqueio: null };
+  const origem = config.origem || {};
+  const daMaquina = origem["painel.gpt"] === "workspace" && origem["painel.gpt_repos"] === "workspace";
+  const naLista = Array.isArray(painel.gpt_repos) && painel.gpt_repos.includes(repo);
+  return { pedido: "gpt", bloqueio: daMaquina && naLista ? null : "bloqueado-por-politica" };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scanner de segredo (antes de qualquer envio ao GPT)
+// ---------------------------------------------------------------------------------------------
+
+export const REGRAS_SEGREDO = [
+  ["chave-aws", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
+  ["chave-privada", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+  ["token-github", /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})\b/],
+  ["token-slack", /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
+  ["chave-api-sk", /\bsk-[A-Za-z0-9_-]{20,}/],
+  ["chave-google", /\bAIza[0-9A-Za-z_-]{35}\b/],
+  ["jwt", /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
+  ["url-com-senha", /:\/\/[^\s:@/]+:[^\s@/]{3,}@/],
+  ["atribuicao-de-segredo", /(?:password|passwd|secret|token|api[_-]?key|senha)["']?\s*[:=]\s*["']?[A-Za-z0-9/+=_-]{20,}/i],
+];
+
+/** Regex do repo. Devolve os NOMES das regras que casaram — nunca o valor. */
+export function escanearComRegex(texto) {
+  return REGRAS_SEGREDO.filter(([, re]) => re.test(texto)).map(([nome]) => nome);
+}
+
+/** `gitleaks`, se estiver instalado: devolve {rodou, achou}. Falha do binário não conta como "limpo". */
+export function escanearComGitleaks(texto, env) {
+  const tmp = mkdtempSync(join(tmpdir(), "painel-scan-"));
+  try {
+    writeFileSync(join(tmp, "envelope.txt"), texto, { mode: 0o600 });
+    const r = spawnSync("gitleaks", ["detect", "--no-git", "--source", tmp, "--redact", "--no-banner", "--exit-code", "1"], { encoding: "utf8", env, timeout: 30_000 });
+    if (r.error || r.status === null) return { rodou: false, achou: false };
+    if (r.status === 0) return { rodou: true, achou: false };
+    if (r.status === 1) return { rodou: true, achou: true };
+    return { rodou: false, achou: false };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Os dois scanners; um achado em qualquer um aborta o envio. Devolve a lista de regras (vazia = limpo). */
+export function escanearEnvelope(texto, env) {
+  const achados = escanearComRegex(texto);
+  const g = escanearComGitleaks(texto, env);
+  if (g.achou) achados.push("gitleaks");
+  return achados;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Executor GPT (Codex isolado)
+// ---------------------------------------------------------------------------------------------
+
+export const ESQUEMA_PARECER = {
+  type: "object",
+  additionalProperties: false,
+  required: ["estado", "motivo", "resumo", "achados"],
+  properties: {
+    estado: { type: "string", enum: ["ok", "falhou"] },
+    motivo: { type: ["string", "null"] },
+    resumo: { type: "string" },
+    achados: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["severidade", "arquivo", "linha", "titulo", "evidencia", "sugestao"],
+        properties: {
+          severidade: { type: "string", enum: SEVERIDADES },
+          arquivo: { type: ["string", "null"] },
+          linha: { type: ["integer", "null"] },
+          titulo: { type: "string" },
+          evidencia: { type: "string" },
+          sugestao: { type: "string" },
+        },
+      },
+    },
+  },
+};
+
+/** O `config.toml` do `CODEX_HOME` isolado: sem `mcp_servers`, sem perfis herdados. */
+export function configCodex({ modelo } = {}) {
+  const linhas = ["# gerado pelo painel da esteira: isolado, sem servidores MCP e sem perfis herdados", 'approval_policy = "never"', 'sandbox_mode = "read-only"'];
+  if (modelo && /^[A-Za-z0-9._:-]+$/.test(modelo)) linhas.push(`model = "${modelo}"`);
+  return linhas.join("\n") + "\n";
+}
+
+/** O ambiente do filho: só o que o Codex precisa. Com o falso de teste, o ambiente todo. */
+function ambienteCodex(env, codexHome, comFalso) {
+  if (comFalso) return { ...env, CODEX_HOME: codexHome };
+  const mantidas = ["PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "OPENAI_API_KEY", "OPENAI_BASE_URL", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"];
+  const novo = { CODEX_HOME: codexHome };
+  for (const k of mantidas) if (env[k] !== undefined) novo[k] = env[k];
+  return novo;
+}
+
+async function executarGpt({ entrada, textoArtefato, env, timeoutMs, falso }) {
+  const tmp = mkdtempSync(join(tmpdir(), "painel-codex-"));
+  try {
+    // cwd numa cópia mínima do artefato: o Codex só enxerga isto.
+    const area = join(tmp, "area");
+    mkdirSync(area);
+    const nomeCopia = `artefato${extname(entrada.artefato.caminho) || ".txt"}`;
+    writeFileSync(join(area, nomeCopia), textoArtefato);
+    const entradaGpt = { ...entrada, artefato: { caminho: nomeCopia, sha256: entrada.artefato.sha256 } };
+    const prompt = montarPrompt({ entrada: entradaGpt, textoArtefato });
+
+    // O scanner roda sobre tudo o que vai sair, antes de existir um CODEX_HOME.
+    const segredos = escanearEnvelope(prompt, env);
+    if (segredos.length) return { falha: "segredo-no-envelope", detalhe: `regras: ${segredos.join(", ")}` };
+
+    // CODEX_HOME isolado: config gerada e o login por link (o Codex renova o token no próprio arquivo).
+    const codexHome = join(tmp, "codex-home");
+    mkdirSync(codexHome, { mode: 0o700 });
+    writeFileSync(join(codexHome, "config.toml"), configCodex({ modelo: env.BRAIN_PAINEL_MODELO_GPT }));
+    const origem = join(env.CODEX_HOME || join(env.HOME || homedir(), ".codex"), "auth.json");
+    if (existsSync(origem)) symlinkSync(origem, join(codexHome, "auth.json"));
+    const arquivoEsquema = join(tmp, "esquema.json");
+    const arquivoSaida = join(tmp, "saida.json");
+    writeFileSync(arquivoEsquema, JSON.stringify(ESQUEMA_PARECER));
+
+    const args = ["exec", "--sandbox", "read-only", "-C", area, "--skip-git-repo-check", "--ephemeral", "--output-schema", arquivoEsquema, "-o", arquivoSaida];
+    if (env.BRAIN_PAINEL_MODELO_GPT && /^[A-Za-z0-9._:-]+$/.test(env.BRAIN_PAINEL_MODELO_GPT)) args.push("--model", env.BRAIN_PAINEL_MODELO_GPT);
+    args.push("-");
+    const envio_sha256 = sha256(prompt);
+    const r = await rodar({ binario: "codex", args, cwd: area, env: ambienteCodex(env, codexHome, !!falso), entrada: prompt, timeoutMs, falso });
+    if (r.timeout) return { falha: "timeout", envio_sha256 };
+    if (r.codigo !== 0) return { falha: "invalido", detalhe: `codex saiu com código ${r.codigo}`, envio_sha256 };
+    let texto = r.stdout;
+    try {
+      const salvo = readFileSync(arquivoSaida, "utf8");
+      if (salvo.trim()) texto = salvo;
+    } catch {
+      /* sem -o: vale o stdout */
+    }
+    return { texto, modelo: env.BRAIN_PAINEL_MODELO_GPT || "gpt (modelo padrão do codex)", envio_sha256 };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -450,11 +610,10 @@ export function escolherExecutor(_ctx) {
  * "falhou"` com o motivo — nunca um parecer "ok" vazio.
  */
 export async function rodarPapel(ctx) {
-  const { papel, rodada, etapa, headRevisado } = ctx;
+  const { papel, rodada, etapa, headRevisado, contextoBrain } = ctx;
   const inicio = Date.now();
   const escolha = escolherExecutor(ctx);
-  const entrada = montarEntrada({ ...ctx, contextoBrain: null });
-  const prompt = montarPrompt({ entrada, textoArtefato: ctx.textoArtefato });
+  const entrada = montarEntrada({ ...ctx, contextoBrain: contextoBrain || null });
   const base = {
     versao: 1,
     rodada,
@@ -473,16 +632,45 @@ export async function rodarPapel(ctx) {
     resumo: "",
   };
   const falhou = (motivo, extra = {}) => ({ ...base, ...extra, estado: "falhou", motivo, ms: Date.now() - inicio });
+  const validar = (r) => {
+    if (r.falha) return { erro: r.detalhe ? `${r.falha}: ${r.detalhe}` : r.falha, motivo: r.falha };
+    const obj = extrairJson(r.texto);
+    const { erros, achados } = validarResposta(obj, papel);
+    if (erros.length) return { erro: `invalido: ${erros.slice(0, 3).join("; ")}`, motivo: "invalido" };
+    return { obj, achados };
+  };
 
+  // 1) O GPT, quando a config o pede e a política deixa. Qualquer falha cai no passo 2, do zero.
+  let motivoFallback = null;
+  let envio = null;
+  if (escolha.pedido === "gpt") {
+    if (escolha.bloqueio) motivoFallback = escolha.bloqueio;
+    else {
+      const r = await executarGpt({ ...ctx, entrada });
+      const v = validar(r);
+      if (!v.erro) return montarOk({ base, rodada, papel, r, v, executor: "gpt", inicio });
+      motivoFallback = ["timeout", "segredo-no-envelope"].includes(v.motivo) ? v.motivo : "invalido";
+      envio = r.envio_sha256 || null;
+    }
+  }
+
+  // 2) Claude (o pedido, ou o fallback do GPT).
+  const prompt = montarPrompt({ entrada, textoArtefato: ctx.textoArtefato });
   const r = await executarClaude({ ...ctx, entrada, prompt });
-  if (r.falha) return falhou(r.detalhe ? `${r.falha}: ${r.detalhe}` : r.falha);
-  const obj = extrairJson(r.texto);
-  const { erros, achados } = validarResposta(obj, papel);
-  if (erros.length) return falhou(`invalido: ${erros.slice(0, 3).join("; ")}`, { modelo: r.modelo });
+  const v = validar(r);
+  const extra = { envio_sha256: envio, ...(motivoFallback ? { motivo: motivoFallback } : {}) };
+  if (v.erro) return falhou(motivoFallback ? `${motivoFallback} → ${v.erro}` : v.erro, { modelo: r.modelo || null, envio_sha256: envio });
+  const ok = montarOk({ base, rodada, papel, r, v, executor: "claude", inicio });
+  return { ...ok, ...extra, motivo: v.obj.estado === "falhou" ? ok.motivo : extra.motivo ?? null };
+}
+
+function montarOk({ base, rodada, papel, r, v, executor, inicio }) {
+  const { obj, achados } = v;
   return {
     ...base,
+    executor,
     modelo: r.modelo,
-    envio_sha256: r.envio_sha256,
+    envio_sha256: r.envio_sha256 ?? null,
     estado: obj.estado,
     motivo: obj.estado === "falhou" ? (typeof obj.motivo === "string" && obj.motivo ? obj.motivo : "o papel declarou falha") : null,
     achados: achados.map((a, i) => ({ id: `${rodada}/${papel.id}-${i + 1}`, ...a })),
@@ -545,7 +733,7 @@ function gravarParecer(dir, parecer) {
 }
 
 /** A execução inteira do painel. Devolve {saida, codigo}; lança ErroDeUso/ErroDeConfig. */
-export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, sensivel, env = process.env }) {
+export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, sensivel, contextoBrain: arquivoContexto, env = process.env }) {
   if (!ETAPAS.includes(etapa)) throw new ErroDeUso(`etapa desconhecida: "${etapa}" (${ETAPAS.join(", ")})`);
   const card = lerCard(cardTexto);
   const caminhoArtefato = resolve(cwd, artefato);
@@ -554,6 +742,16 @@ export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, s
     bytes = readFileSync(caminhoArtefato);
   } catch (e) {
     throw new ErroDeUso(`não consegui ler o artefato ${caminhoArtefato}: ${e.message}`);
+  }
+  let contextoBrain = null;
+  if (arquivoContexto) {
+    try {
+      contextoBrain = JSON.parse(readFileSync(resolve(cwd, arquivoContexto), "utf8"));
+    } catch (e) {
+      throw new ErroDeUso(`não consegui ler --contexto-brain ${arquivoContexto}: ${e.message}`);
+    }
+    if (!contextoBrain || typeof contextoBrain !== "object" || Array.isArray(contextoBrain) || !Object.keys(contextoBrain).length)
+      throw new ErroDeUso("--contexto-brain deve ser um objeto JSON não vazio (o resultado de vizinhanca e search_context)");
   }
   let rangeObj = null;
   let headRevisado = null;
@@ -580,7 +778,7 @@ export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, s
   const limite = config.painel.teto_sessoes || PARALELO_PADRAO;
   const repo = card.dono ? `${card.dono}/${card.repo}` : config.repo || card.repo;
   const ctx = (papel) => ({
-    papel, rodada, etapa, card, repo, range: rangeObj, headRevisado, cwd, env, timeoutMs, config,
+    papel, rodada, etapa, card, repo, range: rangeObj, headRevisado, cwd, env, timeoutMs, config, contextoBrain,
     falso: env.BRAIN_PAINEL_FALSO || null,
     artefato: { caminho: artefato, sha256: shaArtefato },
     textoArtefato: bytes.toString("utf8"),
@@ -612,7 +810,7 @@ function lerArgumentos(argv) {
   const [etapa, ...resto] = argv;
   if (!etapa || etapa.startsWith("--")) throw new ErroDeUso("faltou a etapa");
   const o = { etapa, cwd: process.cwd() };
-  const mapa = { "--card": "cardTexto", "--artefato": "artefato", "--range": "range", "--cwd": "cwd", "--sensivel": "sensivel" };
+  const mapa = { "--card": "cardTexto", "--artefato": "artefato", "--range": "range", "--cwd": "cwd", "--sensivel": "sensivel", "--contexto-brain": "contextoBrain" };
   for (let i = 0; i < resto.length; i++) {
     const k = mapa[resto[i]];
     if (!k) throw new ErroDeUso(`argumento inesperado: ${resto[i]}`);
@@ -633,7 +831,7 @@ export async function main(argv) {
     return codigo;
   } catch (e) {
     if (e instanceof ErroDeUso || e instanceof ErroDeConfig) {
-      process.stderr.write(`${e.message}\nuso: painel.mjs <etapa> --card <repo>#<n> --artefato <arquivo> [--range <base>..<head>] [--cwd <dir>] [--sensivel sim|nao]\n`);
+      process.stderr.write(`${e.message}\nuso: painel.mjs <etapa> --card <repo>#<n> --artefato <arquivo> [--range <base>..<head>] [--cwd <dir>] [--sensivel sim|nao] [--contexto-brain <json>]\n`);
       return 2;
     }
     throw e;
