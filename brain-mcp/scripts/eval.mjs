@@ -10,6 +10,9 @@
 //   node scripts/eval.mjs natural                  # só as queries em linguagem natural
 //   node scripts/eval.mjs --base origin/dev        # PORTÃO: head (dist/) contra o ref base
 //   node scripts/eval.mjs --base <ref> --repo <checkout>
+//   node scripts/eval.mjs --base-artefato <pasta> [--head-artefato <pasta>] [--config-base <json>] [--config-head <json>]
+//     artefato = pasta com package.json e dist/index.js (ver artefato.mjs); exclui --base e --repo;
+//     o servidor de cada lado sobe com cwd na pasta do artefato; as guardas de branch/frescor só valem com --base.
 //   BRAIN_DB=<banco> BRAIN_CONFIG=<config> BRAIN_GOLDEN=<golden> node scripts/eval.mjs
 //
 // Roda na INSTALAÇÃO: o índice vivo e o cache do modelo de embeddings só existem lá.
@@ -466,8 +469,8 @@ export function compilarBase({ raiz, checkout, ref, estado }) {
 
 // ---------------------------------------------------------------- servidor
 
-function subirServidor(entrada, env) {
-  const child = spawn(process.execPath, [entrada], { cwd: root, stdio: ["pipe", "pipe", "pipe"], env });
+function subirServidor(entrada, env, cwd = root) {
+  const child = spawn(process.execPath, [entrada], { cwd, stdio: ["pipe", "pipe", "pipe"], env });
   const pendentes = new Map();
   let buf = "";
   let err = "";
@@ -599,17 +602,39 @@ function imprimirComparacao(ref, base, head, cmp) {
 
 // ---------------------------------------------------------------- CLI
 
-/** `--base <ref>` e `--repo <caminho>`, também na forma `--base=<ref>`. Tudo o mais que começa com `-` é erro. */
+const OPCOES = {
+  base: "base",
+  repo: "repo",
+  "base-artefato": "baseArtefato",
+  "head-artefato": "headArtefato",
+  "config-base": "configBase",
+  "config-head": "configHead",
+};
+
+/**
+ * `--base <ref>`, `--repo <caminho>` e, para comparar dois artefatos já compilados, `--base-artefato`,
+ * `--head-artefato`, `--config-base` e `--config-head` — todos também na forma `--x=<valor>`.
+ * Tudo o mais que começa com `-` é erro.
+ */
 export function lerArgumentos(argv) {
-  const r = { estilo: undefined, base: null, repo: null, erros: [] };
+  const r = {
+    estilo: undefined,
+    base: null,
+    repo: null,
+    baseArtefato: null,
+    headArtefato: null,
+    configBase: null,
+    configHead: null,
+    erros: [],
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    const m = /^--(base|repo)(?:=(.*))?$/.exec(a);
+    const m = /^--(base|repo|base-artefato|head-artefato|config-base|config-head)(?:=(.*))?$/.exec(a);
     if (m) {
       const valor = m[2] ?? argv[++i];
       // Um ref que começa com "-" chegaria ao `git archive` como opção.
       if (!valor || valor.startsWith("-")) r.erros.push(`--${m[1]} precisa de um valor`);
-      else r[m[1]] = valor;
+      else r[OPCOES[m[1]]] = valor;
     } else if (a.startsWith("-")) {
       // Flag desconhecida é código 2, e não silêncio: uma opção ignorada pode ser justamente a que
       // mandava comparar, e o eval imprimiria "não caiu" sem ter comparado nada.
@@ -620,7 +645,16 @@ export function lerArgumentos(argv) {
       r.erros.push(`argumento a mais: ${a}`);
     }
   }
-  if (r.repo && !r.base) r.erros.push("--repo só vale com --base: sem comparação não há checkout a resolver");
+  if (r.baseArtefato && (r.base || r.repo)) {
+    r.erros.push("--base-artefato exclui --base e --repo: ou o base é um ref compilado do git, ou é um artefato pronto");
+  }
+  if (r.repo && !r.base && !r.baseArtefato) r.erros.push("--repo só vale com --base: sem comparação não há checkout a resolver");
+  if (!r.baseArtefato) {
+    for (const [flag, chave] of [["--head-artefato", "headArtefato"], ["--config-base", "configBase"], ["--config-head", "configHead"]]) {
+      // Ignorada em silêncio, a opção faria o eval medir outra coisa que a pedida.
+      if (r[chave]) r.erros.push(`${flag} só vale com --base-artefato`);
+    }
+  }
   return r;
 }
 
@@ -628,13 +662,13 @@ export function lerArgumentos(argv) {
  * Uma rodada inteira contra o snapshot: sobe, aquece, mede todos os casos e derruba. Devolve
  * `{ v, avaliacoes }` quando a medição valeu, `{ motivos }` quando não.
  */
-async function rodada({ rotulo, entrada, snapshot, config, casos, estado, verboso }) {
+async function rodada({ rotulo, entrada, snapshot, config, casos, estado, verboso, cwd }) {
   const srv = subirServidor(entrada, {
     ...process.env,
     BRAIN_DB: snapshot,
     BRAIN_CONFIG: config,
     BRAIN_SOMENTE_CONSULTA: "1",
-  });
+  }, cwd);
   estado.servidor = srv;
   const prefixo = rotulo ? `${rotulo}: ` : "";
   try {
@@ -677,7 +711,20 @@ async function main(estado) {
   const caminhoGolden = process.env.BRAIN_GOLDEN || join(root, "scripts", "golden.json");
   const dbOrigem = process.env.BRAIN_DB || join(root, "data", "brain.db");
   const config = process.env.BRAIN_CONFIG || join(root, "brain.config.json");
-  const entrada = join(root, "dist", "index.js");
+  const entrada = args.headArtefato ? join(resolve(args.headArtefato), "dist", "index.js") : join(root, "dist", "index.js");
+  const configBase = args.configBase ? resolve(args.configBase) : config;
+  const configHead = args.configHead ? resolve(args.configHead) : config;
+
+  // O artefato é uma pasta com `package.json` e `dist/index.js`: sem os dois não há o que subir, e
+  // subir "alguma coisa" mediria outro servidor que o pedido.
+  const artefatos = [["--base-artefato", args.baseArtefato], ["--head-artefato", args.headArtefato]];
+  for (const [flag, pasta] of artefatos) {
+    if (!pasta) continue;
+    const dir = resolve(pasta);
+    for (const arq of ["package.json", join("dist", "index.js")]) {
+      if (!existsSync(join(dir, arq))) return naoMedi([`${flag}: ${join(dir, arq)} não existe — o artefato é uma pasta com package.json e dist/index.js`]);
+    }
+  }
 
   let golden;
   try {
@@ -688,8 +735,10 @@ async function main(estado) {
   const casos = args.estilo ? golden.filter((g) => g.estilo === args.estilo) : golden;
   if (!casos.length) return naoMedi([`nenhum caso${args.estilo ? ` com estilo "${args.estilo}"` : ""} em ${caminhoGolden}`]);
   if (!existsSync(dbOrigem)) return naoMedi([`banco não encontrado em ${dbOrigem} — rode na instalação, ou aponte o BRAIN_DB`]);
-  if (!existsSync(config)) return naoMedi([`config não encontrado em ${config} — rode na instalação, ou aponte o BRAIN_CONFIG`]);
-  if (!existsSync(entrada)) return naoMedi([`${entrada} não existe — rode \`npm run build\``]);
+  for (const c of new Set([config, configBase, configHead])) {
+    if (!existsSync(c)) return naoMedi([`config não encontrado em ${c} — rode na instalação, ou aponte o BRAIN_CONFIG / --config-base / --config-head`]);
+  }
+  if (!args.headArtefato && !existsSync(entrada)) return naoMedi([`${entrada} não existe — rode \`npm run build\``]);
 
   // As duas guardas, ANTES de qualquer trabalho: sem elas o portão compara o base com um dist/ de
   // outra branch ou anterior à última edição, e devolve "não caiu" com toda a confiança.
@@ -708,7 +757,7 @@ async function main(estado) {
     console.log(`snapshot: ${estado.snapshot.arquivo} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
     const comum = { snapshot: estado.snapshot.arquivo, config, casos, estado };
 
-    if (!args.base) {
+    if (!args.base && !args.baseArtefato) {
       const r = await rodada({ ...comum, rotulo: "", entrada, verboso: true });
       if (r.motivos) return naoMedi(r.motivos);
       console.log(`\n${resumo(r.v)}`);
@@ -724,17 +773,34 @@ async function main(estado) {
       return CODIGO.NAO_CAIU;
     }
 
-    const compilado = compilarBase({ raiz: root, checkout: origem.checkout, ref: args.base, estado });
-    if (compilado.erro) return naoMedi([`o base não compilou — ${compilado.erro}`]);
-    console.log(`base: ${args.base} compilado em ${(compilado.ms / 1000).toFixed(1)} s`);
+    let compilado;
+    let rotuloBase;
+    let rodadaBase;
+    let rodadaHead;
+    if (args.baseArtefato) {
+      // Artefato pronto: nada a compilar, e o servidor sobe com a pasta dele como cwd e a config do lado.
+      const dirBase = resolve(args.baseArtefato);
+      rotuloBase = args.baseArtefato;
+      compilado = { entrada: join(dirBase, "dist", "index.js") };
+      rodadaBase = { cwd: dirBase, config: configBase };
+      rodadaHead = { cwd: args.headArtefato ? resolve(args.headArtefato) : root, config: configHead };
+      console.log(`base: artefato ${rotuloBase}`);
+    } else {
+      rotuloBase = args.base;
+      compilado = compilarBase({ raiz: root, checkout: origem.checkout, ref: args.base, estado });
+      if (compilado.erro) return naoMedi([`o base não compilou — ${compilado.erro}`]);
+      console.log(`base: ${args.base} compilado em ${(compilado.ms / 1000).toFixed(1)} s`);
+      rodadaBase = {};
+      rodadaHead = {};
+    }
 
-    const base = await rodada({ ...comum, rotulo: `base (${args.base})`, entrada: compilado.entrada });
+    const base = await rodada({ ...comum, ...rodadaBase, rotulo: `base (${rotuloBase})`, entrada: compilado.entrada });
     if (base.motivos) return naoMedi(base.motivos);
-    const head = await rodada({ ...comum, rotulo: "head (dist/)", entrada });
+    const head = await rodada({ ...comum, ...rodadaHead, rotulo: args.headArtefato ? `head (${args.headArtefato})` : "head (dist/)", entrada });
     if (head.motivos) return naoMedi(head.motivos);
 
     const cmp = comparar(base, head);
-    imprimirComparacao(args.base, base, head, cmp);
+    imprimirComparacao(rotuloBase, base, head, cmp);
     if (cmp.codigo === CODIGO.REGREDIU) {
       console.error(
         `\nEVAL: REGREDIU (código 1) — nDCG@5 do head ${head.v.ndcg.toFixed(3)} abaixo do base ${base.v.ndcg.toFixed(3)}.` +
