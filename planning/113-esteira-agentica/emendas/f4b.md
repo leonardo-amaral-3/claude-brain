@@ -41,3 +41,11 @@ fechar com `PROXIMO: /gm-<skill>` até a F4c reescrevê-lo. Cada passo traz uma 
 fechamento que manda a linha do protocolo (`PROXIMO: passo:<id> [args]`, `PARADA caso=<a-e>: <motivo>`
 ou `FIM: <resumo>`) e diz que ela prevalece sobre o item 1 do bloco carimbado. É a transição que o
 contrato já prevê ("a forma `/gm-<skill>` continua aceita só até a F4c").
+
+## Emenda F4b-4: o recarimbo dos passos que levam o `## Ambiente na entrada`
+
+A F4b-2 dá à task 8 a linha de `skills/_comum/opcionais.md` que citava `gm-correcao`. Esse bloco é
+carimbado nos passos `entregar` e `implementar` (task 7), e o `scripts/skills-comum.mjs --check`
+exige a cópia igual à fonte: mudar a fonte obriga a regravar a linha nos dois. A task 8 passa a tocar
+também `skills/esteira/passos/entregar.md` e `skills/esteira/passos/implementar.md`, **só** na linha
+recarimbada pelo script. Nenhum dos dois é de outra fase; nenhum contrato muda.
