@@ -170,8 +170,55 @@ d._electron.launch = async (o) => {
   return origLaunch(o);
 };
 await comX.executar(critEl, ctx);
-afirmar(ponte && ponte.existe && /exec xvfb-run -a "\/opt\/electron\/electron" "\$@"/.test(ponte.texto), "sem display: o Electron sobe por uma ponte que faz exec xvfb-run -a <electron>");
+afirmar(ponte && ponte.existe && ponte.texto.includes(`exec xvfb-run -a '/opt/electron/electron' "$@"`), "sem display: o Electron sobe por uma ponte que faz exec xvfb-run -a <electron>");
 afirmar(!existsSync(ponte.caminho), "a ponte some com o perfil");
+// Caminho com `$`, crase e aspas simples: na ponte, tudo entre aspas simples, nada expandido.
+d = driverFalso(cfgEl);
+const estranho = "/opt/a$HOME`x`'b/electron";
+const comEstranho = await E.criar({ repoDir: tmp, driver: d, plataforma: "linux", env: {}, xvfb: () => true, binarioElectron: estranho });
+await comEstranho.preparar();
+let ponte2 = null;
+const orig2 = d._electron.launch;
+d._electron.launch = async (o) => {
+  ponte2 = readFileSync(o.executablePath, "utf8");
+  return orig2(o);
+};
+await comEstranho.executar(critEl, ctx);
+const eco = spawnSync("sh", ["-c", ponte2.split("\n")[1].replace("exec xvfb-run -a ", "printf '%s' ").replace(' "$@"', "")], { encoding: "utf8" });
+afirmar(eco.stdout === estranho, "ponte: o caminho do Electron chega ao sh literal, sem expansão de $ nem crase");
+// Sem display e sem Electron no repo: falta de como testar, em `preparar`, não critério inconclusivo.
+const semEl = await E.criar({ repoDir: tmp, driver: driverFalso(cfgEl), plataforma: "linux", env: {}, xvfb: () => true });
+const pSemEl = await semEl.preparar();
+afirmar(pSemEl.ok === false && /Electron não resolve/.test(pSemEl.motivo), "sem display e sem Electron no repo: preparar devolve o motivo (PARADA caso=c)");
+
+// Seletor que não aparece (TimeoutError do Playwright) é o app falhando: tentativa reprovada, com print.
+{
+  const pg = paginaFalsa({ textos: {} });
+  const timeout = (sel) => Object.assign(new Error(`Timeout 30000ms exceeded waiting for ${sel}`), { name: "TimeoutError" });
+  pg.textContent = async (sel) => {
+    throw timeout(sel);
+  };
+  const t1 = await P.executarPassos(pg, { asercao: { nome: "total", seletor: "#total", texto: "R$ 30" } }, []);
+  afirmar(t1.passou === false && /#total não apareceu/.test(t1.detalhe) && t1.print?.conteudo, "asserção sem o elemento (TimeoutError): passou=false com print, não exceção");
+  const pg2 = paginaFalsa({ textos: {} });
+  pg2.click = async (sel) => {
+    throw timeout(sel);
+  };
+  const t2 = await P.executarPassos(pg2, { passos: [{ acao: "clicar", seletor: "#somar" }], asercao: { seletor: "#total", texto: "x" } }, []);
+  afirmar(t2.passou === false && /#somar não apareceu/.test(t2.detalhe), "passo sem o elemento (TimeoutError): passou=false");
+  const pg3 = paginaFalsa({ textos: {} });
+  pg3.textContent = async () => {
+    throw new Error("Target closed");
+  };
+  let subiu = false;
+  try {
+    await P.executarPassos(pg3, { asercao: { seletor: "#total", texto: "x" } }, []);
+  } catch {
+    subiu = true;
+  }
+  afirmar(subiu, "outro erro (o app caiu) continua subindo: o núcleo o trata como inconclusivo");
+}
+
 const mac = await E.criar({ repoDir: tmp, driver: driverFalso(cfgEl), plataforma: "darwin", env: {}, xvfb: () => false });
 afirmar((await mac.preparar()).ok, "fora do Linux, a falta de DISPLAY não conta");
 

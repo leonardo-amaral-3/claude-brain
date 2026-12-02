@@ -378,6 +378,9 @@ export function novoHead(db: DatabaseSync, alvo: AlvoCard, head: string): Result
       acrescentar(db, { repo, card: alvo.card, k: k0, tipo: "push", estado: criterios[0].estado, head, evidencia: criterios[0].evidencia, fala_id: criterios[0].fala_id });
       for (const c of criterios) {
         if (c.estado !== "verificado") continue;
+        // Evidência já tirada neste head não ficou velha (o primeiro `novo_head` de um card que
+        // já tinha `verificado` cai aqui).
+        if (c.evidencia?.head === head) continue;
         acrescentar(db, {
           repo,
           card: alvo.card,
@@ -429,16 +432,30 @@ const ICONE: Record<Estado, string> = {
  * O corpo do comentário público: estado de cada critério e, de evidência, só o head e os hashes.
  * O print e o log ficam onde a política do repo manda (`local` ou `repo`), nunca no comentário.
  */
+/**
+ * Texto livre (do critério, do executor, da fala) vai para um comentário público: sem quebra de
+ * linha, sem HTML, sem crase que abra código e sem menção que notifique alguém.
+ */
+function neutro(t: string): string {
+  return String(t)
+    .replace(/\s+/g, " ")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/@/g, "@\u200b")
+    .replace(/`/g, "'");
+}
+
 export function montarComentario(criterios: Criterio[]): string {
   const linhas = criterios.map((c) => {
     const detalhe =
       c.estado === "pulado"
-        ? ` — pulado a pedido humano (fala ${c.fala_id})`
+        ? ` — pulado a pedido humano (fala ${neutro(c.fala_id ?? "")})`
         : c.evidencia
-          ? ` — head \`${c.evidencia.head.slice(0, 7)}\`, ${c.evidencia.arquivos.length} arquivo(s), executor ${c.evidencia.executor}`
+          ? ` — head \`${neutro(c.evidencia.head.slice(0, 7))}\`, ${c.evidencia.arquivos.length} arquivo(s), executor ${neutro(c.evidencia.executor)}`
           : "";
-    const hashes = c.evidencia ? c.evidencia.sha256.map((h) => `\`${h.slice(0, 12)}\``).join(" ") : "";
-    return `- ${ICONE[c.estado]} **${c.k}.** ${c.texto} _(${c.estado})_${detalhe}${hashes ? `\n  - sha256: ${hashes}` : ""}`;
+    const hashes = c.evidencia ? c.evidencia.sha256.map((h) => `\`${neutro(h.slice(0, 12))}\``).join(" ") : "";
+    return `- ${ICONE[c.estado]} **${c.k}.** ${neutro(c.texto)} _(${c.estado})_${detalhe}${hashes ? `\n  - sha256: ${hashes}` : ""}`;
   });
   return (
     `<!-- gm:criterios -->\n## Critérios de aceite\n\n${linhas.join("\n")}\n\n` +

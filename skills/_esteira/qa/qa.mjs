@@ -76,6 +76,15 @@ const superficie = o.superficie ?? cfg.superficie;
 if (!SUPERFICIES.includes(superficie)) uso(`superfície inválida ou ausente: ${superficie} (use ${SUPERFICIES.join(", ")})`);
 const evidenciaModo = cfg.evidencia ?? "local";
 const repoNome = o["repo-nome"] ?? basename(repoDir);
+// Erro de configuração da evidência aparece antes de rodar qualquer critério, e não depois, como
+// um `inconclusivo` que esconde o motivo.
+if (evidenciaModo === "local" && !o.workspace) uso("evidencia=local pede --workspace");
+if (evidenciaModo === "repo" && !o.planning) uso("evidencia=repo pede --planning");
+if (evidenciaModo !== "local" && evidenciaModo !== "repo") uso(`evidencia inválida: ${evidenciaModo} (local ou repo)`);
+const nomeOk = (v) => typeof v === "string" && /^[\w.-]+$/.test(v) && !/^\.+$/.test(v);
+if (!nomeOk(repoNome)) uso(`--repo-nome inválido: ${repoNome}`);
+if (o.planning !== undefined && !nomeOk(o.planning)) uso(`--planning inválido: ${o.planning} (o nome da pasta, sem barra)`);
+for (const c of lista.criterios) if (!Number.isInteger(c?.k) || c.k <= 0) uso(`critério com k inválido: ${JSON.stringify(c?.k)} (inteiro positivo)`);
 const executor = o.executor ?? "claude";
 let head = o.head;
 if (!head) {
@@ -104,9 +113,13 @@ try {
 }
 const ctx = { repoDir, head, executor, hostsEnsaio: cfg.hosts_ensaio ?? [] };
 const prep = adaptador.preparar ? await adaptador.preparar(ctx) : { ok: true };
-if (!prep.ok) parada(prep.motivo);
+if (!prep.ok) {
+  await adaptador.encerrar?.();
+  parada(prep.motivo);
+}
 
 const resultados = [];
+let falhou = null;
 try {
   await comTrava(repoDir, async () => {
     for (const criterio of lista.criterios) {
@@ -145,10 +158,12 @@ try {
     }
   });
 } catch (err) {
-  uso(err.message);
+  falhou = err;
 } finally {
   await adaptador.encerrar?.();
 }
+// Só depois do `encerrar`: `uso` sai do processo, e o navegador não pode ficar aberto para trás.
+if (falhou) uso(falhou.message);
 
 const saida = { versao: 1, repo: repoNome, card, head, superficie, executor, resultados };
 if (o.saida) writeFileSync(o.saida, JSON.stringify(saida, null, 2) + "\n");

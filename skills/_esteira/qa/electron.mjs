@@ -17,6 +17,7 @@ const temXvfb = () => spawnSync("sh", ["-c", "command -v xvfb-run"], { encoding:
 export async function criar({ repoDir, driver, resolver, importar, plataforma = process.platform, env = process.env, xvfb = temXvfb, binarioElectron } = {}) {
   let pw = driver ? { ok: true, driver } : null;
   const semDisplay = plataforma === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY;
+  let bin = binarioElectron;
   return {
     nome: "electron",
     async preparar() {
@@ -25,6 +26,15 @@ export async function criar({ repoDir, driver, resolver, importar, plataforma = 
       if (!pw.driver._electron) return { ok: false, motivo: "o Playwright resolvido não tem `_electron`" };
       if (semDisplay && !xvfb()) {
         return { ok: false, motivo: "sem display (DISPLAY e WAYLAND_DISPLAY vazios) e sem `xvfb-run` no PATH: não há como abrir a janela do Electron" };
+      }
+      if (semDisplay && !bin) {
+        // Resolvido aqui, e não em `executar`: Electron ausente no repo é falta de como testar
+        // (PARADA caso=c), não um critério inconclusivo.
+        try {
+          bin = createRequire(join(repoDir, "package.json"))("electron");
+        } catch (err) {
+          return { ok: false, motivo: `o Electron não resolve a partir de ${repoDir} (${err.message}): sem como testar` };
+        }
       }
       return { ok: true };
     },
@@ -38,9 +48,10 @@ export async function criar({ repoDir, driver, resolver, importar, plataforma = 
         env: { ...env, ...(b.env ?? {}) },
       };
       if (semDisplay) {
-        const bin = binarioElectron ?? createRequire(join(repoDir, "package.json"))("electron");
         const ponte = join(perfil, "electron-xvfb.sh");
-        writeFileSync(ponte, `#!/bin/sh\nexec xvfb-run -a ${JSON.stringify(bin)} "$@"\n`);
+        // Aspas simples: nada no caminho é expandido pelo sh (`$`, crase, barra invertida).
+        const citado = `'${String(bin).replaceAll("'", `'\\''`)}'`;
+        writeFileSync(ponte, `#!/bin/sh\nexec xvfb-run -a ${citado} "$@"\n`);
         chmodSync(ponte, 0o755);
         opcoes.executablePath = ponte;
       }

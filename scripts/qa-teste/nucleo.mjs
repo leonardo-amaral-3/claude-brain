@@ -142,6 +142,59 @@ try {
 }
 afirmar(erro && /ocupada/.test(erro.message), "trava de pid vivo faz esperar e desistir com motivo");
 rmSync(lockArq, { force: true });
+// Quem perdeu a trava no meio (outro a tomou) não apaga a trava do outro no fim.
+await N.comTrava(repo, async () => {
+  writeFileSync(lockArq, `${process.pid} ficha-de-outro`);
+});
+afirmar(existsSync(lockArq) && readFileSync(lockArq, "utf8") === `${process.pid} ficha-de-outro`, "no fim, só solta a trava que ainda é sua");
+rmSync(lockArq, { force: true });
+// Dez processos disputando uma trava de pid morto: um de cada vez, nunca dois dentro.
+{
+  writeFileSync(lockArq, "999999 morta");
+  const dentro = join(tmp, "dentro");
+  const disputa = join(tmp, "disputa.mjs");
+  writeFileSync(
+    disputa,
+    `import { comTrava } from ${JSON.stringify(pathToFileURL(join(qaDir, "nucleo.mjs")).href)};
+import { appendFileSync, existsSync, writeFileSync, rmSync } from "node:fs";
+await comTrava(${JSON.stringify(repo)}, async () => {
+  if (existsSync(${JSON.stringify(dentro)})) appendFileSync(${JSON.stringify(join(tmp, "colisao"))}, "x");
+  writeFileSync(${JSON.stringify(dentro)}, "1");
+  await new Promise((r) => setTimeout(r, 30));
+  rmSync(${JSON.stringify(dentro)});
+}, { passoMs: 5 });
+`
+  );
+  const filhos = Array.from({ length: 10 }, () => spawn(process.execPath, [disputa], { stdio: "ignore" }));
+  await Promise.all(filhos.map((f) => new Promise((r) => f.on("exit", r))));
+  afirmar(!existsSync(join(tmp, "colisao")) && !existsSync(lockArq), "dez processos sobre uma trava morta: nunca dois dentro, e a trava sai no fim");
+}
+
+// Evidência: pedaço de caminho vindo de fora nunca sai da pasta de evidência (há rmSync recursivo nela).
+for (const [rotulo, extra] of [
+  ["k com ..", { k: "../../.." }],
+  ["k zero", { k: 0 }],
+  ["repoNome com ..", { repoNome: ".." }],
+  ["repoNome com barra", { repoNome: "../fora" }],
+  ["card não inteiro", { card: "5/../.." }],
+]) {
+  let e = null;
+  try {
+    N.gravarEvidencia({ modo: "local", workspace: ws, repoDir: repo, repoNome: "app", card: 5, k: 3, tentativa, tentativas: [tentativa], estado: "verificado", motivo: "ok", head, executor: "claude", allowlist: allow, ...extra });
+  } catch (err) {
+    e = err;
+  }
+  afirmar(e && /inválido/.test(e.message), `evidência recusa ${rotulo}`);
+}
+{
+  let e = null;
+  try {
+    N.gravarEvidencia({ modo: "repo", repoDir: repo, repoNome: "app", card: 5, pastaPlanning: "../..", k: 1, tentativa, tentativas: [tentativa], estado: "verificado", motivo: "ok", head, executor: "claude", allowlist: allow });
+  } catch (err) {
+    e = err;
+  }
+  afirmar(e && /pastaPlanning inválido/.test(e.message), "evidência recusa pastaPlanning com ..");
+}
 
 console.log("adaptador cli");
 const cli = criarCli();
@@ -162,6 +215,15 @@ try {
   erro = e;
 }
 afirmar(!!erro, "critério sem bloco cli é erro de uso (vira inconclusivo no núcleo)");
+for (const fora of ["/", "..", "../.."]) {
+  erro = null;
+  try {
+    await rodarCli({ comando: process.execPath, args: ["-e", "1"], cwd: fora });
+  } catch (e) {
+    erro = e;
+  }
+  afirmar(erro && /sai do repo/.test(erro.message), `cli.cwd ${fora} fora do repo é recusado`);
+}
 
 console.log("qa.mjs de ponta a ponta");
 const criterios = join(tmp, "criterios.json");
@@ -194,6 +256,16 @@ afirmar([0, 3].includes(p.status), "web-url: ou o adaptador existe, ou é PARADA
 writeFileSync(cfgQa, JSON.stringify({ qa: { superficie: "inexistente" } }));
 p = qa("--config", cfgQa);
 afirmar(p.status === 2, "superfície desconhecida: código 2");
+writeFileSync(cfgQa, JSON.stringify({ qa: { superficie: "cli", evidencia: "repo" } }));
+p = qa("--config", cfgQa);
+afirmar(p.status === 2 && /pede --planning/.test(p.stderr) && p.stdout === "", "evidencia=repo sem --planning: código 2 antes de rodar critério");
+writeFileSync(cfgQa, JSON.stringify({ qa: { superficie: "cli", evidencia: "local" } }));
+p = qa("--config", cfgQa, "--repo-nome", "../fora");
+afirmar(p.status === 2 && /--repo-nome inválido/.test(p.stderr), "--repo-nome com barra ou ..: código 2");
+const criteriosK = join(tmp, "criterios-k.json");
+writeFileSync(criteriosK, JSON.stringify({ criterios: [{ k: "../..", texto: "x", cli: { comando: process.execPath, args: ["-e", "1"] } }] }));
+p = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repo, "--card", "5", "--criterios", criteriosK, "--workspace", ws, "--config", cfgQa], { encoding: "utf8" });
+afirmar(p.status === 2 && /k inválido/.test(p.stderr), "critério com k que não é inteiro positivo: código 2");
 
 rmSync(tmp, { recursive: true, force: true });
 console.log(falhas === 0 ? "\nOK" : `\n${falhas} falha(s)`);

@@ -12,7 +12,7 @@ Dados: três produtos fictícios no seed do próprio `servidor.mjs`. Nada de dad
 | `servidor.mjs` | o app: `GET /` (página), `GET/POST/DELETE /api/carrinho` |
 | `cliente.mjs` | cenário por HTTP, para o QA sem navegador (adaptador `cli`) |
 | `criterios.md` | os critérios, em texto |
-| `criterios.json` | os mesmos critérios no formato do `skills/_esteira/qa/qa.mjs` (`cli` e `web`; `{{URL}}` é trocado pela URL do app) |
+| `criterios.json` | os mesmos critérios no formato do `skills/_esteira/qa/qa.mjs` (`cli` e `web`; `{{URL}}` é um marcador: quem roda o QA o troca pela URL do app antes de passar o arquivo ao `qa.mjs`, que não substitui nada — no teste, é o `mutacao.mjs`) |
 
 ## Reproduzir o bug sem navegador
 

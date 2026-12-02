@@ -68,6 +68,17 @@ r = C.transicionar(db, alvo, { k: 1, estado: "verificado", evidencia: ev("bbbbbb
 afirmar(r.ok, "evidência do head novo é aceita");
 r = C.novoHead(db, alvo, "bbbbbbb");
 afirmar(r.ok && r.valor.length === 0, "o mesmo head de novo não reabre nada");
+{
+  // Primeiro novo_head de um card que já tinha verificado: evidência do mesmo head não é velha.
+  const db2 = new DatabaseSync(":memory:");
+  const alvo2 = { repo: alvo.repo, card: alvo.card };
+  C.registrar(db2, alvo2, [{ texto: "um" }]);
+  C.transicionar(db2, alvo2, { k: 1, estado: "verificado", evidencia: ev("ccccccc") });
+  r = C.novoHead(db2, alvo2, "ccccccc");
+  afirmar(r.ok && r.valor.length === 0 && C.listar(db2, alvo2)[0].estado === "verificado", "primeiro novo_head com o head da evidência não reabre");
+  r = C.novoHead(db2, alvo2, "ddddddd");
+  afirmar(r.ok && r.valor.length === 1, "head diferente reabre");
+}
 
 console.log("texto alterado invalida a evidência");
 r = C.registrar(db, alvo, [{ k: 1, texto: "Entrar mostra o painel e o nome" }]);

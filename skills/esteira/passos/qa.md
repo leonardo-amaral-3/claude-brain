@@ -23,14 +23,20 @@ criterion in the brain, and report. Everything the human reads is pt-BR; the car
 
 1. **List the criteria.** Tool `mcp__brain__criterio`, `acao: "listar"`, `alvo: "<owner>/<repo>#<n>"`.
    - Empty → `acao: "registrar"` with the card's acceptance criteria, one `{ texto }` each, in order (the card's
-     `gm:spec` or `gm:spec-ref` comment is where they live). Nothing to register → `PARADA caso=c: o card não tem critérios de aceite`.
-   - Take the PR head: `git rev-parse HEAD`. Call `acao: "novo_head"`, `head: "<sha>"`: every `verificado` from an
-     older head goes back to `aberto`, because its evidence is stale. A `reprovado` or `inconclusivo` of an older head
-     is reopened with `acao: "transicionar"`, `estado: "aberto"`, `motivo: "novo head: reexecutar"`.
+     `gm:spec` or `gm:spec-ref` comment is where they live), with `publicar: false`. Nothing to register →
+     `PARADA caso=c: o card não tem critérios de aceite`.
+   - Take the PR head: `git rev-parse HEAD`. Call `acao: "novo_head"`, `head: "<sha>"`, `publicar: false`: every
+     `verificado` from an older head goes back to `aberto`, because its evidence is stale. A `reprovado` or
+     `inconclusivo` of an older head is reopened with `acao: "transicionar"`, `estado: "aberto"`,
+     `motivo: "novo head: reexecutar"`, `publicar: false`.
+   - `listar` again. **Only the criteria in `aberto` run** — pass their `k` to `qa.mjs --k`. A `verificado` of this head
+     and a `pulado` stay as they are: running them again would only make the tool refuse the transition. No criterion in
+     `aberto` → nothing to run: go to step 6.
 2. **Write the criteria file** for `qa.mjs`: `{ "criterios": [ { "k", "texto", "<superficie>": { ... } } ] }`, the block
    named after the surface (`cli`, `web` or `electron`) with the steps and the assertion. The shape of each block is
    in `skills/_esteira/qa/cli.mjs`, `web-url.mjs` and `electron.mjs`; a worked example is
-   `examples/qa-bug/criterios.json`. A `web` URL points to the local or rehearsal app (start it first, stop it after).
+   `examples/qa-bug/criterios.json` (its `{{URL}}` placeholder is yours to replace with the app's URL; `qa.mjs` does not
+   substitute anything). A `web` URL points to the local or rehearsal app (start it first, stop it after).
 3. **Run the QA.** The surface (`web-url`, `electron` or `cli`) is the `qa.superficie` of the repo's effective config.
    ```
    node skills/_esteira/qa/qa.mjs --repo <dir> --card <n> --criterios <arquivo.json> --config <qa.json> \
@@ -47,7 +53,8 @@ criterion in the brain, and report. Everything the human reads is pt-BR; the car
    - The tool refuses with a reason what the state does not allow (`verificado` without a full evidence, evidence of
      another head, `pulado` without `fala_id`). A refusal is a signal, not an obstacle to work around: read the
      reason; if the evidence is stale, the head moved: go back to step 1.
-   - Add `publicar: false` on all but the last call, so the card gets one public comment, not one per criterion. The
+   - Add `publicar: false` on all but the last call, so the card gets one public comment per run, not one per
+     criterion (a call that recorded nothing new never comments). The
      comment only goes out if `escrita.comentarioNoCard` of the config lists the repo; the answer says
      `Publicado em …` or `Não publicado: <motivo>` — report which.
 5. **The human asked not to test?** Only then: `estado: "pulado"` with `fala_id` = the id of that request in the
