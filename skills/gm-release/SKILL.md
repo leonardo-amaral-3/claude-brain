@@ -1,9 +1,9 @@
 ---
 name: gm-release
-description: Cut the release train from the team board (the team board declared in the workspace CLAUDE.md) — read the validated queue (🚂 Release, plus cards closed while in 🧪 Validação em Dev), reconcile it against what is actually merged in dev, classify the train as trivial or sensitive (migrations / data treatment), open the dev→main PR, tag with calver, publish dual release notes, run the BLOCKING post-deploy verification for sensitive cards, move the cards to ✅ Produção and produce the list of requesters to notify. Use on the weekly train day, or whenever promoting dev to production.
+description: Cut the release train from the team board (the team board declared in the workspace CLAUDE.md) — read the validated queue (🚂 Release, plus cards closed while in 🧪 Validação em Dev), reconcile it against what is actually merged in dev, classify the train as trivial or sensitive (migrations / data treatment), open the dev→main PR, tag with calver, publish dual release notes, run the BLOCKING post-deploy verification for sensitive cards, move the cards to ✅ Produção and produce the list of requesters to notify. Use on the weekly train day, or whenever promoting dev to production. With the argument `s1`, runs the S1 mode instead: the expedite rail for a genuine production emergency (hotfix from main, blocking verification, tag, back-merge into dev, post-mortem card).
 disable-model-invocation: true
 model: claude-opus-5-5
-argument-hint: [vazio para o trem de hoje | dry-run]
+argument-hint: [vazio para o trem de hoje | dry-run | s1 <#issue ou descrição do incidente>]
 ---
 
 # Release — o trem
@@ -57,8 +57,9 @@ and every `description` — is written in pt-BR.**
   is written out in `## Phase 3 — Ensaio`, and that is the only place this decision is taken — then
   **record the chosen one in the release notes**.
 - **Verification is blocking** for every card whose spec has a `## Verificação pós-deploy`. Red → the release is not done; it is an incident.
-- Merging into `main` deploys production immediately (`deploy.yml`, `yarn deploy -p`) and applies Prisma migrations on container boot. There is no manual step between merge and production.
+- **How a merge into `main` reaches production is the workspace's to say, never this file's.** Read the `CLAUDE.md` of the workspace (`## Convenções da esteira`, item *Deploy*): what fires on the merge, what runs on boot (migrations included) and whether any manual step stands between merge and production. Declared nothing → treat the merge as an immediate production deploy with no manual step, say so out loud, and ask for the `CLAUDE.md` to declare it (no human: `PARADA: o CLAUDE.md do workspace não declara o deploy`).
 - Nothing is merged, tagged or published unless the human chose it, and every one of those choices arrives by the mechanics of `## Como perguntar e como aprovar`: the *ação irreversível* set for the merge and the tag, the *artefato* set for the PR body and the release notes, hand-written options for everything else. Never as free text for the human to type.
+- `s1` argument → skip the train and go to `## Modo S1 — o trilho expedite`; nothing before it applies to that rail except these hard rules, the board reference and the policy.
 - `dry-run` argument → run every read-only step, print the whole plan (payload, notes, notification list), change nothing.
 - Answer in pt-BR.
 
@@ -110,8 +111,8 @@ field-id do campo) e `<opt:Campo=Valor>` (o option-id da opcao).
 
 3. **Reconcile and report the three sets, explicitly** (the first two come from `trem.mjs`; the
    carona set — code in the diff with no validated card — is still read by hand, as below):
-   - cards **validated** (in 🚂 Release, or closed while in 🧪 Validação em Dev — `/gm-ship` and
-     `/gm-correcao` close a validated card without moving it) **and** in the diff → the intended train;
+   - cards **validated** (in 🚂 Release, or closed while in 🧪 Validação em Dev — the delivery
+     step of the `esteira` closes a validated card without moving it) **and** in the diff → the intended train;
    - validated cards **without** code in the diff → not ready, take them off the train;
    - code in the diff **without** a validated card → *carona*: unvalidated work riding along. The
      **full** list goes in the message first — card by card, or commit by commit when there is no
@@ -139,10 +140,12 @@ field-id do campo) e `<opt:Campo=Valor>` (o option-id da opcao).
 **Sensitive** if the payload contains any of:
 
 ```
-git diff --name-only origin/main...origin/dev -- 'prisma/migrations/**' | sort -u
+git diff --name-only origin/main...origin/dev -- <caminhos de migration do workspace> | sort -u
 git diff --name-only origin/main...origin/dev | grep -iE 'scripts/|seed|backfill|tratamento' | sort -u
-git diff --stat origin/main...origin/dev -- 'prisma/schema.prisma'
+git diff --stat origin/main...origin/dev -- <arquivo de schema do workspace>
 ```
+
+The migration paths and the schema file come from the workspace `CLAUDE.md` (`## Convenções da esteira`, item *Migrations*). Declared nothing → search the diff for names containing `migrat` or `schema`, say that the list is a guess, and let the human confirm it.
 
 …or any card in the train whose spec declares a migration, a data treatment, or a `## Verificação pós-deploy` that is not `N/A`.
 
@@ -267,8 +270,9 @@ a person. It runs after the train PR is open and before the merge.
 1. The merge is this skill's point of no return, so it goes to the human by the *ação irreversível* set from `## Como perguntar e como aprovar`: header `Merge`, options in pt-BR, and the physical consequence written into each `description` — never a bare verb.
 
    > - **Mergear e subir** — ⟨fluxo crítico⟩ passa a rodar este código em minutos: o merge em `main`
-   >   dispara o `deploy.yml` sozinho e as migrations rodam no boot do contêiner. **Não existe passo
-   >   manual entre o merge e produção**, e desfazer é outro deploy, não um botão.
+   >   dispara o deploy que o `CLAUDE.md` do workspace declara (<o deploy do workspace>), e o que ele
+   >   diz rodar no boot, migrations incluídas, roda sozinho. Sem passo manual entre o merge e
+   >   produção, a menos que o `CLAUDE.md` declare um; desfazer é outro deploy, não um botão.
    > - **Revisar antes de mergear** — nada é mergeado agora; volto com o que você apontar (o diff de
    >   uma migration, o payload, o resultado do CI) e pergunto de novo.
    > - **Cancelar** — nada sobe. A PR do trem fica aberta, os cards seguem em 🚂 Release, e o
@@ -279,7 +283,7 @@ a person. It runs after the train PR is open and before the merge.
    `gh pr merge <pr> --repo <owner>/<repo> --merge --match-head-commit <sha-do-corte>` — if the PR head is
    not the sha that was validated, the merge refuses instead of shipping something nobody checked.
 3. Follow it: `gh run list --repo <owner>/<repo> --branch main --limit 3` and the deploy job's logs.
-4. **Smoke, always:** the API answers, the web loads, migrations applied (compare the latest `prisma/migrations` folder against `_prisma_migrations` in the prod database).
+4. **Smoke, always:** the API answers, the web loads, migrations applied (compare the latest migration in the repo against what the production database recorded as applied, the way the workspace `CLAUDE.md` says to read it).
 5. **Blocking verification, for every sensitive card:** run the `## Verificação pós-deploy` query from its spec against production and paste the output as a comment on the card.
    - Red → **stop the closing ritual**: no tag, no notes, no card moved to ✅ Produção. The code is
      already in production by now, so the question is not whether to act but which way out — what the
@@ -294,7 +298,7 @@ a person. It runs after the train PR is open and before the merge.
      >   commit + redeploy). Migration já aplicada **não** volta com ele: se ela reescreveu dado,
      >   reverter o código deixa o dado como está.
      > - **Consertar para frente** — o código fica no ar e a correção sobe por cima, por
-     >   `/gm-hotfix` (branch `release/hotfix-*` direto em `main`). Mais lento que reverter, e é o
+     >   o modo S1 deste `gm-release` (branch `release/hotfix-*` direto em `main`). Mais lento que reverter, e é o
      >   único caminho quando o estrago está no dado.
      > - **Medir antes de escolher** — nada é feito ainda; sigo investigando e volto com o
      >   diagnóstico. Só cabe se o dado não está sendo corrompido enquanto você espera.
@@ -400,6 +404,142 @@ Hand the list to the user; sending is theirs. This is the loop that makes triage
 ## Report
 
 Tag, release URL, PR, verification output, cards closed, cards held, notification list. Offer exactly one follow-up: "quer registrar o que ficou de fora como carga do próximo trem?"
+
+## Modo S1 — o trilho expedite
+
+Argument `s1` (optionally `#<issue>` of a minimal card, or the incident described in words). Mission: **give the emergency a rail.** Speed buys *priority*, never a bypass of quality. What this mode skips: Backlog, Especificação, Validação em Dev and the train. What it does **not** skip: review and the blocking post-deploy verification. It stays manual (`disable-model-invocation: true`): production belongs to the human, and no dispatcher enters here.
+
+Hard rules of this mode (on top of `## Hard rules`):
+
+- **S1 or nothing.** No S1 → say so and route back to the normal path: the `esteira` for a fix, `gm-triage` for a demand. "É urgente" is not S1; the criterion below is.
+- **Branch from `main`, PR to `main`.** `dev` is ahead of production by whatever has not been validated; fixing an emergency through `dev` ships all of it alongside the fix.
+- **Maximum 1 S1 in the system.** Two simultaneous emergencies mean one of them is not S1, or production needs a rollback and not a fix.
+- **Who reviews the PR comes from the workspace, not from this file.** Read the `CLAUDE.md` (`## Convenções da esteira`, item *Segundo humano*). A second human declared → the PR waits for that human's approval on GitHub; the AI review comments on its own and does not replace it. None declared → the gate is the AI review of the PR (painel, stage `codigo`, from `skills/_esteira/painel.mjs`, every finding treated) **plus** the blocking verification below, and the report says that no human reviewed the diff.
+- **How the merge deploys and what runs on boot** (migrations included) is the `## Hard rules` item on deploy: read from the workspace `CLAUDE.md`. A migration or data-repair script inside the fix is a decision, never a detail (Phase S3).
+- Nothing is committed, merged or tagged unless the human chose it (the mechanics of `## Como perguntar e como aprovar`), least of all here, where whoever is reading is in a hurry.
+
+### Phase S0 — Prove the rail applies
+
+Run `## Política do workspace` first. **S1 criterion** (needs at least one, in **production**):
+⟨critério expedite⟩
+
+No practical workaround, or the workaround **is** repairing data by hand. Not S1: error in dev, error with a workaround, slowness with no deadline, an ugly bug on a screen. Say it plainly and offer the normal route. For reference, the workspace defines S1 as: ⟨S1⟩.
+
+**One at a time** — check the board before anything:
+
+```
+gh project item-list <project> --owner <owner> --limit 200 --format json \
+  --jq '.items[] | select(.rota=="Hotfix") | select(.status!="✅ Produção") | {number:.content.number,title:.title,status}'
+```
+
+Another S1 open → **stop**. Both go in the message — number, title, what each one is bleeding and since when — and then one `AskUserQuestion` call, header `Emergência`, question and options in pt-BR: **Manter o #<n>** (o que está em voo segue; a demanda nova vai para `gm-triage` e entra pela rota normal) · **O novo é a emergência** (este assume a linha vermelha e o #<n> volta para a rota normal, com o trabalho preservado na branch) · **Os dois são S1 de verdade** (produção está pior do que um fix resolve: o caminho é avaliar rollback do que subiu por último).
+
+**Contain first, fix second.** Name the containment that can actually be applied now (disable an entry point, pause a queue, block the affected tenant or record), say what it costs while it is on and how fast the damage grows without it, then one `AskUserQuestion` call, header `Contenção`, question and options in pt-BR: **Conter agora** (o sangramento para em minutos e dá para escrever o teste sem pressa; fica registrado no card) · **Ir direto para a correção** (nada é contido; o dado segue sendo afetado enquanto o fix é escrito e deployado) · **Não há contenção possível** (medido, não presumido: <por quê>; vai escrito no card).
+
+### Phase S1 — Minimal card
+
+The argument may already be an issue. Otherwise create one — the emergency still gets an anchor, because review, verification and post-mortem need something to point at. Body, whole in the message before the *artefato* set:
+
+```markdown
+## O que está acontecendo em produção
+[o efeito visível, com evidência: ⟨evidências⟩, log, horário de início]
+
+## Reprodução
+[o mínimo que reproduz — ou "não reproduzido; evidência é <x>"]
+
+## Contenção
+[o que já foi feito para parar o sangramento, ou "nenhuma"]
+
+## Risco da correção
+[o que o fix toca, o que pode quebrar junto, se carrega migration ou tratamento de dados]
+
+## Verificação pós-deploy
+[a query/checagem que PROVA em produção que acabou — obrigatória; o S1 pula a spec, não a prova]
+
+## Origem
+[quem reportou · canal · data e hora]
+```
+
+*Aprovar* → `gh issue create --repo <owner>/<repo> --title "..." --body-file <file>`, `gh project item-add <project> --owner <owner> --url <issue-url> --format json`, then `gh project item-edit --project-id <project-id> --id <item-id> --field-id <field-id> --single-select-option-id <option-id>` for Status=<opt:Status=Implementacao> · Tipo=<opt:Tipo=Bug> · Severidade=<opt:Severidade=S1> · Classe=<opt:Classe=Expedite> · Rota=<opt:Rota=Hotfix> · Módulo (the workspace's). The card goes straight to 🔨 Implementação, by design. *Rejeitar* → nothing is created, and the report says that an S1 without a card leaves nothing for the post-mortem to read.
+
+### Phase S2 — Branch from `main`, in a worktree of its own
+
+The branch lives in a worktree at `<workspace>/<repo>-<n>-<slug>`, sibling to the repo and inside the workspace prefix, like any card:
+
+```
+git fetch origin
+git worktree add <workspace>/<repo>-<n>-<slug> -b release/hotfix-<n>-<slug> origin/main
+```
+
+Say out loud that the base is `origin/main` and how far ahead `dev` is (`git log --oneline origin/main..origin/dev | wc -l`): that number is why the branch does not come from `dev`. Every `git` command until the end of Phase S4 runs inside the worktree; every `gh` keeps `--repo <owner>/<repo>` explicit.
+
+### Phase S3 — Fix, minimally, with a test
+
+- **Smallest diff that stops the incident.** No refactor, no cleanup. Anything extra is a card in Triagem.
+- **A test that reproduces the failure** and goes green with the fix. Impossible in the time available → say so and record why in the PR; that becomes a follow-up card, not a silent gap.
+- **A migration or data-repair script is a decision.** Name what it does (which table, how much data, rewrite or only add) and how it would be undone, then one `AskUserQuestion` call, header `Migration`, question and options in pt-BR: **Subir com a migration** (roda em produção no deploy, sobre dado vivo e sem ensaio; exige o rollback escrito de antemão, porque `git revert` devolve o código e não o dado) · **Separar a migration** (sobe só o código que estanca; a migration vira card próprio e passa pela esteira com ensaio) · **Parar e reavaliar** (nada sobe; é o caminho quando não dá para dizer o que a migration toca). Repair scripts are idempotent whichever path is chosen.
+- Run the workspace test gate (`CLAUDE.md`, *Portão de teste*) before presenting. Present a risk-ranked reading script, not a changelog. The commit goes to the human by the *ação irreversível* set: header `Commit`, with the physical consequence in each `description` (a branch `release/hotfix-<n>-<slug>` recebe o commit com o trailer `Card: #<n>`; local até o push da fase S4).
+
+### Phase S4 — PR to `main`
+
+```
+git push -u origin release/hotfix-<n>-<slug>
+gh pr create --repo <owner>/<repo> --base main --title "hotfix: ..." --body-file <file>
+```
+
+Body, first line literal, never `Closes`: `**Card:** #<n>`, then `## Incidente`, `## Correção` (2–5 lines, why it is the smallest diff), `## Risco` (what may break with it, migration or not, how to revert), `## Verificação pós-deploy (bloqueante)` (the card's check, ready to paste) and `## Teste`. Move the card to 👀 Revisão (`<opt:Status=Revisao>`). Review follows the hard rule above: the second human's approval where the workspace declares one, otherwise the AI review plus the blocking verification.
+
+### Phase S5 — Merge, deploy, verify (blocking)
+
+1. The merge is the point of no return, and it goes to the human by the *ação irreversível* set, header `Merge`, with the consequence in each `description`: **Mergear e subir** (produção passa a rodar este código em minutos, pelo deploy que o `CLAUDE.md` declara; desfazer é outro deploy) · **Revisar antes de mergear** (nada é mergeado; o incidente segue aberto) · **Cancelar** (nada sobe; a PR fica aberta e produção segue com o bug).
+2. Wait for the deploy: `gh run list --repo <owner>/<repo> --branch main --limit 3`.
+3. **Run the card's verification in production** and show the result. Red → the incident is **not** over, and saying so comes first; then one `AskUserQuestion` call, header `Verificação`: **Reverter o merge** (produção volta ao código anterior, com o bug original de pé; migration aplicada não volta junto) · **Segunda correção por cima** (diff novo pela mesma branch; o único caminho quando o estrago está no dado) · **Medir antes de escolher** (só cabe se o dado não está sendo corrompido enquanto se espera).
+4. Register the verification as a comment on the card, with the output: it is the evidence G5 demands.
+
+### Phase S6 — Tag
+
+The notes go whole in the message (the technical line plus one sentence of "o que muda para você", for whoever felt the bug) through the *artefato* set; then the tag goes by the *ação irreversível* set, header `Tag`. The commands run **in the main checkout**, never in the hotfix worktree:
+
+```
+cd <checkout-principal>
+git checkout main && git pull
+git tag -l 'v*' | tail -5                       # calver do dia já existe? sufixe .1, .2
+git tag -a v<AAAA.MM.DD> -m "hotfix #<n>: <título>"
+git push origin v<AAAA.MM.DD>
+gh release create v<AAAA.MM.DD> --repo <owner>/<repo> --title "..." --notes-file <file>
+```
+
+Write the tag into the card's **Release** field (`<field:Release>`, `--text v<AAAA.MM.DD>`) and move the card to ✅ Produção (`<opt:Status=Producao>`).
+
+### Phase S7 — Back-merge into `dev` (never skipped)
+
+Without it, the next train re-deploys the bug over the fix. Still in the main checkout:
+
+```
+git checkout -b chore/backmerge-hotfix-<n> origin/main
+git push -u origin chore/backmerge-hotfix-<n>
+gh pr create --repo <owner>/<repo> --base dev --title "chore: back-merge do hotfix #<n>" \
+  --body "Traz para a dev o hotfix #<n> mergeado na main. Card: #<n>"
+```
+
+Conflicts with work in flight on `dev` are the normal case. Name the conflicting files and whose work is on the other side, then one `AskUserQuestion` call, header `Conflito`: **Resolver agora, junto** · **Resolver eu e apresentar** · **Abrir a PR conflitante** (só cabe se quem escreveu o outro lado vai olhar hoje). Postponing is never the silent default. With the back-merge PR open, remove the hotfix worktree from outside it (`git worktree remove <workspace>/<repo>-<n>-<slug>`, then `git worktree prune`); a refusal means files are still in there: read it, never `--force`.
+
+### Phase S8 — Post-mortem card
+
+Mandatory, and it is an entry of `gm-triage` (the origin is "post-mortem do S1 #<n>"), landing in 📥 Triagem. Hand `gm-triage` this body:
+
+```markdown
+## Incidente
+[o que aconteceu, S1 #<n>, quanto tempo aberto]
+
+## Qual gate deveria ter pego isso?
+[G1 critérios · G2 spec criticada · G3 teste no DoD · G4 revisão da PR · G5 validação/verificação — e por que não pegou]
+
+## Ajuste proposto no gate
+[o que muda na skill, no checklist ou na política — o alvo é o gate, nunca a pessoa]
+```
+
+Then report: PR, tag, verification output, back-merge PR and post-mortem card.
 
 ## Convenções de saída
 
