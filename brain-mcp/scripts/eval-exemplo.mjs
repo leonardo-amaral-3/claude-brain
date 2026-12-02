@@ -125,6 +125,13 @@ async function main(tmp) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const tmp = mkdtempSync(join(tmpdir(), "brain-eval-exemplo-"));
   let codigo = 2;
+  // spawnSync não deixa o finally rodar se o processo morrer pelo sinal: limpa e sai.
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.on(sig, () => {
+      rmSync(tmp, { recursive: true, force: true });
+      process.exit(130);
+    });
+  }
   try {
     codigo = await main(tmp);
   } catch (err) {

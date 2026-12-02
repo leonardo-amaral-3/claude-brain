@@ -735,7 +735,7 @@ async function main(estado) {
   const casos = args.estilo ? golden.filter((g) => g.estilo === args.estilo) : golden;
   if (!casos.length) return naoMedi([`nenhum caso${args.estilo ? ` com estilo "${args.estilo}"` : ""} em ${caminhoGolden}`]);
   if (!existsSync(dbOrigem)) return naoMedi([`banco não encontrado em ${dbOrigem} — rode na instalação, ou aponte o BRAIN_DB`]);
-  for (const c of new Set([config, configBase, configHead])) {
+  for (const c of new Set([configBase, configHead])) {
     if (!existsSync(c)) return naoMedi([`config não encontrado em ${c} — rode na instalação, ou aponte o BRAIN_CONFIG / --config-base / --config-head`]);
   }
   if (!args.headArtefato && !existsSync(entrada)) return naoMedi([`${entrada} não existe — rode \`npm run build\``]);
