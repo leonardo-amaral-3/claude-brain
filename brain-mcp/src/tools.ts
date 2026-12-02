@@ -2,7 +2,7 @@ import { z } from "zod";
 import { readFileSync, realpathSync } from "node:fs";
 import { SOMENTE_CONSULTA, loadConfig } from "./config.js";
 import { descricoes } from "./descricoes.js";
-import { isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { Indexer } from "./indexer.js";
@@ -191,14 +191,19 @@ export function registerTools(
       const norm = (p: string) => resolve(p).replace(/\\/g, "/").toLowerCase();
       // R3.7: compara o caminho CANONICO. Um link simbolico dentro de uma raiz que aponta para fora
       // passaria por `resolve` (que so normaliza o texto); `realpathSync` o segue. Alvo inexistente
-      // (ENOENT) segue com o texto de entrada: a leitura abaixo dá a resposta de sempre. Raiz que
+      // (ENOENT) canoniza o ancestral mais proximo que existe e reanexa o resto: assim uma raiz que
+      // e link simbolico continua dando a resposta de sempre, e um inexistente sob pasta que aponta
+      // para fora e recusado como o existente (sem oraculo de existencia fora das raizes). Raiz que
       // nao resolve e ignorada, como uma raiz inexistente nunca casou.
-      let real = target;
-      try {
-        real = realpathSync(target);
-      } catch {
-        /* inexistente: o readFileSync abaixo responde */
-      }
+      const canonico = (p: string): string => {
+        try {
+          return realpathSync(p);
+        } catch {
+          const pai = dirname(p);
+          return pai === p ? p : join(canonico(pai), basename(p));
+        }
+      };
+      const real = canonico(target);
       const raizesReais: string[] = [];
       for (const r of indexer.roots) {
         try {
