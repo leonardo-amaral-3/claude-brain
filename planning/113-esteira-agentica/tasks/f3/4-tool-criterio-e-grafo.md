@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 2
 Depende de: 1
 Toca: `brain-mcp/src/grafo.ts`, `brain-mcp/src/tools.ts`, `brain-mcp/src/descricoes.ts`, `scripts/qa-teste/tool.mjs`
