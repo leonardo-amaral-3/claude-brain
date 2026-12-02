@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `hooks/falas.js`, `skills/_esteira/lib/qa-evidencia.mjs`, `scripts/portao-qa-teste.mjs`
