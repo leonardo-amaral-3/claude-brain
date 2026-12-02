@@ -124,15 +124,37 @@ try {
     writeFileSync(tratamentoArq, `${A1}: corrigido em ${correcao.slice(0, 9)}\n`);
     const velho = local(["--tratamento", tratamentoArq]);
     afirmar(velho.r.status === 1 && velho.saida.falhas.some((f) => f.startsWith("pareceres:")), "parecer de um head anterior, com diff desde então → recusa");
-    gravarPareceres("0".repeat(14));
-    const outroCard = local();
-    afirmar(outroCard.r.status === 0 && outroCard.saida.condicoes.transicao === true, "parecer de outro card (head fora do histórico) no git-common-dir não tira este da transição");
+    // Rodadas locais de outra coisa (provadas) são ignoradas; as que não se provam bloqueiam (falha fechada).
+    const recusaPorPareceres = (x) => x.r.status === 1 && x.saida.condicoes?.transicao !== true && x.saida.falhas.some((f) => f.startsWith("pareceres:"));
+    git(clone, "checkout", "-q", "-b", "feat/70-outro", "origin/dev");
+    const doOutro = commitar("outro.txt", "outro\n");
+    git(clone, "checkout", "-q", "feat/117-x");
+    gravarPareceres(doOutro);
+    afirmar(local().saida?.condicoes?.transicao === true, "rodada de outro card em voo (head numa branch de outro card) não tira este da transição");
     gravarPareceres(git(clone, "rev-parse", "origin/dev"));
     afirmar(local().saida?.condicoes?.transicao === true, "rodada de card já mesclado (head na base) não tira este da transição");
+    const orfao = git(clone, "commit-tree", "-p", head, "-m", "amend", `${head}^{tree}`);
+    gravarPareceres(orfao);
+    afirmar(recusaPorPareceres(local()), "rodada deste card que ficou velha (amend/rebase: head órfão) bloqueia a transição → recusa");
+    gravarPareceres("0".repeat(14));
+    afirmar(recusaPorPareceres(local()), "rodada com head que não existe (não se prova de quem é) bloqueia → recusa");
     rmSync(join(comum, "pareceres"), { recursive: true, force: true });
     mkdirSync(join(comum, "pareceres", RODADA), { recursive: true });
     writeFileSync(join(comum, "pareceres", RODADA, "revisor.json"), JSON.stringify({ ...parecer("revisor", null), estado: "falhou", motivo: "caiu" }));
-    afirmar(local().saida?.condicoes?.transicao === true, "rodada só com parecer sem head (falhou, ou de spec) não tira este da transição");
+    afirmar(recusaPorPareceres(local()), "rodada só com parecer `falhou` bloqueia (falhou nunca vale como sem achados) → recusa");
+    writeFileSync(join(comum, "pareceres", RODADA, "revisor.json"), "{ quebrado");
+    afirmar(recusaPorPareceres(local()), "parecer local ilegível bloqueia → recusa");
+    const SPEC = "spec-feature-bbbbbbbbbbbb-20261202T100000";
+    rmSync(join(comum, "pareceres"), { recursive: true, force: true });
+    mkdirSync(join(comum, "pareceres", SPEC), { recursive: true });
+    writeFileSync(join(comum, "pareceres", SPEC, "produto.json"), JSON.stringify({ ...parecer("produto", null), rodada: SPEC, id_parecer: `${SPEC}/produto`, etapa: "spec-feature", achados: [] }));
+    afirmar(local().saida?.condicoes?.transicao === true, "rodada de outra etapa (spec) é ignorada");
+    gravarPareceres(orfao);
+    for (const papel of ["revisor", "arquiteto"]) {
+      const f = join(comum, "pareceres", RODADA, `${papel}.json`);
+      writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), card: "o/r#70" }));
+    }
+    afirmar(local(["--card", "117"]).saida?.condicoes?.transicao === true, "rodada cujos pareceres trazem `card` diferente do --card é ignorada");
     // card #n: sem o card da PR conhecido, recusa; com ele, recusa o próprio e aceita outro.
     gravarPareceres(head);
     novoEstado({ issues: { 10: { state: "OPEN", author: { login: "dono" }, body: "", comments: [] } } });

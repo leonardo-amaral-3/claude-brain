@@ -78,6 +78,10 @@ try {
     ["sudo -n (flag sem valor no sudo)", "sudo -n gh pr merge 3", "--so-comentarios"],
     ["time -p (flag sem valor)", "time -p gh pr merge 3", "--so-comentarios"],
     ["nice -n (flag com valor)", "nice -n 5 gh pr merge 3", "--so-comentarios"],
+    ["exec -a (flag com valor)", "exec -a nome gh pr merge 3", "--so-comentarios"],
+    ["time -o (flag com valor)", "time -o arq gh pr merge 3", "--so-comentarios"],
+    ["timeout com duração", "timeout 60 gh pr create --fill", "--local"],
+    ["stdbuf -o", "stdbuf -o L gh pr merge 3", "--so-comentarios"],
   ]) {
     const x = dispara(comando);
     afirmar(x.chamadas.length === 1 && x.chamadas[0][0] === modo, `${rotulo} → portão ${modo}`);
@@ -97,6 +101,7 @@ try {
     afirmar(cardDe(dispara(`gh pr create --body-file ${join(raiz, "corpo.md")}`)) === "43", "create: --card vem do --body-file");
     afirmar(cardDe(dispara("gh pr create --head feat/9-outra --fill")) === "9", "create: sem Card no corpo, --card vem da branch feat/<n>-");
     afirmar(cardDe(dispara("gh pr create --head topico --fill")) === null, "create: sem card reconhecível, não inventa --card");
+    afirmar(cardDe(dispara(`gh pr create --body "Card: #0"`)) === null, "create: Card: #0 não vira --card (o portão sairia 2, que não bloqueia)");
     x = dispara("gh pr merge 12");
     afirmar(JSON.stringify(x.chamadas[0]) === JSON.stringify(["--so-comentarios", "--repo", "o/r", "--base", "dev", "--pr", "12"]), "merge: --so-comentarios com o número da PR");
     x = dispara("gh -R outro/repo pr merge 4");

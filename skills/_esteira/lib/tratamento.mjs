@@ -44,6 +44,18 @@ export function cardDoCorpoDaPr(corpo) {
   return m ? Number(m[1]) : null;
 }
 
+/**
+ * O card da PR conferido: o `Card: #n` do corpo (que o autor da PR edita) e o `<n>` da branch `feat|fix/<n>-`.
+ * Os dois presentes e diferentes → `null` (desconhecido: `card #n` é recusado). Só um → ele. Nenhum → `null`.
+ */
+export function cardDaPrConferido(corpo, branch) {
+  const doCorpo = cardDoCorpoDaPr(corpo);
+  const m = String(branch ?? "").match(/^(?:feat|fix)\/([1-9][0-9]*)-/);
+  const daBranch = m ? Number(m[1]) : null;
+  if (doCorpo !== null && daBranch !== null && doCorpo !== daBranch) return null;
+  return doCorpo ?? daBranch;
+}
+
 /** Comentário vale só se o login está em `autores` E a associação é de escrita. */
 export function comentarioPermitido(comentario, autores) {
   const login = comentario?.author?.login ?? comentario?.user?.login;

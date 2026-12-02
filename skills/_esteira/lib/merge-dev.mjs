@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { escolherRodada, gitPadrao, lerPareceresDeComentarios } from "./pareceres.mjs";
 import { autoresDaConfig, lerConfig, papeisDaEtapa, qaDaConfig } from "./portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, lerFalas } from "./qa-evidencia.mjs";
-import { autoresPermitidos, cardDaIssue, cardDoCorpoDaPr, comentarioPermitido, lerTratamento, validarTratamento } from "./tratamento.mjs";
+import { autoresPermitidos, cardDaIssue, cardDaPrConferido, comentarioPermitido, lerTratamento, validarTratamento } from "./tratamento.mjs";
 
 export const ACOES = ["merge", "atualizar", "esperar-ci", "parar"];
 // Vizinho nesta mesma pasta (`skills/_esteira/lib/`), no repo e na instalação.
@@ -187,7 +187,7 @@ function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base
       ehAncestralDoHead: (sha) => git.ehAncestral(sha, pr.headRefOid),
       estaNaBase: (sha) => git.ehAncestral(sha, `origin/${base}`),
       parecer: (id) => pareceres.find((p) => p.id_parecer === id) ?? null,
-      cardDaPr: cardDoCorpoDaPr(pr.body),
+      cardDaPr: cardDaPrConferido(pr.body, pr.headRefName),
       card: (n) => {
         const r = gh(["issue", "view", String(n), "--repo", a.repo, "--json", "state,author,body,comments"]);
         if (r.status !== 0) return null;
@@ -234,7 +234,7 @@ function ler(argv) {
     throw new ErroDeUso(`não consegui ler ${caminhoSpec}: ${erro.message}`);
   }
 
-  const visao = gh(["pr", "view", numero, "--repo", repo, "--json", "state,baseRefName,mergeable,headRefOid,body,comments"]);
+  const visao = gh(["pr", "view", numero, "--repo", repo, "--json", "state,baseRefName,mergeable,headRefOid,headRefName,body,comments"]);
   if (visao.status !== 0) throw new ErroDeUso(`gh pr view falhou: ${visao.stderr.trim()}`);
   const pr = jsonDe(visao.stdout, "gh pr view");
   if (typeof pr?.headRefOid !== "string" || pr.headRefOid === "") throw new ErroDeUso("gh pr view: sem headRefOid");

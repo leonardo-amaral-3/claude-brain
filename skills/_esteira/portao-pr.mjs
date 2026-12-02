@@ -22,14 +22,14 @@
 // Transição (até a F4c): uma PR sem nenhum `gm:parecer` segue a regra antiga, o `gm:g4` de hoje.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lerG4 } from "./lib/merge-dev.mjs";
 import { escolherRodada, gitPadrao, lerPareceresDeComentarios, lerPareceresLocais } from "./lib/pareceres.mjs";
 import { autoresDaConfig, consultarSensivel, lerConfig, papeisDaEtapa, qaDaConfig } from "./lib/portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, lerFalas } from "./lib/qa-evidencia.mjs";
-import { autoresPermitidos, cardDaIssue, cardDoCorpoDaPr, lerTratamento, validarTratamento } from "./lib/tratamento.mjs";
+import { autoresPermitidos, cardDaIssue, cardDaPrConferido, lerTratamento, validarTratamento } from "./lib/tratamento.mjs";
 
 const MODOS = ["--local", "--publicar", "--so-comentarios"];
 const COM_VALOR = ["--repo", "--pr", "--base", "--spec", "--tratamento", "--criterios", "--config", "--autores", "--papeis", "--head", "--card", "--cwd"];
@@ -125,7 +125,7 @@ function rodar(a) {
   // PR (quando existe): head e comentários.
   let pr = null;
   if (a.pr !== null) {
-    const r = gh(["pr", "view", a.pr, "--repo", a.repo, "--json", "state,headRefOid,body,comments"]);
+    const r = gh(["pr", "view", a.pr, "--repo", a.repo, "--json", "state,headRefOid,headRefName,body,comments"]);
     if (r.status !== 0) throw new ErroDeUso(`gh pr view falhou: ${r.stderr.trim()}`);
     pr = jsonDe(r.stdout, "gh pr view");
     if (typeof pr?.headRefOid !== "string" || pr.headRefOid === "") throw new ErroDeUso("gh pr view: sem headRefOid");
@@ -135,25 +135,60 @@ function rodar(a) {
 
   // Pareceres: do disco (antes da PR) ou dos comentários (CI). O `--publicar` lê os dois.
   // A pasta de pareceres é do `<git-common-dir>`, comum a todas as worktrees e a todos os cards que já passaram
-  // por ela. Uma rodada local só conta se algum `head_revisado` dela está no intervalo `origin/<base>..head`:
-  // é o head ou um ancestral dele E ainda não está na base. Fica fora a rodada de outro card em voo (fora do
-  // histórico), a de card já mesclado (o head dela está na base) e a de spec e plano (sem head). Um parecer de
-  // head `null` (o que falhou) entra só junto com uma rodada que passou. Local ilegível vira nota.
+  // por ela. Só a etapa `codigo` interessa. Uma rodada local:
+  //   - CONTA se algum `head_revisado` dela está em `origin/<base>..head` (o head ou um ancestral, fora da base);
+  //   - é IGNORADA só quando se prova que é de outra coisa: um head dela já está na base (card mesclado), todos
+  //     os heads estão em branch de outro card (e em nenhuma desta), ou o parecer traz `card` diferente do `--card`;
+  //   - senão BLOQUEIA a transição (falha fechada): rodada deste card que ficou velha (amend, rebase), rodada só de
+  //     `falhou` (o `falhou` nunca vale como "sem achados") ou parecer local ilegível. Ela entra em `lidos`, a PR
+  //     sai da transição e o `escolherRodada` recusa se nenhuma rodada revisou o head. A nota diz o que remover.
   const doDisco = [];
   if (a.modo !== "so-comentarios") {
-    const porRodada = new Map();
-    for (const l of lerPareceresLocais({ dir: git.dirDePareceres() })) {
-      if (l.parecer === null) notas.push(`parecer local ilegível, ignorado (${l.origem}): ${l.erros.join("; ")}`);
-      else porRodada.set(l.parecer.rodada, [...(porRodada.get(l.parecer.rodada) ?? []), l]);
-    }
+    const dirPareceres = git.dirDePareceres();
     const baseExiste = executar("git", ["rev-parse", "--verify", "--quiet", `origin/${a.base}`], a.cwd).status === 0;
-    const desteIntervalo = (h) => h !== null && (h === head || git.ehAncestral(h, head)) && !(baseExiste && git.ehAncestral(h, `origin/${a.base}`));
-    let fora = 0;
-    for (const ls of porRodada.values()) {
-      if (ls.some((l) => desteIntervalo(l.parecer.head_revisado))) doDisco.push(...ls);
-      else fora++;
+    const naBase = (h) => baseExiste && git.ehAncestral(h, `origin/${a.base}`);
+    const desteIntervalo = (h) => (h === head || git.ehAncestral(h, head)) && !naBase(h);
+    const atual = executar("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], a.cwd).stdout.trim();
+    const minhas = new Set([`refs/heads/${atual}`, `refs/remotes/origin/${atual}`]);
+    const deOutroCard = (h) => {
+      const r = executar("git", ["for-each-ref", "--contains", h, "--format=%(refname)", "refs/heads", "refs/remotes"], a.cwd);
+      if (r.status !== 0) return false; // objeto que não existe mais: não se prova de quem é
+      const refs = r.stdout.split("\n").filter((x) => x && !x.endsWith("/HEAD"));
+      return refs.length > 0 && !refs.some((x) => minhas.has(x));
+    };
+    const classificar = (pareceres) => {
+      if (pareceres.length > 0 && pareceres.every((p) => typeof p.etapa === "string" && p.etapa !== "codigo")) return "ignora";
+      const heads = pareceres.map((p) => p.head_revisado).filter((h) => typeof h === "string" && /^[0-9a-f]{7,40}$/i.test(h));
+      if (heads.some(desteIntervalo)) return "conta";
+      if (heads.some(naBase)) return "ignora";
+      if (heads.length > 0 && heads.every(deOutroCard)) return "ignora";
+      if (a.card !== null && pareceres.length > 0 && pareceres.every((p) => p.card !== undefined && p.card !== null && Number(String(p.card).replace(/^.*#/, "")) !== a.card)) return "ignora";
+      return "bloqueia";
+    };
+    const porRodada = new Map();
+    for (const l of lerPareceresLocais({ dir: dirPareceres })) {
+      // Ilegível: tenta o JSON cru só para classificar (mesclado ou de outro card); senão bloqueia.
+      let p = l.parecer;
+      if (p === null) {
+        try {
+          p = JSON.parse(readFileSync(join(dirPareceres, l.origem), "utf8"));
+        } catch {
+          p = {};
+        }
+      }
+      const chave = typeof p?.rodada === "string" ? p.rodada : l.origem;
+      porRodada.set(chave, [...(porRodada.get(chave) ?? []), { l, p }]);
     }
-    if (fora > 0) notas.push(`${fora} rodada(s) local(is) de outro card, já mesclada(s) ou sem head: ignorada(s)`);
+    let ignoradas = 0;
+    for (const [rodada, itens] of porRodada) {
+      const c = classificar(itens.map((i) => i.p ?? {}));
+      if (c === "ignora") ignoradas++;
+      else {
+        doDisco.push(...itens.map((i) => i.l));
+        if (c === "bloqueia") notas.push(`rodada local ${rodada} não revisou este head nem se prova de outro card: rode o painel de novo; se ela não é deste card, remova ${join(dirPareceres, rodada.split("/")[0])}`);
+      }
+    }
+    if (ignoradas > 0) notas.push(`${ignoradas} rodada(s) local(is) de card já mesclado, de outro card ou de outra etapa: ignorada(s)`);
   }
   const doPr = lerPareceresDeComentarios({ comentarios, autores });
   if (doPr.ignorados > 0) notas.push(`${doPr.ignorados} gm:parecer de autor não permitido ignorado(s)`);
@@ -217,7 +252,7 @@ function rodar(a) {
       linhas = t.linhas;
       if (t.ignorados > 0) notas.push(`${t.ignorados} gm:g4 de autor não permitido ignorado(s)`);
     }
-    const ctx = contexto({ a, gh, git, pareceres, head, notas, autores, cardDaPr: a.card ?? cardDoCorpoDaPr(pr?.body) });
+    const ctx = contexto({ a, gh, git, pareceres, head, notas, autores, cardDaPr: a.card ?? (pr ? cardDaPrConferido(pr.body, pr.headRefName) : null) });
     const t = validarTratamento({ achados: rodada.achados, linhas, ctx });
     condicoes.tratamento = t.ok && !falhas.some((f) => f.startsWith("tratamento:"));
     for (const p of t.pendentes) falhas.push(`tratamento: ${p.id}: ${p.motivo}`);
@@ -262,7 +297,10 @@ const caminhoDoVeredito = (git, head) => join(dirname(git.dirDePareceres()), "ve
 function gravarVeredito(git, head, conteudo) {
   const arquivo = caminhoDoVeredito(git, head);
   mkdirSync(dirname(arquivo), { recursive: true });
-  writeFileSync(arquivo, JSON.stringify({ ...conteudo, modo: "local", ts: new Date().toISOString() }) + "\n");
+  // Escrita atômica: um processo morto no meio não deixa um veredito truncado.
+  const temporario = `${arquivo}.${process.pid}.tmp`;
+  writeFileSync(temporario, JSON.stringify({ ...conteudo, modo: "local", ts: new Date().toISOString() }) + "\n");
+  renameSync(temporario, arquivo);
 }
 
 function lerVeredito(git, head) {
