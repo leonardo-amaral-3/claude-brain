@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `skills/_esteira/qa/qa.mjs`, `skills/_esteira/qa/nucleo.mjs`, `skills/_esteira/qa/cli.mjs`, `skills/_esteira/qa/console-allowlist.json`, `scripts/qa-teste.mjs`, `scripts/qa-teste/nucleo.mjs`
