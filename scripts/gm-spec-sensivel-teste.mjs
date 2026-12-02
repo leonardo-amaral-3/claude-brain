@@ -665,7 +665,7 @@ console.log("CLI --consultar: só lê o registro, sem Jev e sem escrever (R3.1, 
     writeFileSync(caminhoSpec, texto);
 
     // Registro ilegível: JSON quebrado, forma errada, motivo desconhecido na união.
-    for (const [rotulo, conteudo] of [["JSON quebrado", "{ nao e json"], ["sem rodadas", JSON.stringify({ uniao: vazia })], ["motivo desconhecido na união", registroCom([{ sha256: sha }], { ...vazia, dado: ["talvez"] })]]) {
+    for (const [rotulo, conteudo] of [["JSON quebrado", "{ nao e json"], ["sem rodadas", JSON.stringify({ uniao: vazia })], ["motivo desconhecido na união", registroCom([{ sha256: sha }], { ...vazia, dado: ["talvez"] })], ["união sem chave", JSON.stringify({ rodadas: [{ sha256: sha }], uniao: {} })]]) {
       writeFileSync(registroPath, conteudo);
       r = consultar();
       s = linhaJson(r);
