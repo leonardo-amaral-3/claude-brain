@@ -205,6 +205,11 @@ try {
     writeFileSync(join(fora, "segredo.md"), "# Fora\n\nconteudo de fora\n");
     symlinkSync(join(fora, "segredo.md"), join(raiz, "atalho.md"));
     symlinkSync(fora, join(raiz, "pasta-fora"));
+    // Raiz que e ela mesma link simbolico para uma pasta real (caso legitimo que o realpath nao pode quebrar).
+    const raizReal = join(tmp, "raiz-real-rd");
+    mkdirSync(raizReal, { recursive: true });
+    writeFileSync(join(raizReal, "via-link.md"), "# Via link\n\nconteudo via link\n");
+    symlinkSync(raizReal, join(tmp, "raiz-link-rd"));
     const cfg = configTmp("read-doc.json", {
       codeExtensions: [".ts"],
       excludeDirs: ["node_modules"],
@@ -215,6 +220,7 @@ try {
       roots: [
         { path: raiz, source: "notas", repo: null, recursive: true },
         { path: join(tmp, "raiz-que-nao-existe"), source: "notas", repo: null, recursive: true },
+        { path: join(tmp, "raiz-link-rd"), source: "notas", repo: null, recursive: true },
       ],
     });
     const filho = spawn(process.execPath, [join(dist, "index.js")], {
@@ -254,6 +260,11 @@ try {
       afirmar((await ler(join(fora, "segredo.md"))).startsWith(recusa), "read_doc: caminho de fora segue recusado");
       const inexistente = await ler(join(raiz, "nao-existe.md"));
       afirmar(inexistente.startsWith("Não consegui ler"), `read_doc: alvo inexistente na raiz mantem a resposta de hoje (${inexistente.slice(0, 40)})`);
+      const raizLink = join(tmp, "raiz-link-rd");
+      afirmar((await ler(join(raizLink, "via-link.md"))).includes("conteudo via link"), "read_doc: raiz que e link simbolico continua lendo");
+      const inexLink = await ler(join(raizLink, "nao-existe.md"));
+      afirmar(inexLink.startsWith("Não consegui ler"), `read_doc: inexistente sob raiz que e link mantem a resposta de hoje (${inexLink.slice(0, 40)})`);
+      afirmar((await ler(join(raiz, "pasta-fora", "nao-existe.md"))).startsWith(recusa), "read_doc: inexistente sob pasta que aponta para fora e recusado (sem oraculo de existencia)");
     } finally {
       filho.kill();
     }

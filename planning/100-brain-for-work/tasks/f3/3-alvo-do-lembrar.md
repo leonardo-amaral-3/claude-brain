@@ -11,7 +11,7 @@ You are implementing part of a larger feature. Read this first:
 - **Spec**: [`planning/100-brain-for-work/spec.md`](../../spec.md) — ALL requirements, technical decisions, patterns and standards. Follow it strictly; do not deviate. If reality contradicts the spec, STOP and follow the deviation protocol (do not improvise silently).
 - **Card**: #103 (fase F3 do épico #100). O contrato da fase é o comentário `gm:spec-ref` do #103. Decisões #3834, #3838 e #3841 (cofre).
 
-The code lives in the `claude-brain/` repository (this worktree, `/home/leo/pessoal/claude-brain-103-destino-dos-dados`) — **its own git repository**; run every git command from inside it. Work happens on the feature branch named in the spec's `## Execution` (`feat/103-destino-dos-dados`, already checked out by `/gm-implement`).
+The code lives in the `claude-brain/` repository (this worktree, `claude-brain-103-destino-dos-dados`) — **its own git repository**; run every git command from inside it. Work happens on the feature branch named in the spec's `## Execution` (`feat/103-destino-dos-dados`, already checked out by `/gm-implement`).
 
 This is task 3 of 4. As tasks de `Depende de:` já estão no código; outras desta onda correm ao mesmo tempo em outras worktrees e não estão aqui.
 
