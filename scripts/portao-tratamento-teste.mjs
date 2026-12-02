@@ -94,6 +94,9 @@ afirmar(avaliarAchado(media, "card #10", { ...ctx, cardDaPr: 117 }).ok, "outro c
   afirmar(!cardDaIssue({ state: "OPEN", author: { login: "estranho" }, body: "vem da PR #7", comments: [] }, { pr: "7", autores: aut }).citaPr, "corpo de card aberto por terceiro não conta como citação");
   afirmar(!cardDaIssue({ state: "OPEN", author: { login: "dono" }, body: "", comments: [de("estranho", "NONE", "#7")] }, { pr: "7", autores: aut }).citaPr, "comentário de terceiro citando a PR não conta");
   afirmar(cardDaIssue({ state: "OPEN", author: { login: "dono" }, body: "", comments: [de("dono", "OWNER", "/pull/7")] }, { pr: "7", autores: aut }).citaPr, "comentário do autor permitido citando a PR conta");
+  const { cardDaPrConferido } = await import(join(aqui, "..", "skills", "_esteira", "lib", "tratamento.mjs"));
+  afirmar(cardDaPrConferido("Card: #9", "feat/9-x") === 9 && cardDaPrConferido("", "fix/9-x") === 9 && cardDaPrConferido("Card: #9", "topico") === 9, "card da PR: corpo e branch concordam, ou só um existe → ele");
+  afirmar(cardDaPrConferido("Card: #10", "feat/9-x") === null, "card da PR: o corpo diverge da branch → desconhecido (null), e card #n é recusado");
   afirmar(cardDoCorpoDaPr("**Card:** #117\n\nresto") === 117 && cardDoCorpoDaPr("Card: #9") === 9 && cardDoCorpoDaPr("x\nCard: #9") === null, "o card da PR vem só da primeira linha do corpo");
 }
 

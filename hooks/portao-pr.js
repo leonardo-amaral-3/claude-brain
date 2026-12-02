@@ -61,7 +61,9 @@ function tokenizar(texto) {
 }
 
 const FLAGS_GH_COM_VALOR = new Set(['-R', '--repo', '--hostname']);
-const ENVOLTORIOS = new Set(['sudo', 'command', 'exec', 'time', 'env', 'nohup', 'nice', 'xargs']);
+const ENVOLTORIOS = new Set(['sudo', 'command', 'exec', 'time', 'env', 'nohup', 'nice', 'xargs', 'timeout', 'stdbuf']);
+// Envoltorios que levam um argumento posicional antes do comando (`timeout 60 gh ...`).
+const POSICIONAIS = { timeout: 1 };
 // Flags que levam valor na palavra seguinte, por envoltorio (`sudo -u x gh ...`; mas `sudo -E gh ...` e
 // `time -p gh ...` nao levam): a uniao de todas engoliria o `gh`.
 const FLAGS_ENVOLTORIO_COM_VALOR = {
@@ -69,6 +71,10 @@ const FLAGS_ENVOLTORIO_COM_VALOR = {
   env: new Set(['-u', '-C', '-S']),
   nice: new Set(['-n']),
   xargs: new Set(['-n', '-I', '-L', '-P', '-d', '-s', '-E', '-a']),
+  exec: new Set(['-a']),
+  time: new Set(['-o', '-f']),
+  timeout: new Set(['-s', '-k']),
+  stdbuf: new Set(['-i', '-o', '-e']),
 };
 // Palavras reservadas do shell que podem abrir um segmento: `if x; then gh pr merge 3; fi`.
 const RESERVADAS = new Set(['then', 'do', 'else', 'elif', '!', 'if', 'while', 'until']);
@@ -91,6 +97,7 @@ function acharInvocacoes(comando, cdInicial, profundidade) {
       const comValor = FLAGS_ENVOLTORIO_COM_VALOR[envoltorio] || new Set();
       i++;
       while (i < seg.length && seg[i].startsWith('-')) i += comValor.has(seg[i]) ? 2 : 1;
+      i += POSICIONAIS[envoltorio] || 0;
     }
     const palavras = seg.slice(i);
     seg = [];
@@ -177,7 +184,8 @@ function montarArgumentos(inv, cwdBase) {
     const comum = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
     const argumentos = ['--local', '--repo', repo, '--base', base];
     const card = cardDoCreate(inv.args, cwd);
-    if (card) argumentos.push('--card', card);
+    // So numero de card valido: um `--card 0` faria o portao sair 2 (uso), e o 2 nao bloqueia.
+    if (card && /^[1-9][0-9]*$/.test(card)) argumentos.push('--card', card);
     if (comum) {
       for (const [flag, arquivo] of [['--tratamento', 'tratamento.md'], ['--criterios', 'criterios.json']]) {
         const f = path.join(comum, 'esteira', arquivo);
