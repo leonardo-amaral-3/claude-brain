@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 2
 Depende de: 1
 Toca: `skills/_comum/opcionais.md`, `skills/gm-triage/SKILL.md`, `skills/gm-hotfix/SKILL.md`, `skills/gm-card/SKILL.md`, `skills/gm-release/SKILL.md`, `skills/gm-implement/SKILL.md`, `skills/gm-spec/SKILL.md`, `scripts/politica-teste.mjs`, `scripts/gm-spec-sensivel-teste.mjs`, `CLAUDE.md`
