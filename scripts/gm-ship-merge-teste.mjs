@@ -6,7 +6,7 @@
 // Sai 0 se todos os cenários passam, 1 se algum falha.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -275,6 +275,116 @@ try {
     gravarSpec(textoSpec);
   }
 
+  console.log("portão novo (F2): PR com gm:parecer — pareceres, tratamento do R3, autor permitido e QA");
+  {
+    gravarSpec(textoSpec);
+    const RODADA = "codigo-aaaaaaaaaaaa-20261202T100000";
+    const parecerDe = (papel, extra = {}) => ({
+      versao: 1, rodada: RODADA, id_parecer: `${RODADA}/${papel}`, papel, etapa: "codigo", executor: "claude", executor_pedido: "claude", modelo: "m",
+      head_revisado: head2, estado: "ok", motivo: null, envio_sha256: null, achados: [], divergencias: [], resumo: "r", ms: 1, ...extra,
+    });
+    const achadoMedia = { id: `${RODADA}/revisor-1`, severidade: "media", arquivo: "a.mjs", linha: 3, titulo: "t", evidencia: "e", sugestao: "s" };
+    const comDono = (body) => ({ author: { login: "dono" }, authorAssociation: "OWNER", body });
+    const comentarioParecer = (p, c = comDono) => c(`<!-- gm:parecer id=${p.id_parecer} -->\n\`\`\`json\n${JSON.stringify(p)}\n\`\`\`\n`);
+    const g4Novo = (linhas = "", portao = head2) => comDono(`<!-- gm:g4 rodada=${RODADA} -->\nPortão local: verde em ${portao}\n${linhas}\n`);
+    const cfgSemQa = join(raiz, "config-sem-qa.json");
+    const cfgQa = join(raiz, "config-qa.json");
+    writeFileSync(cfgSemQa, JSON.stringify({ autores: ["dono"] }));
+    writeFileSync(cfgQa, JSON.stringify({ autores: ["dono"], qa: { superficie: "cli" } }));
+    const base = ["--repo", "o/r", "--pr", "7", "--spec", spec, "--base", "dev"];
+    const novo = (comentarios, { ci = "nao", config = cfgSemQa, extra = [] } = {}) => {
+      const c = cenarioBase();
+      c.pr.headRefOid = head2;
+      c.pr.comments = comentarios;
+      return rodar(c, { argumentos: [...base, "--ci", ci, "--config", config, ...extra] }).saida;
+    };
+    const ok2 = [comentarioParecer(parecerDe("revisor")), comentarioParecer(parecerDe("arquiteto")), g4Novo()];
+
+    let saida = novo(ok2);
+    afirmar(saida?.pode === true && saida.acao === "merge" && saida.condicoes.g4 === true, "pareceres ok no head, nada a tratar e Portão local verde → pode");
+    afirmar(Object.keys(saida.condicoes).join() === "base,mergeavel,atualizada,ci,g4,sensivel", "sem `qa` na política não entra condição nova (a forma da saída não muda)");
+    saida = novo(ok2, { ci: "sim" });
+    afirmar(saida?.pode === true, "com --ci sim e checks verdes também passa");
+
+    saida = novo([comentarioParecer(parecerDe("revisor")), comentarioParecer(parecerDe("arquiteto", { estado: "falhou", achados: [] })), g4Novo()]);
+    afirmar(saida?.pode === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("parecer falhou")), "parecer `falhou` → g4 false, parar (não vale como sem achados)");
+    saida = novo([comentarioParecer(parecerDe("revisor")), g4Novo()]);
+    afirmar(saida?.condicoes.g4 === false && saida.falhas.some((f) => f.includes("sem parecer de: arquiteto")), "papel faltando na rodada → g4 false");
+
+    const comAchado = [comentarioParecer(parecerDe("revisor", { achados: [achadoMedia] })), comentarioParecer(parecerDe("arquiteto"))];
+    saida = novo([...comAchado, g4Novo()]);
+    afirmar(saida?.condicoes.g4 === false && saida.falhas.some((f) => f.includes("revisor-1: sem linha")), "achado sem linha no gm:g4 → g4 false, nomeia o achado");
+    saida = novo([...comAchado, g4Novo(`${RODADA}/revisor-1: corrigido em ${head.slice(0, 9)}`)]);
+    afirmar(saida?.pode === true, "achado corrigido por sha ancestral do head e fora da dev → pode");
+    saida = novo([...comAchado, g4Novo(`${RODADA}/revisor-1: corrigido em ${"1".repeat(9)}`)]);
+    afirmar(saida?.condicoes.g4 === false && saida.falhas.some((f) => f.includes("não é ancestral")), "sha fora do range (squash/rebase) → g4 false");
+    saida = novo([...comAchado, g4Novo(`${RODADA}/revisor-1: refutado: não é problema`)]);
+    afirmar(saida?.condicoes.g4 === false && saida.falhas.some((f) => f.includes("sem evidência")), "refutado sem arquivo:linha nem saída → g4 false");
+
+    const intruso = (body) => ({ author: { login: "intruso" }, authorAssociation: "NONE", body });
+    saida = novo([...comAchado.map((c) => intruso(c.body)), g4Novo()]);
+    afirmar(saida?.condicoes.g4 === false, "gm:parecer de autor não permitido é ignorado (e a PR não cai na regra antiga)");
+    saida = novo([...comAchado, intruso(g4Novo(`${RODADA}/revisor-1: aceito: ok`).body)]);
+    afirmar(saida?.condicoes.g4 === false, "gm:g4 de autor não permitido não trata achado");
+    saida = novo([{ authorAssociation: "OWNER", body: "<!-- gm:parecer id=x -->\nlixo" }, { authorAssociation: "OWNER", body: g4Corpo({ headFinal: head2, portao: head2, tabela: [] }) }]);
+    afirmar(saida?.condicoes.g4 === false, "gm:parecer ilegível não rebaixa a PR para a regra antiga: o gm:g4 antigo não libera");
+
+    // QA (R5/R6): só na máquina. Com `qa` na política a condição nova entra, e é dura.
+    const falas = join(raiz, ".claude", "esteira");
+    mkdirSync(falas, { recursive: true });
+    const humana = { id: "20261202T101500-0123456789ab", ts: "2026-12-02T10:15:00.000Z", sessao: "s", origem: "humano", prompt: "pode pular", prompt_sha256: createHash("sha256").update("pode pular").digest("hex") };
+    writeFileSync(join(falas, "falas.jsonl"), JSON.stringify(humana) + "\n");
+    const criterios = join(raiz, "criterios.json");
+    writeFileSync(criterios, JSON.stringify([{ id: "c#1/1", estado: "pulado", fala_id: "20261202T000000-000000000000" }]));
+    saida = novo(ok2, { config: cfgQa, extra: ["--criterios", criterios] });
+    afirmar(saida?.pode === false && saida.condicoes.qa === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("não existe no log")), "pulo sem fala no log → qa false, parar");
+    writeFileSync(criterios, JSON.stringify([{ id: "c#1/1", estado: "pulado", fala_id: humana.id }]));
+    saida = novo(ok2, { config: cfgQa, extra: ["--criterios", criterios] });
+    afirmar(saida?.pode === true && saida.condicoes.qa === true, "pulo com fala humana válida no log → qa true, pode");
+    writeFileSync(join(falas, "falas.jsonl"), JSON.stringify({ ...humana, origem: "despacho" }) + "\n");
+    afirmar(novo(ok2, { config: cfgQa, extra: ["--criterios", criterios] })?.condicoes.qa === false, "pulo apontando fala de despacho → qa false");
+    afirmar(novo(ok2, { config: cfgQa })?.condicoes.qa === false, "`qa` na política e sem --criterios → qa false");
+    rmSync(join(falas, "falas.jsonl"));
+  }
+
+  console.log("o comando do workflow `portao.yml`, extraído do próprio arquivo, roda verde e vermelho");
+  {
+    const yml = readFileSync(join(aqui, "..", ".github", "workflows", "portao.yml"), "utf8");
+    const comando = yml.match(/^\s*run:\s*(node skills\/_esteira\/portao-pr\.mjs .+)$/m)?.[1];
+    afirmar(!!comando && comando.includes("--so-comentarios") && comando.includes('--cwd "$GITHUB_WORKSPACE/pr"'), "o portao.yml roda `portao-pr.mjs --so-comentarios` da raiz, com a PR só como --cwd pr/");
+    const passos = yml.split(/\n\s*- name: /).slice(1);
+    const checkoutBase = passos.find((p) => /^Checkout da base/.test(p)) ?? "";
+    const checkoutPr = passos.find((p) => /^Checkout da PR/.test(p)) ?? "";
+    afirmar(/ref:\s*\$\{\{\s*github\.base_ref\s*\}\}/.test(checkoutBase) && !/path:/.test(checkoutBase), "a raiz (de onde o script roda) é o checkout da base");
+    afirmar(/path:\s*pr\b/.test(checkoutPr) && !/ref:/.test(checkoutPr), "a PR vai para pr/, só como dado");
+    afirmar(!/node pr\//.test(yml), "nenhum passo roda o script da PR");
+    afirmar(/fetch-depth:\s*0/.test(yml) && /^permissions:\n  contents: read\n  pull-requests: read\n  issues: read\n/m.test(yml) && !/write/.test(yml.replace(/^#.*$/gm, "")), "checkout com histórico e permissões só de leitura");
+    afirmar(/branches:\s*\[dev\]/.test(yml) && /^\s*pull_request:/m.test(yml), "dispara em pull_request para a dev");
+    const RODADA = "codigo-aaaaaaaaaaaa-20261202T100000";
+    const parecerDe = (papel, achados = []) => ({ versao: 1, rodada: RODADA, id_parecer: `${RODADA}/${papel}`, papel, etapa: "codigo", executor: "claude", executor_pedido: "claude", modelo: "m", head_revisado: head2, estado: "ok", motivo: null, envio_sha256: null, achados, divergencias: [], resumo: "r", ms: 1 });
+    const dono = (body) => ({ author: { login: "o" }, authorAssociation: "OWNER", body }); // o dono de o/r
+    const cp = (p) => dono(`<!-- gm:parecer id=${p.id_parecer} -->\n\`\`\`json\n${JSON.stringify(p)}\n\`\`\`\n`);
+    const achado = { id: `${RODADA}/revisor-1`, severidade: "media", arquivo: "a.mjs", linha: 3, titulo: "t", evidencia: "e", sugestao: "s" };
+    const noCi = (comentarios) => {
+      writeFileSync(arquivoCenario, JSON.stringify({ pr: { state: "OPEN", baseRefName: "dev", mergeable: "MERGEABLE", headRefOid: head2, comments: comentarios }, checks: [] }));
+      const r = spawnSync("bash", ["-c", comando.replace("skills/_esteira/portao-pr.mjs", script.replace("lib/merge-dev.mjs", "portao-pr.mjs")).replace('"$GITHUB_WORKSPACE/pr"', JSON.stringify(clone))], {
+        cwd: raiz, encoding: "utf8", timeout: 60000,
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: arquivoCenario, GITHUB_REPOSITORY: "o/r", BASE_REF: "dev", PR_NUMBER: "7", CLAUDE_CONFIG_DIR: join(raiz, "ci-sem-claude-home"), ...ambienteGit },
+      });
+      let saida = null;
+      try { saida = JSON.parse(r.stdout.trim().split("\n").at(-1)); } catch { /* fica null */ }
+      return { r, saida };
+    };
+    const limpo = [cp(parecerDe("revisor")), cp(parecerDe("arquiteto"))];
+    let x = noCi(limpo);
+    afirmar(x.r.status === 0 && x.saida?.ok === true && x.saida.modo === "so-comentarios", "pareceres no head, sem achado → o comando do workflow sai 0");
+    x = noCi([cp(parecerDe("revisor", [achado])), cp(parecerDe("arquiteto"))]);
+    afirmar(x.r.status === 1 && x.saida?.ok === false && x.saida.falhas.some((f) => f.includes("revisor-1")), "achado sem tratamento → o comando sai 1, nomeando o achado");
+    x = noCi([cp(parecerDe("revisor", [achado])), cp(parecerDe("arquiteto")), dono(`<!-- gm:g4 rodada=${RODADA} -->\n${RODADA}/revisor-1: corrigido em ${head.slice(0, 9)}\n`)]);
+    afirmar(x.r.status === 0, "achado corrigido por sha da branch, pelo dono → sai 0");
+    afirmar(!existsSync(join(raiz, "ci-sem-claude-home")), "o check do CI não toca <CLAUDE_HOME>");
+  }
+
   console.log("só leitura");
   {
     const status = () => git(clone, "status", "--porcelain");
@@ -317,6 +427,15 @@ try {
   }
 } finally {
   rmSync(raiz, { recursive: true, force: true });
+}
+
+// A suíte da F2 inteira por um comando só (E1): cada teste novo roda em processo próprio, e qualquer um que
+// saia diferente de 0 derruba este.
+console.log("testes do portão da F2 (agregados)");
+for (const nome of ["portao-tratamento", "portao-pareceres", "portao-qa", "portao-pr", "portao-hook"]) {
+  const r = spawnSync(process.execPath, [join(aqui, `${nome}-teste.mjs`)], { encoding: "utf8", timeout: 300000 });
+  afirmar(r.status === 0, `${nome}-teste.mjs sai 0`);
+  if (r.status !== 0) console.log(`${r.stdout.split("\n").filter((l) => l.includes("FALHA")).join("\n")}\n${r.stderr}`);
 }
 
 console.log(falhas === 0 ? "\ntudo certo" : `\n${falhas} falha(s)`);
