@@ -2184,6 +2184,38 @@ caso("eval-negativo-volatil-apodrecido-sai-2", async () => {
   ok(/recolha de novo/.test(r.erro), `a mensagem tem de mandar recolher:\n${r.tudo()}`);
 });
 
+// ---------------------------------------------------------------- o --base-artefato (card #104)
+// O base é uma pasta pronta, não um ref. Os três casos abaixo são os que dão código 2 ANTES de qualquer
+// trabalho: nenhum deles pode ter tirado snapshot.
+
+caso("eval-base-artefato-sem-dist-sai-2", async () => {
+  const fx = await montarIndiceDoEval();
+  const pasta = mkdtempSync(join(fixture, "artefato-sem-dist-"));
+  writeFileSync(join(pasta, "package.json"), "{}");
+  const r = await rodarEval(fx, escreverGolden("golden-art-1.json", golden3()), {}, { args: ["--base-artefato", pasta] });
+  ok(r.code === 2, `artefato sem dist/index.js devia dar código 2, deu ${r.code}:\n${r.tudo()}`);
+  ok(/dist[\\/]index\.js não existe/.test(r.erro), `a mensagem tem de nomear o que falta:\n${r.tudo()}`);
+  ok(r.snapshot === null, "o snapshot foi tirado antes da validação do artefato");
+});
+
+caso("eval-base-artefato-com-base-sai-2", async () => {
+  const fx = await montarIndiceDoEval();
+  const r = await rodarEval(fx, escreverGolden("golden-art-2.json", golden3()), {}, {
+    args: ["--base-artefato", fixture, "--base", "HEAD"],
+  });
+  ok(r.code === 2, `--base-artefato junto com --base devia dar código 2, deu ${r.code}:\n${r.tudo()}`);
+  ok(/--base-artefato exclui --base e --repo/.test(r.erro), `faltou a razão da exclusão:\n${r.tudo()}`);
+  ok(r.snapshot === null, "o snapshot foi tirado com argumentos que se excluem");
+});
+
+caso("eval-argumento-desconhecido-sai-2", async () => {
+  const fx = await montarIndiceDoEval();
+  const r = await rodarEval(fx, escreverGolden("golden-art-3.json", golden3()), {}, { args: ["--base-artefacto", fixture] });
+  ok(r.code === 2, `opção desconhecida devia dar código 2, deu ${r.code}:\n${r.tudo()}`);
+  ok(/opção não reconhecida: --base-artefacto/.test(r.erro), `a opção ignorada não foi nomeada:\n${r.tudo()}`);
+  ok(r.snapshot === null, "o snapshot foi tirado com uma opção desconhecida");
+});
+
 // ---------------------------------------------------------------- o --base: comparação e guardas
 // (card #18, task 6) O portão compara dois servidores, e o que mais custa caro nele não é a conta — é
 // medir a coisa errada e devolver "não caiu" com toda a confiança. Por isso as guardas têm casos
