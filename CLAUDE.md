@@ -81,14 +81,14 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
    `skills/_comum/opcionais.md`, onde a skill já tem o cabeçalho); a suíte relevante para a precondição 4 do `/gm-ship` é
    `node scripts/skills-comum.mjs --check`. Código `1` é **vermelho**: a PR não abre. Mudou um bloco?
    Edite a fonte e rode o script sem `--check`; nunca a cópia. Mudou `skills/gm-triage/`? A suíte
-   soma `node scripts/gm-triage-jev-teste.mjs`. Mudou `skills/gm-spec/sensivel.mjs`? A suíte inclui
+   soma `node scripts/gm-triage-jev-teste.mjs`. Mudou `skills/_esteira/lib/sensivel.mjs` (ou o shim `skills/gm-spec/sensivel.mjs`)? A suíte inclui
    também `node scripts/gm-spec-sensivel-teste.mjs`; código `1` é **vermelho**.
 
    Os testes da esteira em paralelo entram pelo que a mudança toca, todos com código `1`
    **vermelho** e nenhum chama `claude` nem `gh` de verdade: mudou `scripts/skills-comum.mjs` ou
    `skills/_comum/` → `node scripts/skills-comum-teste.mjs`; mudou `skills/gm-frente/` →
-   `node scripts/gm-frente-teste.mjs`; mudou `skills/gm-ship/merge-dev.mjs` ou
-   `skills/gm-spec/sensivel.mjs` → `node scripts/gm-ship-merge-teste.mjs`; mudou
+   `node scripts/gm-frente-teste.mjs`; mudou `skills/_esteira/lib/` (ou um dos shims nos caminhos antigos) →
+   `node scripts/gm-ship-merge-teste.mjs`, `node scripts/gm-frente-teste.mjs` e `node scripts/esteira-lib-teste.mjs`; mudou
    `skills/gm-release/trem.mjs` → `node scripts/gm-release-trem-teste.mjs`; mudou `peso/`,
    `scripts/peso-teste.mjs` ou `scripts/peso-gh-falso.mjs` → `node scripts/peso-teste.mjs`; mudou
    `hooks/config-efetiva.cjs`, `brain-mcp/src/config-efetiva.cjs`, `hooks/brain-config.js` ou `packs/` →
@@ -102,9 +102,14 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
    mesmo código `1` vermelho: a lista de categorias do classificador da `PARADA` é tirada dessa
    tabela, e o cliente que ele usa é o do `hooks/jev.js`, que o teste roda pelo falso do #42.
 
-Regras duras que **não** mudam: skills `gm-*` têm `disable-model-invocation: true` (peça o comando ao
-usuário, nunca reimplemente a skill na mão) · sem card não há implementação · nada de commit sem
-aprovação explícita · o PR nasce com `Card: #n` na primeira linha e **nunca** com `Closes`.
+Regras duras que **não** mudam: **o humano passa contexto e o Claude conduz a esteira** pela skill
+`esteira` (#113): nunca peça a ele para rodar um `/gm-*`, e pare só nos casos (a)–(e) de `## Modo
+despachado`, com o marcador `gm:parada` · só `gm-release` e `gm-hotfix` seguem `disable-model-invocation:
+true` (produção é do humano) · antes de propor infraestrutura, dado saindo da máquina, acesso, custo
+recorrente ou algo difícil de desfazer, o painel (`arquiteto` + `seguranca`) julga primeiro · sem card
+não há implementação · commit e push na branch do card são do Claude, com a verificação verde; merge na
+`dev`, pelo `merge-dev.mjs` (a partir da F2 do #113, sozinho com portão, QA e painel verdes); `main`,
+só humano · o PR nasce com `Card: #n` na primeira linha e **nunca** com `Closes`.
 
 ## Convenções da esteira
 

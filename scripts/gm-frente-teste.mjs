@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
-const ONDAS = join(raiz, "skills", "gm-frente", "ondas.mjs");
+const ONDAS = join(raiz, "skills", "_esteira", "lib", "ondas.mjs");
 const { lerTask, validarOndas } = await import(pathToFileURL(ONDAS).href);
 
 let falhas = 0;

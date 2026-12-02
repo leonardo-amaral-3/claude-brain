@@ -1,7 +1,6 @@
 ---
 name: gm-spec
 description: Create the single specification (requirements + technical) for a board card — the contract that makes AI implementation safe. Seeded by the card, built through codebase exploration and focused Q&A, hardened by an adversarial critique, and gated by explicit human approval. Publishes the spec as a comment on the card. Replaces the old gm-prd + gm-tech-spec pair as the default path (gm-prd remains only for genuinely new product areas).
-disable-model-invocation: true
 model: claude-opus-5-5
 argument-hint: [#issue]
 ---
@@ -250,15 +249,21 @@ changes what clearing this gate means — so it is its own call, before the spec
 > - **Seguir sem segundo revisor** — a spec vai ao gate agora e a implementação pode começar hoje.
 >   O contrapeso passa a ser a verificação pós-deploy, que vira obrigatória e bloqueante.
 
-**Independent AI reviewer.** Required whenever `sensivel: true`: it runs in both answers of the
-*2º revisor* call, or directly when the workspace declares no second human — the counterweight cannot
-depend on the declaration. Dispatch an independent AI agent (fresh context; it receives only the path
-of `spec.md`, never this conversation) to attack the spec, with every finding carrying `file:line`.
-Bring its findings to the human together with the spec, before the gate below.
+**Independent AI reviewer — the role panel (#113).** It runs on **every** spec, sensitive or not:
+in both answers of the *2º revisor* call, or directly when the workspace declares no second human.
+It is not one reviewer but a panel of roles, each an independent AI agent launched **in parallel**
+(fresh context; each receives only the path of `spec.md` and its mandate, never this conversation),
+read-only, attacking the spec with every finding carrying `file:line`. The mandates are the files of
+`_papeis/` (the folder beside `_comum/`): for a feature, `produto`, `arquiteto` and `seguranca`; for a
+fix, `arquiteto` and `seguranca`; a sensitive spec always keeps `seguranca`. Each role answers with
+*Bloqueantes*, *Não bloqueantes* and a *Veredito*. Every finding is resolved against the code —
+applied, or not applied with the reason — and the spec gets a section `## Pareceres do painel` with a
+table of roles, executor and verdict, and where each finding went. A divergence between roles is
+shown as such, never averaged. Bring the panel to the human together with the spec, before the gate
+below.
 
-**Not sensitive (`sensivel: false`).** Show the `linha` of step 4 and one sentence: neither the
-*2º revisor* call nor the independent reviewer is required (running the reviewer anyway, by the
-human's wish or the argument's, stays allowed). Go to **Then the spec itself.**
+**Not sensitive (`sensivel: false`).** Show the `linha` of step 4 and one sentence: the *2º revisor*
+call is not required; the role panel above still runs. Go to **Then the spec itself.**
 
 **Rewrites until publication.** If `spec.md` changes after a round and before the `gm:spec` comment
 is published (reviewer findings applied, *Ajustar* of Phase 4 or Phase 5), run the classification
@@ -355,10 +360,15 @@ into every `gm-*` skill that has a closing point. Edit the source in the `claude
 This section is stamped from the same `_comum/convencoes.md` as the two above. Edit the source in
 the `claude-brain` repo and run `node scripts/skills-comum.mjs` there — never this copy.
 
-**When it applies:** no human in the session (`claude -p`, a subagent) **and** the argument hands
-over the front in words ("você decide sozinho o G2, o G3, o commit e o ship"). Both, or it does not
-apply: no human and no handover → item 5 of `## Como perguntar e como aprovar` (stop and report).
-A human in the session → never, whatever the argument says. When it applies, it replaces item 5
+**When it applies:** in two cases.
+- **Dispatched:** no human in the session (`claude -p`, a subagent) **and** the argument hands over
+  the front in words ("você decide sozinho o G2, o G3, o commit e o ship"). No human and no
+  handover → item 5 of `## Como perguntar e como aprovar` (stop and report).
+- **Conducted (the default since #113):** a human in the session passed context (a request, a
+  summary, a pasted conversation) and did not ask to approve step by step. The human does not run
+  `/gm-*` commands and is not asked to: Claude drives the pipeline itself, through the `esteira`
+  skill, and stops only for the human stops below. A human who asks to approve a step gets that
+  step, and only that step, asked. When it applies, it replaces item 5
 for the rows marked **decide**; the rest of the skill runs as written. The argument may add stops;
 it never turns a **para** into a **decide** — except the one row below that says so, and only by
 naming it.
@@ -382,6 +392,14 @@ naming it.
 | Esperar CI, agendar retorno, rodar em segundo plano | qualquer | **não faz** — o condutor do `/gm-frente` é processo à parte, e é ele quem espera o CI e as sessões |
 | Perguntar o que o card, a spec, o argumento ou o cofre já respondem | qualquer | **não pergunta** — lê |
 | Devolver comando `/gm-*` para alguém digitar | qualquer | **não faz** — vai na linha `PROXIMO:` |
+| Propor algo que cria infraestrutura, move dado para fora da máquina ou do ambiente, mexe em acesso ou credencial, tem custo recorrente ou é difícil de desfazer | qualquer, e a conversa | **painel antes**: lança `arquiteto` e `seguranca` (os mandatos de `_papeis/`, ao lado de `_comum/`) como subagentes em paralelo, contexto novo, só leitura, e mostra a proposta já com os dois pareceres e o que mudou por causa deles |
+
+**The human is stopped only for:** (a) release to `main` and hotfix; (b) a product choice with no
+consensus — a `alta` finding of `produto` or `seguranca` that another role contests and a second
+round does not close; (c) a Validação em Dev item only a human can do, or QA that cannot run; (d) the
+front's budget exceeded; (e) an irreversible action or one that leaves our control — deletion,
+credential, cloud cost, private data leaving the machine, a permission or account setting change.
+Every such question carries `<!-- gm:parada caso=<a-e> -->`; a question without it is a defect.
 
 **Every decide is recorded on the spot:** the decision tool of the workspace
 (`mcp__brain__lembrar` where the `brain` MCP runs) with what, why and what was discarded, and one

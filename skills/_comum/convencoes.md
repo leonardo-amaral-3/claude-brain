@@ -96,10 +96,15 @@ into every `gm-*` skill that has a closing point. Edit the source in the `claude
 This section is stamped from the same `_comum/convencoes.md` as the two above. Edit the source in
 the `claude-brain` repo and run `node scripts/skills-comum.mjs` there — never this copy.
 
-**When it applies:** no human in the session (`claude -p`, a subagent) **and** the argument hands
-over the front in words ("você decide sozinho o G2, o G3, o commit e o ship"). Both, or it does not
-apply: no human and no handover → item 5 of `## Como perguntar e como aprovar` (stop and report).
-A human in the session → never, whatever the argument says. When it applies, it replaces item 5
+**When it applies:** in two cases.
+- **Dispatched:** no human in the session (`claude -p`, a subagent) **and** the argument hands over
+  the front in words ("você decide sozinho o G2, o G3, o commit e o ship"). No human and no
+  handover → item 5 of `## Como perguntar e como aprovar` (stop and report).
+- **Conducted (the default since #113):** a human in the session passed context (a request, a
+  summary, a pasted conversation) and did not ask to approve step by step. The human does not run
+  `/gm-*` commands and is not asked to: Claude drives the pipeline itself, through the `esteira`
+  skill, and stops only for the human stops below. A human who asks to approve a step gets that
+  step, and only that step, asked. When it applies, it replaces item 5
 for the rows marked **decide**; the rest of the skill runs as written. The argument may add stops;
 it never turns a **para** into a **decide** — except the one row below that says so, and only by
 naming it.
@@ -123,6 +128,14 @@ naming it.
 | Esperar CI, agendar retorno, rodar em segundo plano | qualquer | **não faz** — o condutor do `/gm-frente` é processo à parte, e é ele quem espera o CI e as sessões |
 | Perguntar o que o card, a spec, o argumento ou o cofre já respondem | qualquer | **não pergunta** — lê |
 | Devolver comando `/gm-*` para alguém digitar | qualquer | **não faz** — vai na linha `PROXIMO:` |
+| Propor algo que cria infraestrutura, move dado para fora da máquina ou do ambiente, mexe em acesso ou credencial, tem custo recorrente ou é difícil de desfazer | qualquer, e a conversa | **painel antes**: lança `arquiteto` e `seguranca` (os mandatos de `_papeis/`, ao lado de `_comum/`) como subagentes em paralelo, contexto novo, só leitura, e mostra a proposta já com os dois pareceres e o que mudou por causa deles |
+
+**The human is stopped only for:** (a) release to `main` and hotfix; (b) a product choice with no
+consensus — a `alta` finding of `produto` or `seguranca` that another role contests and a second
+round does not close; (c) a Validação em Dev item only a human can do, or QA that cannot run; (d) the
+front's budget exceeded; (e) an irreversible action or one that leaves our control — deletion,
+credential, cloud cost, private data leaving the machine, a permission or account setting change.
+Every such question carries `<!-- gm:parada caso=<a-e> -->`; a question without it is a defect.
 
 **Every decide is recorded on the spot:** the decision tool of the workspace
 (`mcp__brain__lembrar` where the `brain` MCP runs) with what, why and what was discarded, and one

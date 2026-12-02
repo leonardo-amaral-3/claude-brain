@@ -8,8 +8,11 @@ Nenhuma skill `gm-*` tem ID de board escrito dentro dela. Todas leem a seção `
 `CLAUDE.md` do workspace — trocar de board é editar um arquivo, não doze. Se a seção não existir,
 a skill **para e pede**: escrever card no board errado é pior que não escrever.
 
-Todas são `disable-model-invocation: true` — só rodam quando você digita `/gm-...`. O modelo não
-decide sozinho abrir card nem cortar release.
+Desde o #113, você não digita `/gm-...`: passa o contexto (um pedido, um resumo, uma conversa colada)
+e o Claude conduz a esteira pela skill `esteira`, parando só nos casos (a)–(e) de `## Modo despachado`.
+Só `gm-release` e `gm-hotfix` continuam `disable-model-invocation: true`: produção é sua, e o modelo
+não corta release sozinho. O resto deste documento descreve as estações por dentro; a reescrita
+completa para o fluxo novo é a F4c do #113.
 
 ## O caminho
 
