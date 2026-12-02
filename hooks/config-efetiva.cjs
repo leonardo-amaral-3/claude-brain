@@ -11,7 +11,12 @@
 // O pack é só dado (JSON): vocabulário e política de um domínio. Ele nunca concede permissão —
 // `escrita` e `dados` só vêm do `brain.config.json` da máquina, e pack com `escrita` é inválido.
 //
-// CLI (só quando executado direto): `mostrar`, `politica` e `validar-pack`. Códigos: 0 ok,
+// `painel`, `qa` e `autores` (esteira agêntica) moram em `politica`: preset → pack → workspace (a
+// entrada do `brain-workspaces.json`), uma chave de primeiro nível por vez; lista substitui lista.
+// O opt-in do GPT (`painel.gpt`, `painel.gpt_repos`) só vale na camada de workspace: um pack que o
+// traga é inválido, como com `escrita` — a máquina é o único lugar que concede permissão.
+//
+// CLI (só quando executado direto): `mostrar`, `politica`, `painel` e `validar-pack`. Códigos: 0 ok,
 // 1 erro de config, 2 argumento inválido.
 "use strict";
 
@@ -63,6 +68,23 @@ const PRESETS = congelar({
       },
       janelas: [],
       prazosExternos: ["contrato", "obrigação regulatória"],
+      painel: {
+        versao: 1,
+        gpt: false,
+        distribuicao: { arquiteto: "alternar", revisor: "alternar" },
+        por_etapa: {
+          "spec-feature": ["produto", "arquiteto", "seguranca"],
+          "spec-correcao": ["dev-dominio", "qa", "seguranca?"],
+          plano: ["arquiteto", "dev-dominio"],
+          codigo: ["revisor", "arquiteto", "seguranca?"],
+          "sob-demanda": ["arquiteto", "seguranca"],
+          qa: ["qa"],
+        },
+        teto_sessoes: null,
+        orcamento_por_frente: { sessoes: 40, usd: null },
+      },
+      qa: { superficie: null, evidencia: "local", console_allowlist: null },
+      autores: null,
       categoriasSensiveis: [
         {
           id: "dado",
@@ -166,9 +188,100 @@ const CHAVES_POLITICA = [
   "prazosExternos",
   "categoriasSensiveis",
   "ordemCategorias",
+  "painel",
+  "qa",
+  "autores",
 ];
+const CHAVES_PAINEL = ["versao", "gpt", "gpt_repos", "distribuicao", "por_etapa", "teto_sessoes", "orcamento_por_frente"];
+// O opt-in do GPT só nasce na máquina: pack com `gpt: true` ou com isto é inválido.
+const CHAVES_PAINEL_SO_WORKSPACE = ["gpt_repos"];
+const ETAPAS_PAINEL = ["spec-feature", "spec-correcao", "plano", "codigo", "sob-demanda", "qa"];
+const RE_PAPEL = /^[a-z][a-z0-9-]{1,30}\??$/;
+const RE_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const EXECUTORES = ["alternar", "claude", "gpt"];
+const SUPERFICIES = ["web-url", "electron", "cli"];
+const EVIDENCIAS = ["local", "repo"];
+const CHAVES_QA = ["superficie", "evidencia", "console_allowlist"];
 const NIVEIS = ["S1", "S2", "S3"];
 const CHAVES_NIVEL = ["resumo", "complemento", "criterios"];
+
+
+const inteiroPositivo = (v) => Number.isInteger(v) && v > 0;
+
+/** Erros de `painel` (esquema). `peloPack` recusa o opt-in do GPT, que só a máquina concede. */
+function errosDePainel(v, onde, { peloPack }) {
+  const erros = [];
+  if (!ehObjeto(v)) return [`${onde} deve ser um objeto`];
+  for (const k of Object.keys(v)) {
+    if (!CHAVES_PAINEL.includes(k)) erros.push(`chave não permitida em ${onde}: ${k}`);
+    else if (peloPack && CHAVES_PAINEL_SO_WORKSPACE.includes(k))
+      erros.push(`${onde}.${k} só vale na camada de workspace (a máquina é quem libera o GPT)`);
+  }
+  if (v.versao !== undefined && v.versao !== SCHEMA_VERSION) erros.push(`${onde}.versao deve ser o inteiro ${SCHEMA_VERSION}`);
+  if (v.gpt !== undefined) {
+    if (typeof v.gpt !== "boolean") erros.push(`${onde}.gpt deve ser true ou false`);
+    else if (peloPack && v.gpt) erros.push(`${onde}.gpt: true só vale na camada de workspace (a máquina é quem libera o GPT)`);
+  }
+  if (v.gpt_repos !== undefined) {
+    if (!Array.isArray(v.gpt_repos)) erros.push(`${onde}.gpt_repos deve ser uma lista de owner/repo`);
+    else v.gpt_repos.forEach((r, i) => { if (typeof r !== "string" || !RE_REPO.test(r)) erros.push(`${onde}.gpt_repos[${i}] deve ser owner/repo`); });
+  }
+  if (v.distribuicao !== undefined) {
+    if (!ehObjeto(v.distribuicao)) erros.push(`${onde}.distribuicao deve ser um mapa papel → ${EXECUTORES.join("|")}`);
+    else
+      for (const [papel, ex] of Object.entries(v.distribuicao)) {
+        if (!RE_PAPEL.test(papel) || papel.endsWith("?")) erros.push(`${onde}.distribuicao tem papel fora do formato: ${papel}`);
+        if (!EXECUTORES.includes(ex)) erros.push(`${onde}.distribuicao.${papel} deve ser ${EXECUTORES.join(", ")}`);
+      }
+  }
+  if (v.por_etapa !== undefined) {
+    if (!ehObjeto(v.por_etapa)) erros.push(`${onde}.por_etapa deve ser um mapa etapa → lista de papéis`);
+    else
+      for (const [etapa, lista] of Object.entries(v.por_etapa)) {
+        if (!ETAPAS_PAINEL.includes(etapa)) erros.push(`${onde}.por_etapa tem etapa desconhecida: ${etapa}`);
+        if (!Array.isArray(lista) || !lista.length) erros.push(`${onde}.por_etapa.${etapa} deve ser uma lista não vazia de papéis`);
+        else lista.forEach((p, i) => { if (typeof p !== "string" || !RE_PAPEL.test(p)) erros.push(`${onde}.por_etapa.${etapa}[${i}] fora do formato de papel`); });
+      }
+  }
+  if (v.teto_sessoes !== undefined && v.teto_sessoes !== null && !inteiroPositivo(v.teto_sessoes))
+    erros.push(`${onde}.teto_sessoes deve ser inteiro positivo ou null`);
+  if (v.orcamento_por_frente !== undefined) {
+    const o = v.orcamento_por_frente;
+    if (!ehObjeto(o)) erros.push(`${onde}.orcamento_por_frente deve ser um objeto {sessoes, usd}`);
+    else {
+      for (const k of Object.keys(o)) if (!["sessoes", "usd"].includes(k)) erros.push(`chave não permitida em ${onde}.orcamento_por_frente: ${k}`);
+      if (o.sessoes !== undefined && o.sessoes !== null && !inteiroPositivo(o.sessoes)) erros.push(`${onde}.orcamento_por_frente.sessoes deve ser inteiro positivo ou null`);
+      if (o.usd !== undefined && o.usd !== null && !(typeof o.usd === "number" && o.usd > 0)) erros.push(`${onde}.orcamento_por_frente.usd deve ser número positivo ou null`);
+    }
+  }
+  return erros;
+}
+
+function errosDeQa(v, onde) {
+  if (!ehObjeto(v)) return [`${onde} deve ser um objeto`];
+  const erros = [];
+  for (const k of Object.keys(v)) if (!CHAVES_QA.includes(k)) erros.push(`chave não permitida em ${onde}: ${k}`);
+  if (v.superficie !== undefined && v.superficie !== null && !SUPERFICIES.includes(v.superficie))
+    erros.push(`${onde}.superficie deve ser ${SUPERFICIES.join(", ")}`);
+  if (v.evidencia !== undefined && !EVIDENCIAS.includes(v.evidencia)) erros.push(`${onde}.evidencia deve ser ${EVIDENCIAS.join(" ou ")}`);
+  if (v.console_allowlist !== undefined && v.console_allowlist !== null && !ehTexto(v.console_allowlist))
+    erros.push(`${onde}.console_allowlist deve ser um caminho (texto) ou null`);
+  return erros;
+}
+
+function errosDeAutores(v, onde) {
+  if (!Array.isArray(v) || !v.length) return [`${onde} deve ser uma lista não vazia de logins`];
+  return v.filter((x) => !ehTexto(x)).map(() => `${onde} tem um item que não é texto não vazio`);
+}
+
+/** As três chaves da esteira numa camada (`politica` do pack ou entrada de workspace). */
+function errosDaEsteira(c, onde, { peloPack }) {
+  const erros = [];
+  if (c.painel !== undefined) erros.push(...errosDePainel(c.painel, `${onde}.painel`, { peloPack }));
+  if (c.qa !== undefined) erros.push(...errosDeQa(c.qa, `${onde}.qa`));
+  if (c.autores !== undefined) erros.push(...errosDeAutores(c.autores, `${onde}.autores`));
+  return erros;
+}
 
 /**
  * Valida o ESQUEMA de um pack (não olha o preset). Devolve a lista de erros; vazia = válido.
@@ -239,6 +352,7 @@ function validarPack(obj) {
       if (p.fluxoCritico !== undefined) texto(p.fluxoCritico, "politica.fluxoCritico");
       if (p.evidencias !== undefined) listaDeTextos(p.evidencias, "politica.evidencias");
       if (p.prazosExternos !== undefined) listaDeTextos(p.prazosExternos, "politica.prazosExternos");
+      erros.push(...errosDaEsteira(p, "politica", { peloPack: true }));
 
       if (p.severidade !== undefined) {
         if (!ehObjeto(p.severidade)) erros.push("politica.severidade deve ser um objeto com S1, S2 e S3");
@@ -315,6 +429,19 @@ function errosDeMescla(preset, pack) {
   return erros;
 }
 
+/**
+ * Aplica a camada `c` sobre `politica` nas três chaves da esteira. Mescla por chave de primeiro
+ * nível: `por_etapa` de uma camada substitui o `por_etapa` inteiro da anterior, e uma lista
+ * (`autores`, `gpt_repos`, papéis de uma etapa) substitui a lista.
+ */
+function aplicarEsteira(politica, c) {
+  for (const k of ["painel", "qa"]) {
+    if (c[k] === undefined) continue;
+    politica[k] = Object.assign({}, politica[k], clone(c[k]));
+  }
+  if (c.autores !== undefined) politica.autores = clone(c.autores);
+}
+
 /** Última camada que define o campo vence; `camadas` vem da mais genérica para a mais específica. */
 function mesclarPolitica(preset, pack) {
   const erros = errosDeMescla(preset, pack);
@@ -326,6 +453,7 @@ function mesclarPolitica(preset, pack) {
 
   const saida = base;
   for (const campo of ["fluxoCritico", "evidencias", "prazosExternos"]) if (pp[campo] !== undefined) saida[campo] = pp[campo];
+  aplicarEsteira(saida, pp);
 
   for (const nivel of NIVEIS) {
     if (!pp.severidade || !pp.severidade[nivel]) continue;
@@ -429,7 +557,7 @@ const resumoPack = (pack, caminho) => (pack ? { id: pack.id, version: pack.versi
 const resumoPreset = (p) => (p ? { id: p.id, version: p.version } : null);
 
 /** padrão → preset → pack → (camada de workspace, se vier). */
-function montarEfetiva({ preset, pack, caminhoPack, workspace }) {
+function montarEfetiva({ preset, pack, caminhoPack, workspace, esteiraWs }) {
   const camadas = [{ nome: "padrao", produto: PADRAO.produto, sinonimos: PADRAO.sinonimos, exemplos: PADRAO.exemplos }];
   if (preset) camadas.push({ nome: "preset", sinonimos: preset.sinonimos });
   if (pack)
@@ -442,6 +570,12 @@ function montarEfetiva({ preset, pack, caminhoPack, workspace }) {
     });
   if (workspace) camadas.push(Object.assign({ nome: "workspace" }, workspace));
   const politica = mesclarPolitica(preset, pack);
+  if (esteiraWs) {
+    const erros = errosDaEsteira(esteiraWs, "workspace", { peloPack: false });
+    if (erros.length) throw new ErroConfig("config-invalida", erros.join("\n"));
+    if (!politica) throw new ErroConfig("config-invalida", "painel, qa e autores no workspace exigem um preset");
+    aplicarEsteira(politica, esteiraWs);
+  }
   const f = fundir(camadas, politica);
 
   // De onde veio cada pedaço da política.
@@ -450,6 +584,14 @@ function montarEfetiva({ preset, pack, caminhoPack, workspace }) {
     for (const campo of ["fluxoCritico", "evidencias", "prazosExternos", "severidade", "janelas"])
       f.origem[`politica.${campo}`] = pp[campo] !== undefined ? "pack" : "preset";
     f.origem["politica.categoriasSensiveis"] = pp.categoriasSensiveis ? "pack" : "preset";
+    const ew = esteiraWs || {};
+    const dono = (k, sub) => {
+      const tem = (o) => o && o[k] !== undefined && (sub === undefined || (ehObjeto(o[k]) && o[k][sub] !== undefined));
+      return tem(ew) ? "workspace" : tem(pp) ? "pack" : "preset";
+    };
+    for (const k of CHAVES_PAINEL) f.origem[`painel.${k}`] = dono("painel", k);
+    for (const k of CHAVES_QA) f.origem[`qa.${k}`] = dono("qa", k);
+    f.origem.autores = ew.autores !== undefined ? "workspace" : pp.autores !== undefined ? "pack" : "padrao";
   }
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -581,7 +723,9 @@ function resolverWorkspace({ cwd, arquivo } = {}) {
     caminhoPack = caminhoDoPack(path.resolve(base, ws.pack));
     pack = lerPack(caminhoPack);
   }
-  const efetiva = montarEfetiva({ preset, pack, caminhoPack, workspace: null });
+  const esteiraWs = {};
+  for (const k of ["painel", "qa", "autores"]) if (ws && ws[k] !== undefined) esteiraWs[k] = ws[k];
+  const efetiva = montarEfetiva({ preset, pack, caminhoPack, workspace: null, esteiraWs: Object.keys(esteiraWs).length ? esteiraWs : null });
   efetiva.workspace = ws ? { nome: ws.nome, prefixo: ws.prefixo, db: ws.db } : null;
   return efetiva;
 }
@@ -627,6 +771,7 @@ const USO = [
   "uso: config-efetiva.cjs <comando> [opções]",
   "  mostrar [--cwd <dir>] [--mcp <brain.config.json>] [--brain-root <dir>] [--json]",
   "  politica [--cwd <dir>]",
+  "  painel [--cwd <dir>] [--repo owner/repo]",
   "  validar-pack <caminho> [--preset <id>]",
 ].join("\n");
 
@@ -748,6 +893,54 @@ function comandoPolitica(argv, saida) {
   return 0;
 }
 
+/** `owner/repo` do `origin` do cwd, ou null. */
+function repoDoOrigin(cwd) {
+  try {
+    const r = require("child_process").spawnSync("git", ["-C", cwd, "remote", "get-url", "origin"], { encoding: "utf8" });
+    if (r.status !== 0) return null;
+    const m = String(r.stdout).trim().match(/[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
+    return m ? `${m[1]}/${m[2]}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `painel`, `qa` e `autores` efetivos do cwd. `autores` sem declaração sai já resolvido como
+ * `[<owner do repo>]` (o repo vem do argumento ou do `origin` do cwd): quem consome nunca vê um
+ * marcador. Lança ErroConfig (código 1) quando precisa do repo e não o tem.
+ */
+function resolverPainel({ cwd, repo, arquivo } = {}) {
+  const e = resolverWorkspace({ cwd: cwd === undefined ? process.cwd() : cwd, arquivo });
+  if (!e.politica) throw new ErroConfig("preset-desconhecido", "sem preset não há painel");
+  const { painel, qa } = e.politica;
+  const origem = {};
+  for (const [k, v] of Object.entries(e.origem)) if (k.startsWith("painel.") || k.startsWith("qa.") || k === "autores") origem[k] = v;
+  let autores = e.politica.autores;
+  const repoEfetivo = repo || repoDoOrigin(cwd === undefined ? process.cwd() : cwd);
+  if (!autores) {
+    if (!repoEfetivo) throw new ErroConfig("repo-desconhecido", "autores não declarados e o repo não veio (--repo owner/repo) nem do origin do cwd");
+    autores = [repoEfetivo.split("/")[0]];
+    origem.autores = "repo";
+  }
+  return {
+    repo: repoEfetivo,
+    workspace: e.workspace ? e.workspace.nome : null,
+    painel: clone(painel),
+    qa: clone(qa),
+    autores: clone(autores),
+    origem,
+  };
+}
+
+function comandoPainel(argv, saida) {
+  const { opts } = lerOpcoes(argv, ["--cwd", "--repo"], []);
+  if (opts.repo !== undefined && !RE_REPO.test(opts.repo)) throw new ErroDeUso(`--repo deve ser owner/repo, veio "${opts.repo}"`);
+  const cwd = opts.cwd || process.cwd();
+  saida(JSON.stringify({ cwd, ...resolverPainel({ cwd, repo: opts.repo }) }, null, 2));
+  return 0;
+}
+
 function comandoValidarPack(argv) {
   const { opts, pos } = lerOpcoes(argv, ["--preset"], [], 1);
   const arquivo = caminhoDoPack(pos[0]);
@@ -782,6 +975,7 @@ function main(argv) {
   try {
     if (comando === "mostrar") return comandoMostrar(resto, saida);
     if (comando === "politica") return comandoPolitica(resto, saida);
+    if (comando === "painel") return comandoPainel(resto, saida);
     if (comando === "validar-pack") return comandoValidarPack(resto);
     throw new ErroDeUso(comando ? `comando desconhecido: ${comando}` : "faltou o comando");
   } catch (e) {
@@ -814,6 +1008,7 @@ module.exports = {
   lerWorkspaces,
   workspaceDoCwd,
   resolverWorkspace,
+  resolverPainel,
   renderizarPolitica,
 };
 
