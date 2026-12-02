@@ -397,6 +397,12 @@ function lerRegistro(caminho) {
     }
     if (!nomesDaRodada(rodada).every((c) => Object.hasOwn(uniao, c))) throw new ErroDeUso(MENSAGEM_REGISTRO_ILEGIVEL);
   }
+  // Toda rodada que este script grava põe ao menos uma categoria na união (a política exige lista não
+  // vazia). União sem chave com rodada presente é registro truncado ou adulterado: sem isto, `{}` faria
+  // o `--consultar` dizer "não sensível" (achado do G4 da F2).
+  if (registro.rodadas.length > 0 && Object.keys(uniao).length === 0) {
+    throw new ErroDeUso(MENSAGEM_REGISTRO_ILEGIVEL);
+  }
   return registro;
 }
 
