@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `brain-mcp/src/criterio.ts`, `scripts/qa-teste/criterio.mjs`
