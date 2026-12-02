@@ -7,6 +7,10 @@
 //
 // Uso (no cwd da worktree da PR):
 //   node merge-dev.mjs --repo <owner>/<repo> --pr <n> --spec <spec.md> --base <dev> --ci <sim|nao>
+//        [--criterios <arquivo.json>] [--config <arquivo.json>] [--autores a,b] [--papeis a,b]
+// PR com algum `gm:parecer`: a condição `g4` usa o portão da F2 (autor permitido, pareceres `ok` da etapa
+// `codigo` no head, tratamento do R3) e entra a condição `qa` (R5/R6) quando a política declara `qa`.
+// PR sem nenhum `gm:parecer` segue a regra antiga (`lerG4`) até a F4c (transição).
 // Saída: uma linha JSON
 //   {pode, head, condicoes:{base, mergeavel, atualizada, ci, g4, sensivel}, falhas:[..], acao}
 // com `acao` em "merge" | "atualizar" | "esperar-ci" | "parar". Código 0 sempre que conseguiu ler;
@@ -15,6 +19,10 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { escolherRodada, gitPadrao, lerPareceresDeComentarios } from "./pareceres.mjs";
+import { autoresDaConfig, lerConfig, papeisDaEtapa, qaDaConfig } from "./portao-config.mjs";
+import { avaliarQa, caminhoDoLogDeFalas, lerFalas } from "./qa-evidencia.mjs";
+import { autoresPermitidos, cardDaIssue, cardDaPrConferido, comentarioPermitido, lerTratamento, validarTratamento } from "./tratamento.mjs";
 
 export const ACOES = ["merge", "atualizar", "esperar-ci", "parar"];
 // Vizinho nesta mesma pasta (`skills/_esteira/lib/`), no repo e na instalação.
@@ -25,10 +33,11 @@ class ErroDeUso extends Error {}
 export function lerArgumentos(argv) {
   const valores = {};
   const nomes = ["--repo", "--pr", "--spec", "--base", "--ci"];
+  const opcionais = ["--criterios", "--config", "--autores", "--papeis"];
   for (let i = 0; i < argv.length; i++) {
     const nome = argv[i];
-    if (!nomes.includes(nome)) {
-      throw new ErroDeUso(`argumento inesperado: ${nome}. Uso: ${nomes.map((n) => `${n} <valor>`).join(" ")}`);
+    if (!nomes.includes(nome) && !opcionais.includes(nome)) {
+      throw new ErroDeUso(`argumento inesperado: ${nome}. Uso: ${nomes.map((n) => `${n} <valor>`).join(" ")} [${opcionais.join("|")} <valor>]`);
     }
     const valor = argv[++i];
     if (valor === undefined || valor.startsWith("--")) throw new ErroDeUso(`${nome} precisa de um valor`);
@@ -40,7 +49,11 @@ export function lerArgumentos(argv) {
   if (!/^[^/\s]+\/[^/\s]+$/.test(valores["--repo"])) throw new ErroDeUso("--repo deve ser <owner>/<repo>");
   if (!/^[1-9][0-9]*$/.test(valores["--pr"])) throw new ErroDeUso("--pr deve ser um número de PR");
   if (valores["--ci"] !== "sim" && valores["--ci"] !== "nao") throw new ErroDeUso("--ci deve ser sim ou nao");
-  return { repo: valores["--repo"], pr: valores["--pr"], spec: valores["--spec"], base: valores["--base"], ci: valores["--ci"] };
+  const lista = (v) => (v ? v.split(",").map((x) => x.trim()).filter(Boolean) : null);
+  return {
+    repo: valores["--repo"], pr: valores["--pr"], spec: valores["--spec"], base: valores["--base"], ci: valores["--ci"],
+    criterios: valores["--criterios"] ?? null, config: valores["--config"] ?? null, autores: lista(valores["--autores"]), papeis: lista(valores["--papeis"]),
+  };
 }
 
 function executar(comando, argumentos) {
@@ -111,7 +124,9 @@ export function lerG4(comentarios) {
 // Prefixo de sha: o comentário pode abreviar.
 const mesmoSha = (curto, longo) => typeof curto === "string" && typeof longo === "string" && curto.length >= 7 && longo.startsWith(curto);
 
-export function avaliar({ pr, checks, atualizada, g4, sensivel, motivoDaBase, base, ci }) {
+// `g4Novo` (PR com `gm:parecer`): `{falhas[], portaoVerdeEm, qa: {aplica, ok, motivos[]}}`; com ele, `g4` e (se
+// a política declara `qa`) `qa` vêm do portão da F2, e `g4` (o comentário antigo) fica de lado.
+export function avaliar({ pr, checks, atualizada, g4, g4Novo = null, sensivel, motivoDaBase, base, ci }) {
   const falhas = [];
   const condicoes = {};
   const fixa = (nome, ok, falha) => {
@@ -134,22 +149,69 @@ export function avaliar({ pr, checks, atualizada, g4, sensivel, motivoDaBase, ba
     fixa("ci", !pendente && !ciRuim,
       ruins.length > 0 ? `checks em ${[...new Set(ruins)].join(", ")}` : buckets.length === 0 ? "nenhum check ainda" : "checks pendentes");
   } else {
-    fixa("ci", g4 !== null && mesmoSha(g4.portaoVerdeEm, pr.headRefOid), "o Portão local do gm:g4 não está verde no head atual");
+    const verde = g4Novo ? g4Novo.portaoVerdeEm : g4?.portaoVerdeEm;
+    fixa("ci", mesmoSha(verde, pr.headRefOid), "o Portão local do gm:g4 não está verde no head atual");
   }
 
-  if (g4 === null) fixa("g4", false, "a PR não tem comentário gm:g4");
+  if (g4Novo) fixa("g4", g4Novo.falhas.length === 0, g4Novo.falhas.join("; "));
+  else if (g4 === null) fixa("g4", false, "a PR não tem comentário gm:g4");
   else if (g4.semTratamento.length > 0) fixa("g4", false, `achado sem tratamento: ${g4.semTratamento.join("; ")}`);
   else fixa("g4", mesmoSha(g4.headFinal, pr.headRefOid), `Head final do gm:g4 (${g4.headFinal ?? "ausente"}) não é o head atual`);
 
   fixa("sensivel", sensivel.sensivel === false, `spec sensível: ${sensivel.motivo}`);
+  if (g4Novo?.qa?.aplica) fixa("qa", g4Novo.qa.ok, g4Novo.qa.motivos.join("; "));
 
   const pode = falhas.length === 0;
   // `parar` ganha de tudo que a sessão não conserta sozinha; depois atualizar (muda o head e o CI recomeça,
   // esperar antes seria esperar o head errado); só então esperar o CI.
-  const duras = ["base", "mergeavel", "g4", "sensivel"].some((n) => !condicoes[n]) || (ci === "nao" && !condicoes.ci) || ciRuim;
+  const duras = ["base", "mergeavel", "g4", "sensivel", "qa"].some((n) => condicoes[n] === false) || (ci === "nao" && !condicoes.ci) || ciRuim;
   let acao = "merge";
   if (!pode) acao = duras ? "parar" : !condicoes.atualizada ? "atualizar" : "esperar-ci";
   return { pode, condicoes, falhas, acao };
+}
+
+// O portão da F2 aplicado à PR (R3, R5, R6, R11), só com o que o `gh pr view` já trouxe, o git e, para o
+// QA, os `--criterios` e o log de falas da máquina. Devolve a forma que `avaliar` espera em `g4Novo`.
+function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base, cwd }) {
+  const doPr = lerPareceresDeComentarios({ comentarios, autores });
+  const pareceres = doPr.lidos.filter((l) => l.parecer).map((l) => l.parecer);
+  const falhas = doPr.lidos.filter((l) => !l.parecer).map((l) => `parecer ilegível (${l.origem}): ${l.erros.join("; ")}`);
+  const papeis = a.papeis ?? papeisDaEtapa({ config, etapa: "codigo", sensivel: sensivel.sensivel === true }).papeis;
+  const git = gitPadrao(cwd);
+  const rodada = escolherRodada({ pareceres, papeis, head: pr.headRefOid, ehAncestral: git.ehAncestral, diffVazio: git.diffVazio });
+  falhas.push(...rodada.motivos.map((m) => `pareceres: ${m}`));
+  let portaoVerdeEm = null;
+  if (rodada.rodada) {
+    const t = lerTratamento({ comentarios, rodada: rodada.rodada, autores });
+    const ctx = {
+      ehAncestralDoHead: (sha) => git.ehAncestral(sha, pr.headRefOid),
+      estaNaBase: (sha) => git.ehAncestral(sha, `origin/${base}`),
+      parecer: (id) => pareceres.find((p) => p.id_parecer === id) ?? null,
+      cardDaPr: cardDaPrConferido(pr.body, pr.headRefName),
+      card: (n) => {
+        const r = gh(["issue", "view", String(n), "--repo", a.repo, "--json", "state,author,body,comments"]);
+        if (r.status !== 0) return null;
+        return cardDaIssue(jsonDe(r.stdout, "gh issue view"), { pr: a.pr, autores });
+      },
+    };
+    const v = validarTratamento({ achados: rodada.achados, linhas: t.linhas, ctx });
+    falhas.push(...v.pendentes.map((p) => `achado sem tratamento válido: ${p.id}: ${p.motivo}`));
+    if (!t.comentarioEncontrado && rodada.achados.length > 0) falhas.push("não há gm:g4 rodada=<rodada> de autor permitido");
+    const corpo = comentarios.filter((c) => comentarioPermitido(c, autores) && typeof c.body === "string" && c.body.includes(`gm:g4 rodada=${rodada.rodada}`)).at(-1)?.body;
+    portaoVerdeEm = corpo?.match(/^\W*Portão local:\s*verde em\s*`?([0-9a-f]{7,40})`?/im)?.[1] ?? null;
+  }
+  const qaCfg = qaDaConfig(config);
+  const criterios = a.criterios ? jsonDe(lerDoDisco(a.criterios, "--criterios"), "--criterios") : null;
+  const qa = avaliarQa({ criterios, head: pr.headRefOid, qa: qaCfg, falas: lerFalas({ caminho: caminhoDoLogDeFalas() }), base: cwd });
+  return { falhas, portaoVerdeEm, qa };
+}
+
+function lerDoDisco(caminho, rotulo) {
+  try {
+    return readFileSync(resolve(caminho), "utf8");
+  } catch (erro) {
+    throw new ErroDeUso(`não consegui ler ${rotulo} (${caminho}): ${erro.message}`);
+  }
 }
 
 function consultarSensivel(spec) {
@@ -161,7 +223,8 @@ function consultarSensivel(spec) {
 }
 
 function ler(argv) {
-  const { repo, pr: numero, spec, base, ci } = lerArgumentos(argv);
+  const a = lerArgumentos(argv);
+  const { repo, pr: numero, spec, base, ci } = a;
   const caminhoSpec = resolve(spec);
   if (basename(caminhoSpec) !== "spec.md") throw new ErroDeUso("--spec deve apontar para um arquivo chamado spec.md");
   let textoDaSpec;
@@ -171,7 +234,7 @@ function ler(argv) {
     throw new ErroDeUso(`não consegui ler ${caminhoSpec}: ${erro.message}`);
   }
 
-  const visao = gh(["pr", "view", numero, "--repo", repo, "--json", "state,baseRefName,mergeable,headRefOid,comments"]);
+  const visao = gh(["pr", "view", numero, "--repo", repo, "--json", "state,baseRefName,mergeable,headRefOid,headRefName,body,comments"]);
   if (visao.status !== 0) throw new ErroDeUso(`gh pr view falhou: ${visao.stderr.trim()}`);
   const pr = jsonDe(visao.stdout, "gh pr view");
   if (typeof pr?.headRefOid !== "string" || pr.headRefOid === "") throw new ErroDeUso("gh pr view: sem headRefOid");
@@ -192,12 +255,25 @@ function ler(argv) {
     throw new ErroDeUso(`git merge-base falhou: ${ancestral.stderr.trim() || `código ${ancestral.status}`}`);
   }
 
+  const comentarios = Array.isArray(pr.comments) ? pr.comments : [];
+  const sensivel = consultarSensivel(caminhoSpec);
+  // Qualquer marcador `gm:parecer`, de qualquer autor, põe a PR no portão novo: um parecer ilegível ou de
+  // terceiro não rebaixa a PR para a regra antiga. Sem nenhum, a transição vale até a F4c.
+  const portaoNovo = comentarios.some((c) => typeof c?.body === "string" && c.body.includes("<!-- gm:parecer"));
+  let g4Novo = null;
+  if (portaoNovo) {
+    const config = a.config ? jsonDe(lerDoDisco(a.config, "--config"), "--config") : lerConfig({ cwd: process.cwd() }).config;
+    const autores = autoresPermitidos(a.autores ?? autoresDaConfig(config), repo.split("/")[0]);
+    g4Novo = avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base, cwd: process.cwd() });
+  }
+
   const veredito = avaliar({
     pr,
     checks,
     atualizada: ancestral.status === 0,
-    g4: lerG4(Array.isArray(pr.comments) ? pr.comments : []),
-    sensivel: consultarSensivel(caminhoSpec),
+    g4: portaoNovo ? null : lerG4(comentarios),
+    g4Novo,
+    sensivel,
     motivoDaBase: temMotivoDaBase(textoDaSpec),
     base,
     ci,
