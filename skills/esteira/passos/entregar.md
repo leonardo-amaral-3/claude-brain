@@ -286,10 +286,9 @@ protocol line, not with `PROXIMO: /gm-<skill>`. The last line of the answer is e
 - `PROXIMO: passo:implementar <pasta> --card <n>` — a task is pending or a criterion came back `reprovado`.
 - `PROXIMO: passo:entregar <pasta> --card <n> --merge` — the PR is open and waits for CI.
 - `FIM: <resumo em pt-BR: PR #<pr> na dev, achados tratados, card em Validação em Dev>` — the PR landed in `dev`.
-- `PARADA caso=<a-e>: <motivo>` — with the question carrying `<!-- gm:parada caso=<a-e> -->`. Only the cases of R9:
-  (a) release to `main` and hotfix; (b) a product choice with no consensus, or a spec deviation; (c) red test, broken
-  environment, QA that cannot run, merge blocked; (d) the front's budget; (e) an irreversible action or one that
-  leaves our control.
+- `PARADA caso=<a-e>: <motivo>` — with the question carrying `<!-- gm:parada caso=<a-e> -->`. Only the cases listed in
+  `## Modo despachado` below; in this step they are usually `caso=b` (spec deviation, contested product choice) and
+  `caso=c` (red suite, broken environment, panel that failed, merge blocked).
 
 Nothing follows that line.
 
