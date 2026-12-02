@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `skills/gm-spec/sensivel.mjs`, `scripts/gm-spec-sensivel-teste.mjs`, `scripts/gm-ship-merge-teste.mjs`

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Testa skills/gm-spec/sensivel.mjs sem rede e sem framework (padrão de skills-comum-teste.mjs).
-// Uso: node scripts/gm-spec-sensivel-teste.mjs
-// Sai 0 se todos os cenários passam, 1 se algum falha.
+// Uso: node scripts/gm-spec-sensivel-teste.mjs [--referencia <pasta congelada>]
+// Sai 0 se todos os cenários passam, 1 se algum falha. `--referencia` é o modo privado (só na máquina do
+// mantenedor): confere que `--consultar` reproduz cada linha de `<pasta>/consultar.jsonl` (R2.4); sem a
+// flag, esse caso não roda.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,7 +13,43 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const caminhoModulo = join(aqui, "..", "skills", "gm-spec", "sensivel.mjs");
-const { CATEGORIAS, PERGUNTAS, carregarJev, classificar, decidir, unir, montarLinha } = await import(pathToFileURL(caminhoModulo).href);
+const modulo = await import(pathToFileURL(caminhoModulo).href);
+const { carregarJev, politicaDaSpec, lerArgumentos, EXTENSO } = modulo;
+
+// As categorias de hoje, com o preset e o pack de exemplo juntos: `dado`, a do pack (fictícia), `deploy`
+// e `migration`. O módulo não tem mais lista fixa; os casos abaixo passam a lista explícita, e estes
+// quatro invólucros só poupam repeti-la em cada chamada.
+const CATEGORIAS = ["dado", "precificacao", "deploy", "migration"];
+const PERGUNTAS = {
+  dado: "A mudança descrita nesta spec altera dados já gravados, o formato em que são gravados, ou como dados existentes são lidos, tratados ou apagados?",
+  precificacao: "A mudança descrita nesta spec altera como um preço, desconto ou frete é calculado?",
+  deploy: "A mudança descrita nesta spec altera como o sistema é implantado: infraestrutura, configuração de ambiente, pipeline de deploy ou o processo de instalação?",
+  migration: "A mudança descrita nesta spec inclui uma migration: mudança de schema, de formato em disco, ou script que converte dados existentes?",
+};
+const POLITICA_4 = CATEGORIAS.map((id) => ({ id, rotulo: id, pergunta: PERGUNTAS[id] }));
+const classificar = (o) => modulo.classificar({ categorias: POLITICA_4, ...o });
+const decidir = (o) => modulo.decidir({ categorias: CATEGORIAS, ...o });
+const unir = (anterior, atual, categorias = CATEGORIAS) => modulo.unir(anterior, atual, categorias);
+const montarLinha = (motivos, categorias = CATEGORIAS) => modulo.montarLinha(motivos, categorias);
+
+// Uma "instalação" de brinquedo: o `sensivel.mjs` em `<casa>/skills/gm-spec/` e o resolvedor em
+// `<casa>/hooks/`, como em `~/.claude/`. O pack é fictício (`precificacao`) e o `BRAIN_WORKSPACES` é
+// sempre um arquivo temporário, para nenhum caso ler a config viva da máquina.
+function instalar(casa, { comPack = true, comResolvedor = true } = {}) {
+  mkdirSync(join(casa, "skills", "gm-spec"), { recursive: true });
+  mkdirSync(join(casa, "hooks"), { recursive: true });
+  const script = join(casa, "skills", "gm-spec", "sensivel.mjs");
+  copyFileSync(caminhoModulo, script);
+  if (comResolvedor) copyFileSync(join(aqui, "..", "hooks", "config-efetiva.cjs"), join(casa, "hooks", "config-efetiva.cjs"));
+  const pack = { schemaVersion: 1, id: "loja-teste", version: "1.0.0", politica: {
+    categoriasSensiveis: [{ id: "precificacao", rotulo: "precificação", pergunta: PERGUNTAS.precificacao }],
+    ordemCategorias: ["dado", "precificacao", "deploy", "migration"] } };
+  mkdirSync(join(casa, "pack"), { recursive: true });
+  writeFileSync(join(casa, "pack", "pack.json"), JSON.stringify(pack));
+  const workspaces = join(casa, "brain-workspaces.json");
+  writeFileSync(workspaces, JSON.stringify({ workspaces: [{ nome: "loja", prefixo: join(casa, "ws"), ...(comPack ? { pack: join(casa, "pack") } : {}) }] }));
+  return { script, ambiente: { PATH: process.env.PATH, HOME: casa, CLAUDE_CONFIG_DIR: casa, BRAIN_WORKSPACES: workspaces } };
+}
 
 let falhas = 0;
 function afirmar(ok, msg) {
@@ -46,8 +84,8 @@ console.log("decidir: a regra de CA1, fechada por inversão");
   r = decidir({ autor: nas4("nao"), jev: nas4(nao(0.95), { migration: nao(0.9) }) });
   afirmar(r.sensivel === false, "Jev migration nao 0,90 exato → não sensível (a borda é limpa)");
 
-  r = decidir({ autor: nas4("nao"), jev: nas4(nao(0.95), { faturamento: indisponivel }) });
-  afirmar(igual(r.motivos, ["jev-indisponivel"]), "Jev faturamento indisponível → jev-indisponivel");
+  r = decidir({ autor: nas4("nao"), jev: nas4(nao(0.95), { precificacao: indisponivel }) });
+  afirmar(igual(r.motivos, ["jev-indisponivel"]), "Jev precificacao indisponível → jev-indisponivel");
 
   r = decidir({ autor: nas4("sim"), jev: nas4(indisponivel) });
   afirmar(igual(r.motivos, ["autor", "jev-indisponivel"]), "autor sim + Jev indisponível → autor, jev-indisponivel, nessa ordem");
@@ -61,7 +99,7 @@ console.log("decidir: valor inesperado nunca deixa passar (fail-closed)");
     afirmar(r.sensivel && CATEGORIAS.every((c) => igual(r.categorias[c].motivos, ["autor"])), `autor ${rotulo} → motivo autor nas quatro`);
   }
 
-  let r = decidir({ autor: { dado: "nao", faturamento: "nao", migration: "nao" }, jev: jevLimpo });
+  let r = decidir({ autor: { dado: "nao", precificacao: "nao", migration: "nao" }, jev: jevLimpo });
   afirmar(igual(r.categorias.deploy.motivos, ["autor"]) && igual(r.categorias.dado.motivos, []), "autor sem a chave deploy → autor só em deploy");
 
   const { dado, ...semDado } = jevLimpo;
@@ -88,11 +126,11 @@ console.log("montarLinha: texto exato");
   afirmar(montarLinha(autorDado) === "Spec sensível: sim — autor (dado); Jev indisponível (as quatro)", "autor (dado); Jev indisponível (as quatro)");
   afirmar(montarLinha(m([], [])) === "Spec sensível: não", "sem motivos → Spec sensível: não");
   afirmar(
-    montarLinha(m(["confianca-baixa"], ["faturamento", "migration"])) === "Spec sensível: sim — confiança baixa (faturamento, migration)",
-    "duas categorias → confiança baixa (faturamento, migration)",
+    montarLinha(m(["confianca-baixa"], ["precificacao", "migration"])) === "Spec sensível: sim — confiança baixa (precificacao, migration)",
+    "duas categorias → confiança baixa (precificacao, migration)",
   );
   afirmar(
-    montarLinha({ dado: ["jev-indisponivel", "autor"], faturamento: [], deploy: [], migration: [] }) === "Spec sensível: sim — autor (dado); Jev indisponível (dado)",
+    montarLinha({ dado: ["jev-indisponivel", "autor"], precificacao: [], deploy: [], migration: [] }) === "Spec sensível: sim — autor (dado); Jev indisponível (dado)",
     "os motivos saem na ordem de MOTIVOS, não na ordem de entrada",
   );
 }
@@ -157,7 +195,7 @@ console.log("classificar: sempre com Jev falso, sem rede (CA1, CA4, CA5, CA10)")
 
   // Cada pergunta volta na categoria certa mesmo com respostas diferentes.
   {
-    const porPergunta = new Map([[PERGUNTAS.dado, sim(0.7)], [PERGUNTAS.faturamento, nao(0.95)], [PERGUNTAS.deploy, nao(0.5)], [PERGUNTAS.migration, sim(0.99)]]);
+    const porPergunta = new Map([[PERGUNTAS.dado, sim(0.7)], [PERGUNTAS.precificacao, nao(0.95)], [PERGUNTAS.deploy, nao(0.5)], [PERGUNTAS.migration, sim(0.99)]]);
     const r = await classificar({ texto, carregar: com(jevFalso({ perguntar: async (p) => porPergunta.get(p) })), optIn: true });
     afirmar(CATEGORIAS.every((c) => igual(r.jev[c], porPergunta.get(PERGUNTAS[c]))), "resposta de cada pergunta cai na sua categoria");
   }
@@ -225,7 +263,7 @@ console.log("classificar: sempre com Jev falso, sem rede (CA1, CA4, CA5, CA10)")
 
   // Resposta fora do contrato.
   {
-    const respostas = new Map([[PERGUNTAS.dado, { resposta: "talvez" }], [PERGUNTAS.faturamento, { estado: "ok", resposta: "nao", confianca: 1.5 }], [PERGUNTAS.deploy, undefined], [PERGUNTAS.migration, { estado: "ok", resposta: "sim", confianca: NaN }]]);
+    const respostas = new Map([[PERGUNTAS.dado, { resposta: "talvez" }], [PERGUNTAS.precificacao, { estado: "ok", resposta: "nao", confianca: 1.5 }], [PERGUNTAS.deploy, undefined], [PERGUNTAS.migration, { estado: "ok", resposta: "sim", confianca: NaN }]]);
     const r = await classificar({ texto, carregar: com(jevFalso({ perguntar: async (p) => respostas.get(p) })), optIn: true });
     afirmar(quatro(r, "resposta inválida"), "talvez, confiança 1,5, undefined e NaN → resposta inválida");
   }
@@ -279,17 +317,15 @@ console.log("classificar: sempre com Jev falso, sem rede (CA1, CA4, CA5, CA10)")
 
 console.log("CLI: o script como processo, em diretório temporário e ambiente isolado");
 {
-  const AUTOR_NAO = "dado=nao,faturamento=nao,deploy=nao,migration=nao";
+  const AUTOR_NAO = "dado=nao,precificacao=nao,deploy=nao,migration=nao";
   const LINHA_FIXA = "Spec sensível: sim — Jev indisponível (as quatro)";
   const raiz = mkdtempSync(join(tmpdir(), "gm-spec-sensivel-"));
   try {
-    // Só o sensivel.mjs é copiado: sem cliente do Jev por perto, e o ambiente sem HOME real.
+    // Sem cliente do Jev por perto, e o ambiente sem HOME real; a política vem do pack de brinquedo.
     const casa = join(raiz, "casa");
-    const pasta = join(casa, "p");
+    const pasta = join(casa, "ws", "p");
     mkdirSync(pasta, { recursive: true });
-    const script = join(casa, "sensivel.mjs");
-    copyFileSync(caminhoModulo, script);
-    const ambiente = { PATH: process.env.PATH, HOME: casa, CLAUDE_CONFIG_DIR: casa };
+    const { script, ambiente } = instalar(casa);
     const specFixture = "# Spec de exemplo\n\nAjusta o texto de uma mensagem de ajuda da interface.\n";
     const caminhoSpec = join(pasta, "spec.md");
     const registroDe = (dir = pasta) => join(dir, "sensibilidade.json");
@@ -321,7 +357,7 @@ console.log("CLI: o script como processo, em diretório temporário e ambiente i
     // Opt-in ligado, mas sem cliente instalado: ainda sensível, agora por outro motivo.
     {
       writeFileSync(join(casa, "gm-spec-jev.json"), JSON.stringify({ enviarSpecAoJev: true }));
-      const pastaB = join(casa, "b");
+      const pastaB = join(casa, "ws", "b");
       mkdirSync(pastaB);
       writeFileSync(join(pastaB, "spec.md"), specFixture);
       const r = rodar(["--spec", join(pastaB, "spec.md"), "--autor", AUTOR_NAO]);
@@ -333,11 +369,11 @@ console.log("CLI: o script como processo, em diretório temporário e ambiente i
 
     // Duas rodadas: o veredito só cresce, mesmo com outro --autor.
     {
-      const pastaC = join(casa, "c");
+      const pastaC = join(casa, "ws", "c");
       mkdirSync(pastaC);
       const specC = join(pastaC, "spec.md");
       writeFileSync(specC, specFixture);
-      const primeira = umaLinhaJson(rodar(["--spec", specC, "--autor", "dado=sim,faturamento=nao,deploy=nao,migration=nao"]));
+      const primeira = umaLinhaJson(rodar(["--spec", specC, "--autor", "dado=sim,precificacao=nao,deploy=nao,migration=nao"]));
       afirmar(primeira?.novos.includes("autor:dado"), "1ª rodada: autor dado=sim entra em novos");
       const segunda = umaLinhaJson(rodar(["--spec", specC, "--autor", AUTOR_NAO]));
       afirmar(segunda?.linha.includes("autor (dado)"), "2ª rodada com nao ×4: a linha ainda tem autor (dado)");
@@ -348,17 +384,19 @@ console.log("CLI: o script como processo, em diretório temporário e ambiente i
 
     // Registro corrompido: código 2, stdout vazio, e o arquivo não é tocado.
     {
-      const pastaD = join(casa, "d");
+      const pastaD = join(casa, "ws", "d");
       mkdirSync(pastaD);
       const specD = join(pastaD, "spec.md");
       writeFileSync(specD, specFixture);
       for (const [rotulo, conteudo] of [["texto que não é JSON", "{quebrado"], ["JSON sem rodadas e uniao", "{}"], ["rodadas que não é array", '{"rodadas":{},"uniao":{}}'],
         // Achado 5 do G4: a forma de cada entrada da união também é conferida, nas quatro.
-        ["uniao.dado string", JSON.stringify({ rodadas: [], uniao: { dado: "autor", faturamento: [], deploy: [], migration: [] } })],
-        ["motivo desconhecido na união", JSON.stringify({ rodadas: [], uniao: { dado: ["autor", "outro"], faturamento: [], deploy: [], migration: [] } })],
-        ["união sem a categoria deploy", JSON.stringify({ rodadas: [], uniao: { dado: ["autor"], faturamento: [], migration: [] } })],
-        ["união vazia", JSON.stringify({ rodadas: [], uniao: {} })],
-        ["uniao.migration objeto", JSON.stringify({ rodadas: [], uniao: { dado: [], faturamento: [], deploy: [], migration: { motivos: ["autor"] } } })]]) {
+        ["uniao.dado string", JSON.stringify({ rodadas: [], uniao: { dado: "autor", precificacao: [], deploy: [], migration: [] } })],
+        ["motivo desconhecido na união", JSON.stringify({ rodadas: [], uniao: { dado: ["autor", "outro"], precificacao: [], deploy: [], migration: [] } })],
+        // Sem lista fixa: a união pode ter só algumas chaves, mas toda categoria que uma rodada nomeia tem de estar nela.
+        ["rodada nova que nomeia categoria fora da união", JSON.stringify({ rodadas: [{ politica: { preset: null, pack: null, categorias: ["dado", "deploy"] } }], uniao: { dado: [] } })],
+        ["rodada antiga que nomeia categoria fora da união", JSON.stringify({ rodadas: [{ categorias: { dado: { motivos: [] }, deploy: { motivos: [] } } }], uniao: { dado: [] } })],
+        ["politica.categorias que não é array", JSON.stringify({ rodadas: [{ politica: { categorias: "dado" } }], uniao: { dado: [] } })],
+        ["uniao.migration objeto", JSON.stringify({ rodadas: [], uniao: { dado: [], precificacao: [], deploy: [], migration: { motivos: ["autor"] } } })]]) {
         writeFileSync(registroDe(pastaD), conteudo);
         const r = rodar(["--spec", specD, "--autor", AUTOR_NAO]);
         afirmar(r.status === 2 && r.stdout === "" && r.stderr.includes("sensibilidade.json ilegível"), `registro com ${rotulo} → código 2, stdout vazio`);
@@ -369,12 +407,11 @@ console.log("CLI: o script como processo, em diretório temporário e ambiente i
     // Achado 9 do G4: o registro é lido antes do classificar. Com opt-in ligado e um cliente espião
     // instalado, um registro corrompido sai com código 2 sem carregar o cliente.
     {
-      const pastaE = join(casa, "espiao");
+      const pastaE = join(casa, "ws", "espiao");
       mkdirSync(pastaE);
       const specE = join(pastaE, "spec.md");
       writeFileSync(specE, specFixture);
       const marca = join(raiz, "espiao-carregado");
-      mkdirSync(join(casa, "hooks"), { recursive: true });
       writeFileSync(join(casa, "hooks", "jev.js"), `require("node:fs").writeFileSync(${JSON.stringify(marca)}, "carregado");
 module.exports = { MAX_ESTADO: 200000, decidir: async () => ({ sensivel: { estado: "ok", tipo: "noul", sim: false, probabilidade: 0.01 } }) };
 `);
@@ -395,7 +432,7 @@ module.exports = { MAX_ESTADO: 200000, decidir: async () => ({ sensivel: { estad
         afirmar(JSON.parse(textoDoRegistro).rodadas[0].cliente === "<CLAUDE_HOME>/hooks/jev.js", "registro: cliente é <CLAUDE_HOME>/hooks/jev.js");
         afirmar(!textoDoRegistro.includes(casa), "registro: nenhum caminho absoluto da máquina");
       } finally {
-        rmSync(join(casa, "hooks"), { recursive: true, force: true });
+        rmSync(join(casa, "hooks", "jev.js"), { force: true });
         rmSync(join(casa, "gm-spec-jev.json"), { force: true });
         rmSync(marca, { force: true });
       }
@@ -403,16 +440,16 @@ module.exports = { MAX_ESTADO: 200000, decidir: async () => ({ sensivel: { estad
 
     // Erros de uso: código 2 e nada no stdout.
     {
-      const vazio = join(casa, "vazio");
+      const vazio = join(casa, "ws", "vazio");
       mkdirSync(vazio);
       writeFileSync(join(vazio, "spec.md"), "  \n\t\n");
-      const outroNome = join(casa, "d", "outro.md");
+      const outroNome = join(casa, "ws", "d", "outro.md");
       writeFileSync(outroNome, specFixture);
       const casos = [
-        ["--autor incompleto", ["--spec", caminhoSpec, "--autor", "dado=nao,faturamento=nao,deploy=nao"]],
-        ["valor talvez", ["--spec", caminhoSpec, "--autor", "dado=talvez,faturamento=nao,deploy=nao,migration=nao"]],
-        ["categoria repetida", ["--spec", caminhoSpec, "--autor", "dado=nao,dado=nao,faturamento=nao,deploy=nao,migration=nao"]],
-        ["categoria desconhecida", ["--spec", caminhoSpec, "--autor", "dado=nao,faturamento=nao,deploy=nao,migration=nao,seguranca=nao"]],
+        ["--autor incompleto", ["--spec", caminhoSpec, "--autor", "dado=nao,precificacao=nao,deploy=nao"]],
+        ["valor talvez", ["--spec", caminhoSpec, "--autor", "dado=talvez,precificacao=nao,deploy=nao,migration=nao"]],
+        ["categoria repetida", ["--spec", caminhoSpec, "--autor", "dado=nao,dado=nao,precificacao=nao,deploy=nao,migration=nao"]],
+        ["categoria desconhecida", ["--spec", caminhoSpec, "--autor", "dado=nao,precificacao=nao,deploy=nao,migration=nao,seguranca=nao"]],
         ["--autor repetido", ["--spec", caminhoSpec, "--autor", AUTOR_NAO, "--autor", AUTOR_NAO]],
         ["--spec repetido", ["--spec", caminhoSpec, "--spec", caminhoSpec, "--autor", AUTOR_NAO]],
         ["argumento posicional", [caminhoSpec, "--spec", caminhoSpec, "--autor", AUTOR_NAO]],
@@ -430,7 +467,7 @@ module.exports = { MAX_ESTADO: 200000, decidir: async () => ({ sensivel: { estad
         afirmar(deArgumento.test(r.stderr), `uso: ${rotulo} → a mensagem nomeia --spec ou --autor (é de argumento)`);
       }
       const doAmbiente = [
-        ["--spec inexistente", ["--spec", join(casa, "nao-existe", "spec.md"), "--autor", AUTOR_NAO]],
+        ["--spec inexistente", ["--spec", join(casa, "ws", "nao-existe", "spec.md"), "--autor", AUTOR_NAO]],
         ["--spec vazio", ["--spec", join(vazio, "spec.md"), "--autor", AUTOR_NAO]],
       ];
       for (const [rotulo, argumentos] of doAmbiente) {
@@ -440,13 +477,13 @@ module.exports = { MAX_ESTADO: 200000, decidir: async () => ({ sensivel: { estad
       }
       {
         // Registro ilegível e registro impossível de gravar: também não são de argumento.
-        const pastaF = join(casa, "f");
+        const pastaF = join(casa, "ws", "f");
         mkdirSync(pastaF);
         writeFileSync(join(pastaF, "spec.md"), specFixture);
         writeFileSync(registroDe(pastaF), "{quebrado");
         const ilegivel = rodar(["--spec", join(pastaF, "spec.md"), "--autor", AUTOR_NAO]);
         afirmar(ilegivel.status === 2 && !deArgumento.test(ilegivel.stderr), "ambiente: registro ilegível → código 2, mensagem que não é de argumento");
-        const pastaG = join(casa, "g");
+        const pastaG = join(casa, "ws", "g");
         mkdirSync(pastaG);
         writeFileSync(join(pastaG, "spec.md"), specFixture);
         chmodSync(pastaG, 0o555);
@@ -462,7 +499,7 @@ module.exports = { MAX_ESTADO: 200000, decidir: async () => ({ sensivel: { estad
 
     // Link simbólico para o sensivel.mjs: continua sendo o ponto de entrada.
     {
-      const pastaE = join(casa, "e");
+      const pastaE = join(casa, "ws", "e");
       mkdirSync(pastaE);
       writeFileSync(join(pastaE, "spec.md"), specFixture);
       const atalho = join(casa, "atalho.mjs");
@@ -668,6 +705,201 @@ console.log("CLI --consultar: só lê o registro, sem Jev e sem escrever (R3.1, 
   }
 }
 
+console.log("política: categorias efetivas, registro versionado e linha de registro (R2.3, R2.5, R2.6)");
+{
+  // Funções puras com listas de tamanhos diferentes.
+  const todas = (n) => Array.from({ length: n }, (_, i) => `c${i + 1}`);
+  const tudo = (n) => Object.fromEntries(todas(n).map((c) => [c, ["jev-indisponivel"]]));
+  afirmar(montarLinha(tudo(2), todas(2)) === "Spec sensível: sim — Jev indisponível (as duas)", "montarLinha: as duas");
+  afirmar(montarLinha(tudo(3), todas(3)) === "Spec sensível: sim — Jev indisponível (as três)", "montarLinha: as três");
+  afirmar(montarLinha(tudo(4), todas(4)) === "Spec sensível: sim — Jev indisponível (as quatro)", "montarLinha: as quatro");
+  afirmar(montarLinha(tudo(10), todas(10)) === "Spec sensível: sim — Jev indisponível (as dez)", "montarLinha: as dez");
+  afirmar(montarLinha(tudo(11), todas(11)) === "Spec sensível: sim — Jev indisponível (todas as 11)", "montarLinha: todas as 11");
+  afirmar(igual(Object.keys(EXTENSO).map(Number), [2, 3, 4, 5, 6, 7, 8, 9, 10]), "EXTENSO vai de 2 a 10");
+  afirmar(
+    montarLinha({ c1: ["autor"], c2: ["autor"], c3: [] }, todas(3)) === "Spec sensível: sim — autor (c1, c2)",
+    "montarLinha: parte das categorias lista os ids, não `as <n>`",
+  );
+
+  // Categoria que só o registro antigo conhece nunca sai da união, e as efetivas novas entram no fim.
+  const r = unir({ dado: ["autor"], precificacao: ["jev-sim"], deploy: [], migration: [] }, { dado: [], deploy: [], migration: [] }, ["dado", "precificacao", "deploy", "migration"]);
+  afirmar(igual(r.uniao.precificacao, ["jev-sim"]) && igual(Object.keys(r.uniao), ["dado", "precificacao", "deploy", "migration"]), "unir: categoria fora da rodada (agora vazia) continua na união");
+  afirmar(igual(r.novos, []), "unir: categoria fora da rodada não gera novos");
+
+  // lerArgumentos pelas categorias efetivas: a lista vem por parâmetro e aparece no uso.
+  const tres = ["dado", "deploy", "migration"];
+  afirmar(igual(lerArgumentos(["--spec", "x/spec.md", "--autor", "dado=nao,deploy=sim,migration=nao"], tres).autor, { dado: "nao", deploy: "sim", migration: "nao" }), "lerArgumentos: três categorias");
+  for (const [rotulo, argumentos] of [["categoria de outro workspace", ["--spec", "x/spec.md", "--autor", "dado=nao,precificacao=nao,deploy=nao,migration=nao"]], ["sem uma categoria", ["--spec", "x/spec.md", "--autor", "dado=nao,deploy=nao"]]]) {
+    let erro = null;
+    try { lerArgumentos(argumentos, tres); } catch (e) { erro = e; }
+    afirmar(erro !== null && /--autor/.test(erro.message), `lerArgumentos: ${rotulo} → erro de uso que nomeia --autor`);
+  }
+  let uso = "";
+  try { lerArgumentos(["posicional"], tres); } catch (e) { uso = e.message; }
+  afirmar(uso.includes("dado=<sim|nao>,deploy=<sim|nao>,migration=<sim|nao>"), "lerArgumentos: a mensagem de uso lista as categorias efetivas");
+
+  // Como processo, com `instalar` (pack de brinquedo, BRAIN_WORKSPACES temporário).
+  const raiz = mkdtempSync(join(tmpdir(), "gm-spec-politica-"));
+  try {
+    const linhaJson = (r) => {
+      const linhas = r.stdout.split("\n").filter((l) => l !== "");
+      if (linhas.length !== 1) return null;
+      try { return JSON.parse(linhas[0]); } catch { return null; }
+    };
+    const casa = join(raiz, "casa");
+    const { script, ambiente } = instalar(casa);
+    const rodar = (argumentos, env = ambiente, exec = script) => spawnSync(process.execPath, [exec, ...argumentos], { env, encoding: "utf8", timeout: 30000 });
+    const nova = (dir) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "spec.md"), "# Spec de exemplo\n\nAjusta o texto de uma mensagem de ajuda.\n");
+      return join(dir, "spec.md");
+    };
+    const dentro = join(casa, "ws"); // o workspace com o pack
+    const fora = join(casa, "fora"); // fora de qualquer workspace: sem pack
+
+    // --categorias com e sem pack.
+    let r1 = rodar(["--categorias", "--spec", nova(join(dentro, "a"))]);
+    let s1 = linhaJson(r1);
+    afirmar(r1.status === 0 && igual(s1?.categorias, ["dado", "precificacao", "deploy", "migration"]), "--categorias com pack: dado, precificacao, deploy, migration");
+    afirmar(s1?.rotulos?.precificacao === "precificação" && s1.rotulos.dado === "dado", "--categorias: os rótulos vêm da política");
+    afirmar(igual(s1?.politica, { preset: "gm-github@1", pack: "loja-teste@1.0.0" }), "--categorias: a versão da política (preset e pack)");
+    r1 = rodar(["--spec", nova(join(fora, "a")), "--categorias"]);
+    s1 = linhaJson(r1);
+    afirmar(r1.status === 0 && igual(s1?.categorias, ["dado", "deploy", "migration"]) && s1.politica.pack === null, "--categorias sem pack (e com os argumentos em outra ordem): dado, deploy, migration");
+    afirmar(readdirSync(join(dentro, "a")).join() === "spec.md", "--categorias não escreve nada");
+    for (const [rotulo, argumentos] of [["sem --spec", ["--categorias"]], ["--spec sem valor", ["--categorias", "--spec"]], ["--autor junto", ["--categorias", "--spec", join(dentro, "a", "spec.md"), "--autor", "dado=nao"]], ["arquivo com outro nome", ["--categorias", "--spec", join(casa, "brain-workspaces.json")]]]) {
+      const r = rodar(argumentos);
+      afirmar(r.status === 2 && r.stdout === "" && r.stderr.startsWith("sensivel.mjs: "), `--categorias: ${rotulo} → código 2, stdout vazio`);
+    }
+
+    // Módulo do resolvedor ausente → código 2, e a rodada nem começa (registro intacto, sem registro novo).
+    {
+      const sem = join(raiz, "sem-resolvedor");
+      const inst = instalar(sem, { comResolvedor: false });
+      const specSem = nova(join(sem, "ws", "a"));
+      for (const argumentos of [["--categorias", "--spec", specSem], ["--spec", specSem, "--autor", "dado=nao,precificacao=nao,deploy=nao,migration=nao"]]) {
+        const r = rodar(argumentos, inst.ambiente, inst.script);
+        afirmar(r.status === 2 && r.stdout === "" && r.stderr.includes("política do workspace ilegível") && !/--spec|--autor/.test(r.stderr), `sem o resolvedor (${argumentos[0]}) → código 2, "política do workspace ilegível"`);
+      }
+      afirmar(!existsSync(join(sem, "ws", "a", "sensibilidade.json")), "sem o resolvedor: nenhum registro é criado");
+      const consulta = rodar(["--consultar", "--spec", specSem], inst.ambiente, inst.script);
+      afirmar(consulta.status === 0 && linhaJson(consulta)?.motivo === "sem registro", "--consultar roda sem o resolvedor (não o carrega)");
+    }
+
+    // Pack inválido → ErroConfig → código 2.
+    {
+      const ruim = join(raiz, "pack-ruim");
+      const inst = instalar(ruim);
+      writeFileSync(join(ruim, "pack", "pack.json"), JSON.stringify({ schemaVersion: 1, id: "x", version: "1.0.0", chaveDeFora: true }));
+      const r = rodar(["--categorias", "--spec", nova(join(ruim, "ws", "a"))], inst.ambiente, inst.script);
+      afirmar(r.status === 2 && r.stdout === "" && r.stderr.includes("política do workspace ilegível"), "pack inválido → código 2, política do workspace ilegível");
+    }
+
+    // Rodada nova grava `politica` (com pack e sem pack) e a ordem das categorias de saída.
+    const AUTOR_4 = "dado=nao,precificacao=nao,deploy=nao,migration=nao";
+    const AUTOR_3 = "dado=nao,deploy=nao,migration=nao";
+    {
+      const spec = nova(join(dentro, "b"));
+      const saida = linhaJson(rodar(["--spec", spec, "--autor", AUTOR_4]));
+      const registro = JSON.parse(readFileSync(join(dentro, "b", "sensibilidade.json"), "utf8"));
+      afirmar(igual(registro.rodadas[0].politica, { preset: "gm-github@1", pack: "loja-teste@1.0.0", categorias: ["dado", "precificacao", "deploy", "migration"] }), "rodada nova grava politica {preset, pack, categorias} (com pack)");
+      afirmar(igual(Object.keys(registro.uniao), ["dado", "precificacao", "deploy", "migration"]) && igual(Object.keys(registro.rodadas[0].categorias), ["dado", "precificacao", "deploy", "migration"]), "a união e a rodada saem na ordem efetiva");
+      afirmar(saida?.linha === "Spec sensível: sim — Jev indisponível (as quatro)", "sem Jev, com pack: Jev indisponível (as quatro)");
+      afirmar(CATEGORIAS.every((c) => igual(saida?.categorias[c].motivos, ["jev-indisponivel"])), "sem Jev: cada categoria efetiva leva jev-indisponivel");
+    }
+    {
+      const spec = nova(join(fora, "b"));
+      const saida = linhaJson(rodar(["--spec", spec, "--autor", AUTOR_3]));
+      const registro = JSON.parse(readFileSync(join(fora, "b", "sensibilidade.json"), "utf8"));
+      afirmar(igual(registro.rodadas[0].politica, { preset: "gm-github@1", pack: null, categorias: ["dado", "deploy", "migration"] }), "rodada nova grava politica com pack null (sem pack)");
+      afirmar(saida?.linha === "Spec sensível: sim — Jev indisponível (as três)", "sem Jev, sem pack: Jev indisponível (as três)");
+      const r = rodar(["--spec", spec, "--autor", AUTOR_4]);
+      afirmar(r.status === 2 && /--autor/.test(r.stderr), "sem pack, --autor com a categoria do pack → erro de uso");
+    }
+
+    // Registro legado de quatro chaves, numa política de três: nada sai, o veredito só cresce.
+    {
+      const spec = nova(join(fora, "c"));
+      const sha = createHash("sha256").update(readFileSync(spec)).digest("hex");
+      const legado = {
+        rodadas: [{ data: "2026-01-01T00:00:00.000Z", sha256: sha, autor: {}, cliente: null, categorias: Object.fromEntries(CATEGORIAS.map((c) => [c, { motivos: c === "precificacao" ? ["autor"] : [], jev: { estado: "indisponivel", motivo: "x" } }])) }],
+        uniao: { dado: [], precificacao: ["autor"], deploy: [], migration: [] },
+      };
+      writeFileSync(join(fora, "c", "sensibilidade.json"), JSON.stringify(legado, null, 2) + "\n");
+      const saida = linhaJson(rodar(["--spec", spec, "--autor", AUTOR_3]));
+      const registro = JSON.parse(readFileSync(join(fora, "c", "sensibilidade.json"), "utf8"));
+      afirmar(igual(Object.keys(registro.uniao), ["dado", "precificacao", "deploy", "migration"]), "legado de 4 chaves numa política de 3: a união mantém as quatro, na ordem do arquivo");
+      afirmar(igual(registro.uniao.precificacao, ["autor"]), "a categoria que a política atual não tem não perde o motivo");
+      afirmar(saida?.sensivel === true && igual(saida.categorias.precificacao, { autor: null, jev: null, motivos: ["autor"] }), "a saída traz a categoria do registro, sem autor nem Jev desta rodada");
+      afirmar(saida?.linha === "Spec sensível: sim — autor (precificacao); Jev indisponível (dado, deploy, migration)", "a linha é montada sobre as categorias de saída");
+      afirmar(igual(registro.rodadas.at(-1).politica.categorias, ["dado", "deploy", "migration"]) && registro.rodadas.length === 2, "a rodada nova grava a política de 3; a antiga fica como estava");
+      // O --consultar enxerga o registro de 4 categorias sem política.
+      const c = linhaJson(rodar(["--consultar", "--spec", spec]));
+      afirmar(c?.sensivel === true && c.motivo === "união não vazia: dado, precificacao, deploy, migration" && c.linha === "Spec sensível: sim — autor (precificacao); Jev indisponível (dado, deploy, migration)", "--consultar sobre o registro de 4 categorias: lista as quatro, na ordem do arquivo");
+    }
+
+    // Registro com só algumas categorias: as efetivas que faltam entram depois, na ordem efetiva.
+    {
+      const spec = nova(join(dentro, "d"));
+      writeFileSync(join(dentro, "d", "sensibilidade.json"), JSON.stringify({ rodadas: [], uniao: { dado: [], deploy: [] } }));
+      linhaJson(rodar(["--spec", spec, "--autor", AUTOR_4]));
+      const registro = JSON.parse(readFileSync(join(dentro, "d", "sensibilidade.json"), "utf8"));
+      afirmar(igual(Object.keys(registro.uniao), ["dado", "deploy", "precificacao", "migration"]), "categorias de saída: as do registro na ordem do arquivo, depois as efetivas que faltam, na ordem efetiva");
+    }
+
+    // Duas rodadas com políticas diferentes: a união é por categoria e nada sai.
+    {
+      const spec = nova(join(dentro, "e"));
+      linhaJson(rodar(["--spec", spec, "--autor", "dado=sim,precificacao=nao,deploy=nao,migration=nao"]));
+      const semPack = instalar(join(raiz, "casa2"), { comPack: false });
+      // A mesma pasta, vista de um workspace sem pack: o registro de 4 categorias convive com a política de 3.
+      writeFileSync(semPack.ambiente.BRAIN_WORKSPACES, JSON.stringify({ workspaces: [{ nome: "outro", prefixo: dentro }] }));
+      const saida = linhaJson(rodar(["--spec", spec, "--autor", AUTOR_3], semPack.ambiente, semPack.script));
+      afirmar(saida?.linha.includes("autor (dado)") && igual(Object.keys(saida.categorias), ["dado", "precificacao", "deploy", "migration"]), "rodada com outra política: a categoria que ficou sem rodada permanece, e o autor de antes também");
+      const registro = JSON.parse(readFileSync(join(dentro, "e", "sensibilidade.json"), "utf8"));
+      afirmar(registro.rodadas.length === 2 && igual(registro.rodadas.map((r) => r.politica.pack), ["loja-teste@1.0.0", null]), "o registro guarda a política de cada rodada");
+    }
+  } finally {
+    rmSync(raiz, { recursive: true, force: true });
+  }
+}
+
+// Modo privado (R2.4): a referência congelada na máquina do mantenedor. Sem a flag, não roda.
+{
+  const i = process.argv.indexOf("--referencia");
+  if (i !== -1) {
+    const pasta = process.argv[i + 1];
+    console.log(`referência: --consultar reproduz consultar.jsonl (${pasta})`);
+    let linhas = [];
+    try {
+      linhas = readFileSync(join(pasta, "consultar.jsonl"), "utf8").split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l));
+    } catch (erro) {
+      console.error(`não consegui ler ${join(pasta, "consultar.jsonl")}: ${erro.message}`);
+      process.exit(2);
+    }
+    if (linhas.length === 0) {
+      console.error("consultar.jsonl está vazio");
+      process.exit(2);
+    }
+    const raizRepo = join(aqui, "..");
+    // Com e sem pack: o veredito é o mesmo em qualquer workspace.
+    const raiz = mkdtempSync(join(tmpdir(), "gm-spec-referencia-"));
+    try {
+      const { ambiente } = instalar(raiz);
+      for (const { caminho, saida } of linhas) {
+        for (const [rotulo, env] of [["ambiente de brinquedo", ambiente], ["ambiente da máquina", { ...process.env, BRAIN_WORKSPACES: ambiente.BRAIN_WORKSPACES }]]) {
+          const r = spawnSync(process.execPath, [caminhoModulo, "--consultar", "--spec", join(raizRepo, caminho)], { env, encoding: "utf8", timeout: 30000 });
+          let obtido = null;
+          try { obtido = JSON.parse(r.stdout); } catch { /* falha abaixo */ }
+          afirmar(r.status === 0 && igual(obtido, saida), `${caminho}: mesmo sensivel, motivo e linha (${rotulo})`);
+        }
+      }
+    } finally {
+      rmSync(raiz, { recursive: true, force: true });
+    }
+  }
+}
+
 console.log("estático: um cliente só, sem rede nem processo (CA6)");
 {
   const fonte = readFileSync(caminhoModulo, "utf8");
@@ -678,12 +910,19 @@ console.log("estático: um cliente só, sem rede nem processo (CA6)");
   // posição de cada um tem de cair no corpo dela.
   const inicio = fonte.indexOf("export async function carregarJev");
   const fim = fonte.indexOf("\n}\n", inicio);
+  // E o resolvedor da política, carregado só em politicaDaSpec (o --consultar não o carrega).
+  const inicioPolitica = fonte.indexOf("export function politicaDaSpec");
+  const fimPolitica = fonte.indexOf("\n}\n", inicioPolitica);
   // Os comentários de linha viram espaços (mesmo tamanho, as posições não mudam): citar o contrato num
   // comentário não é carregar código.
   const semComentarios = fonte.replace(/^(\s*)\/\/.*$/gm, (linha) => " ".repeat(linha.length));
   const posicoes = [...semComentarios.matchAll(/\bimport\s*\(|\brequire\s*\(|\bcreateRequire\s*\(/g)].map((x) => x.index);
   afirmar(inicio !== -1 && fim !== -1, "carregarJev existe no fonte");
-  afirmar(posicoes.length > 0 && posicoes.every((p) => p > inicio && p < fim), `todo carregamento de código está em carregarJev (${posicoes.length} encontrado(s))`);
+  afirmar(
+    posicoes.length > 0 && posicoes.every((p) => (p > inicio && p < fim) || (p > inicioPolitica && p < fimPolitica)),
+    `todo carregamento de código está em carregarJev ou politicaDaSpec (${posicoes.length} encontrado(s))`,
+  );
+  afirmar(inicioPolitica !== -1 && fimPolitica !== -1 && posicoes.some((p) => p > inicioPolitica && p < fimPolitica), "politicaDaSpec carrega o resolvedor");
   afirmar(fonte.includes("createRequire(import.meta.url)(caminho)"), "o cliente é carregado com createRequire(import.meta.url)(caminho), como no contrato do #42");
 }
 

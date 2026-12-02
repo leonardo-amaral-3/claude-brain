@@ -7,16 +7,19 @@
 // sensível. O Jev só acrescenta exigência, nunca dispensa o que o autor marcou (cofre #1375, #1404,
 // #1405).
 //
-// Este arquivo traz as constantes, a normalização da resposta do Jev, a classificação (as quatro
-// perguntas ao cliente), a regra de decisão, a união com rodadas anteriores, o texto da linha de
-// registro, o registro `sensibilidade.json` e o CLI. Não faz rede nem processo por conta própria; o
-// único contato com o cliente do Jev é `carregarJev`.
+// Este arquivo traz as constantes, a normalização da resposta do Jev, a classificação (uma pergunta
+// ao cliente por categoria), a regra de decisão, a união com rodadas anteriores, o texto da linha de
+// registro, o registro `sensibilidade.json` e o CLI. As categorias não são constantes: vêm da política
+// do workspace da spec (`politicaDaSpec`, que carrega o resolvedor `hooks/config-efetiva.cjs`). Não faz
+// rede nem processo por conta própria; o único contato com o cliente do Jev é `carregarJev`.
 //
 // Uso:
-//   node sensivel.mjs --spec <caminho do spec.md> --autor dado=nao,faturamento=nao,deploy=nao,migration=nao
+//   node sensivel.mjs --spec <caminho do spec.md> --autor <categoria>=<sim|nao>,...  (as categorias efetivas)
 //   node sensivel.mjs --consultar --spec <caminho do spec.md>
+//   node sensivel.mjs --categorias --spec <caminho do spec.md>
 // O segundo só lê: responde se a spec, como está agora, já foi classificada e saiu limpa (card #81, F3
-// do #78 — é a condição `sensivel` do merge na dev do /gm-ship). Não chama o Jev e não escreve nada.
+// do #78 — é a condição `sensivel` do merge na dev do /gm-ship). Não chama o Jev, não escreve nada e não
+// lê a política: só o registro. O terceiro imprime as categorias efetivas do workspace da spec.
 // Saída: uma linha JSON no stdout, código 0 com qualquer veredito; código 2 é erro de uso ou de
 // ambiente (a mensagem em pt-BR vai ao stderr); qualquer outro código é falha do script.
 import { createHash } from "node:crypto";
@@ -26,15 +29,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-export const CATEGORIAS = ["dado", "faturamento", "deploy", "migration"];
 export const LIMIAR = 0.9; // confiança mínima de um "não" do Jev; cofre #1393
-export const ORCAMENTO_MS = 20000; // teto de carregar o cliente + as quatro perguntas
-export const PERGUNTAS = {
-  dado: "A mudança descrita nesta spec altera dados já gravados, o formato em que são gravados, ou como dados existentes são lidos, tratados ou apagados?",
-  faturamento: "A mudança descrita nesta spec altera uma regra de faturamento: o que é cobrado, calculado, validado ou enviado como produção faturável?",
-  deploy: "A mudança descrita nesta spec altera como o sistema é implantado: infraestrutura, configuração de ambiente, pipeline de deploy ou o processo de instalação?",
-  migration: "A mudança descrita nesta spec inclui uma migration: mudança de schema, de formato em disco, ou script que converte dados existentes?",
-};
+export const ORCAMENTO_MS = 20000; // teto de carregar o cliente + as perguntas (uma por categoria)
 // Ordem fixa: é a ordem em que os motivos aparecem na saída e na linha.
 export const MOTIVOS = ["autor", "jev-sim", "confianca-baixa", "jev-indisponivel"];
 export const ROTULOS = {
@@ -45,6 +41,8 @@ export const ROTULOS = {
 };
 export const OPT_IN = "gm-spec-jev.json"; // em <CLAUDE_HOME>; conteúdo {"enviarSpecAoJev": true}
 export const REGISTRO = "sensibilidade.json"; // ao lado do spec.md
+// O rótulo de "todas as categorias" na linha do registro; acima de dez, `todas as <n>`.
+export const EXTENSO = { 2: "duas", 3: "três", 4: "quatro", 5: "cinco", 6: "seis", 7: "sete", 8: "oito", 9: "nove", 10: "dez" };
 // O `cliente` de cada rodada no registro: o literal com o placeholder, nunca o caminho absoluto. O
 // registro mora ao lado do spec.md, que neste repo público fica em planning/, e o caminho levaria o
 // usuário e o home da máquina junto (achado 6 do G4 da PR #53). A linha JSON do stdout mantém o
@@ -128,6 +126,40 @@ class ClienteForaDoContrato extends Error {
   name = "ClienteForaDoContrato";
 }
 
+// A política do workspace da spec: o resolvedor da F1 (`hooks/config-efetiva.cjs`, dois níveis acima
+// desta pasta, tanto no repo quanto na instalação) aplicado ao diretório da spec. Devolve as categorias
+// efetivas e a versão da política (`<id>@<version>` ou null) que cada rodada grava no registro. Módulo
+// ausente ou ilegível, ou `ErroConfig` → ErroDeUso (código 2); pelo passo 3 da skill, a spec conta como
+// sensível. Aceita `caminhoModulo` só para o teste.
+export function politicaDaSpec(
+  caminhoSpec,
+  caminhoModulo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "hooks", "config-efetiva.cjs"),
+) {
+  const ilegivel = (mensagem) => new ErroDeUso(`política do workspace ilegível: ${mensagem}`);
+  let modulo;
+  try {
+    modulo = createRequire(import.meta.url)(caminhoModulo);
+  } catch (erro) {
+    throw ilegivel(`não consegui carregar o resolvedor (${nomeDoErro(erro)})`);
+  }
+  let efetiva;
+  try {
+    efetiva = modulo.resolverWorkspace({ cwd: dirname(resolve(caminhoSpec)) });
+  } catch (erro) {
+    throw ilegivel(typeof erro?.message === "string" && erro.message !== "" ? erro.message : nomeDoErro(erro));
+  }
+  const lista = efetiva?.politica?.categoriasSensiveis;
+  if (!Array.isArray(lista) || lista.length === 0) throw ilegivel("a política não traz categorias sensíveis");
+  const versao = (x) => (x && typeof x.id === "string" ? `${x.id}@${x.version}` : null);
+  return {
+    id: { preset: versao(efetiva.preset), pack: versao(efetiva.pack) },
+    categorias: lista.map(({ id, rotulo, pergunta }) => ({ id, rotulo, pergunta })),
+  };
+}
+
+// As funções puras aceitam a lista de categorias como objetos da política ou só como ids.
+const idsDe = (categorias) => categorias.map((c) => (typeof c === "string" ? c : c.id));
+
 // Aceita só a forma do contrato; qualquer outra coisa vira "indisponível", nunca um "nao" por acidente.
 /** @returns {RespostaJev} */
 export function normalizar(bruta) {
@@ -173,18 +205,18 @@ function desviarStdoutParaStderr() {
   };
 }
 
-// Faz as quatro perguntas ao Jev e devolve uma resposta por categoria; nunca lança. Um único
-// temporizador de `orcamentoMs` cobre carregar o cliente e as quatro perguntas (o hook que o #42
+// Faz ao Jev uma pergunta por categoria (a `pergunta` da política) e devolve uma resposta por categoria;
+// nunca lança. Um único temporizador de `orcamentoMs` cobre carregar o cliente e as perguntas (o hook que o #42
 // serve tem teto próprio e o /gm-spec não espera indefinidamente). O `texto` vai inteiro e sem
 // alteração a cada pergunta: truncar calado esconderia justamente o trecho que torna a spec sensível.
 /** @returns {Promise<{jev: Record<string, RespostaJev>, cliente: string|null}>} */
-export async function classificar({ texto, carregar = carregarJev, optIn, orcamentoMs = ORCAMENTO_MS }) {
-  const nasQuatro = (motivo) =>
-    Object.fromEntries(CATEGORIAS.map((c) => [c, { estado: "indisponivel", motivo }]));
+export async function classificar({ texto, carregar = carregarJev, optIn, orcamentoMs = ORCAMENTO_MS, categorias }) {
+  const nasTodas = (motivo) =>
+    Object.fromEntries(categorias.map((c) => [c.id, { estado: "indisponivel", motivo }]));
 
   // Sem autorização para mandar spec, o cliente nem é carregado. Só o literal `true` liga: quem chama
   // sem `optIn` (undefined) também fica de fora (CA10; achado 8 do G4 da PR #53).
-  if (optIn !== true) return { jev: nasQuatro(MOTIVO_SEM_OPT_IN), cliente: null };
+  if (optIn !== true) return { jev: nasTodas(MOTIVO_SEM_OPT_IN), cliente: null };
 
   const ESGOTOU = Symbol("esgotou");
   let temporizador;
@@ -197,33 +229,33 @@ export async function classificar({ texto, carregar = carregarJev, optIn, orcame
     try {
       jev = await Promise.race([Promise.resolve().then(() => carregar()), esgotou]);
     } catch (erro) {
-      return { jev: nasQuatro(`falhou ao carregar o cliente (${nomeDoErro(erro)})`), cliente: null };
+      return { jev: nasTodas(`falhou ao carregar o cliente (${nomeDoErro(erro)})`), cliente: null };
     }
-    if (jev === ESGOTOU) return { jev: nasQuatro("tempo esgotado ao carregar o cliente"), cliente: null };
-    if (jev === null || jev === undefined) return { jev: nasQuatro("cliente do Jev não encontrado"), cliente: null };
+    if (jev === ESGOTOU) return { jev: nasTodas("tempo esgotado ao carregar o cliente"), cliente: null };
+    if (jev === null || jev === undefined) return { jev: nasTodas("cliente do Jev não encontrado"), cliente: null };
     const cliente = typeof jev.origem === "string" ? jev.origem : null;
 
     try {
       if (typeof jev.cabe === "function" && jev.cabe(texto) === false) {
-        return { jev: nasQuatro("spec maior que o limite do cliente"), cliente };
+        return { jev: nasTodas("spec maior que o limite do cliente"), cliente };
       }
     } catch (erro) {
-      return { jev: nasQuatro(`erro do cliente (${nomeDoErro(erro)})`), cliente };
+      return { jev: nasTodas(`erro do cliente (${nomeDoErro(erro)})`), cliente };
     }
 
     const respostas = await Promise.all(
-      CATEGORIAS.map(async (categoria) => {
+      categorias.map(async ({ id, pergunta }) => {
         try {
           // `.then` faz um throw síncrono de `perguntar` virar rejeição.
           const bruta = await Promise.race([
-            Promise.resolve().then(() => jev.perguntar(PERGUNTAS[categoria], texto)),
+            Promise.resolve().then(() => jev.perguntar(pergunta, texto)),
             esgotou,
           ]);
-          if (bruta === ESGOTOU) return [categoria, { estado: "indisponivel", motivo: "tempo esgotado" }];
-          return [categoria, normalizar(bruta)];
+          if (bruta === ESGOTOU) return [id, { estado: "indisponivel", motivo: "tempo esgotado" }];
+          return [id, normalizar(bruta)];
         } catch (erro) {
           // Só o `name`: a `message` pode trazer chave de API ou trecho do corpus para um card público.
-          return [categoria, { estado: "indisponivel", motivo: `erro do cliente (${nomeDoErro(erro)})` }];
+          return [id, { estado: "indisponivel", motivo: `erro do cliente (${nomeDoErro(erro)})` }];
         }
       }),
     );
@@ -240,10 +272,10 @@ const emOrdem = (conjunto) => MOTIVOS.filter((m) => conjunto.has(m));
 // A regra de CA1, fechada por inversão: a categoria é limpa só quando tudo confirma "nao"; o que não
 // foi positivamente confirmado gera motivo. Por isso `!(confianca >= limiar)` e não `confianca < limiar`:
 // NaN tem de cair em "confiança baixa" (e, antes disso, `normalizar` já o recusa).
-export function decidir({ autor, jev, limiar = LIMIAR }) {
+export function decidir({ autor, jev, limiar = LIMIAR, categorias: lista }) {
   const categorias = {};
   const todos = new Set();
-  for (const categoria of CATEGORIAS) {
+  for (const categoria of idsDe(lista)) {
     const resposta = normalizar(jev?.[categoria]);
     const motivos = new Set();
     if (autor?.[categoria] !== "nao") motivos.add("autor");
@@ -270,10 +302,10 @@ function motivosDe(entrada, categoria) {
 // O veredito só cresce (CA9): motivos = união da rodada anterior com a atual. `novos` lista só os pares
 // `autor` e `jev-sim` que aparecem agora e não estavam antes — é o que obriga o revisor a rodar de novo;
 // `jev-indisponivel` e `confianca-baixa` oscilam com a rede e não valem isso.
-export function unir(anterior, atual) {
+export function unir(anterior, atual, categorias) {
   const uniao = {};
   const novos = [];
-  for (const categoria of CATEGORIAS) {
+  for (const categoria of idsDe(categorias)) {
     const antes = new Set(motivosDe(anterior, categoria));
     const agora = new Set(motivosDe(atual, categoria));
     uniao[categoria] = emOrdem(new Set([...antes, ...agora]));
@@ -285,12 +317,14 @@ export function unir(anterior, atual) {
 }
 
 // A linha que a sessão copia verbatim: assim ela não compõe o texto do motivo (CA2).
-export function montarLinha(motivosPorCategoria) {
+export function montarLinha(motivosPorCategoria, categorias) {
+  const todas = idsDe(categorias);
+  const todasRotulo = todas.length > 10 ? `todas as ${todas.length}` : todas.length === 1 ? todas[0] : `as ${EXTENSO[todas.length]}`;
   const partes = [];
   for (const motivo of MOTIVOS) {
-    const afetadas = CATEGORIAS.filter((c) => motivosDe(motivosPorCategoria, c).includes(motivo));
+    const afetadas = todas.filter((c) => motivosDe(motivosPorCategoria, c).includes(motivo));
     if (afetadas.length === 0) continue;
-    const onde = afetadas.length === CATEGORIAS.length ? "as quatro" : afetadas.join(", ");
+    const onde = afetadas.length === todas.length ? todasRotulo : afetadas.join(", ");
     partes.push(`${ROTULOS[motivo]} (${onde})`);
   }
   return partes.length === 0 ? "Spec sensível: não" : `Spec sensível: sim — ${partes.join("; ")}`;
@@ -305,6 +339,26 @@ class ErroDeUso extends Error {}
 
 const MENSAGEM_REGISTRO_ILEGIVEL =
   "sensibilidade.json ilegível — não apague nem edite à mão; mostre ao humano";
+
+// As categorias que um registro já nomeia: as chaves de `uniao`, as `politica.categorias` de qualquer
+// rodada e as chaves de `categorias` de cada rodada sem `politica` (o formato de antes da F2). Na ordem
+// das chaves de `uniao`, e as que só uma rodada nomeia depois. Nunca lança; `lerRegistro` valida.
+function categoriasDoRegistro(registro) {
+  const nomes = new Set(Object.keys(registro?.uniao ?? {}));
+  for (const rodada of Array.isArray(registro?.rodadas) ? registro.rodadas : []) {
+    for (const c of nomesDaRodada(rodada)) nomes.add(c);
+  }
+  return [...nomes];
+}
+
+function nomesDaRodada(rodada) {
+  const lista = rodada?.politica?.categorias;
+  if (Array.isArray(lista)) return lista.filter((c) => typeof c === "string");
+  if (rodada?.politica === undefined && rodada?.categorias !== null && typeof rodada?.categorias === "object") {
+    return Object.keys(rodada.categorias);
+  }
+  return [];
+}
 
 // Lê o registro ao lado do spec.md. Ausente → sem rodadas anteriores. Presente mas fora da forma →
 // erro: apagar ou ignorar um registro quebrado devolveria à spec a chance de "voltar a não sensível".
@@ -326,14 +380,22 @@ function lerRegistro(caminho) {
   if (!Array.isArray(registro?.rodadas) || uniao === null || typeof uniao !== "object" || Array.isArray(uniao)) {
     throw new ErroDeUso(MENSAGEM_REGISTRO_ILEGIVEL);
   }
-  // Cada uma das quatro tem de ser um array só de motivos conhecidos: uma entrada que `motivosDe`
+  // Cada valor da união tem de ser um array só de motivos conhecidos: uma entrada que `motivosDe`
   // descartaria em silêncio (uma string, um motivo desconhecido) apagaria o que ela guardava e
   // deixaria a spec voltar a "não sensível" (achado 5 do G4 da PR #53).
-  for (const categoria of CATEGORIAS) {
-    const lista = uniao[categoria];
+  for (const lista of Object.values(uniao)) {
     if (!Array.isArray(lista) || !lista.every((m) => MOTIVOS.includes(m))) {
       throw new ErroDeUso(MENSAGEM_REGISTRO_ILEGIVEL);
     }
+  }
+  // Toda categoria que uma rodada nomeia (pelas duas formas) tem de estar na união: não há mais lista
+  // fixa, mas uma rodada que cita o que a união esqueceu é registro adulterado.
+  for (const rodada of registro.rodadas) {
+    const formaNova = rodada?.politica;
+    if (formaNova !== undefined && (formaNova === null || !Array.isArray(formaNova.categorias) || !formaNova.categorias.every((c) => typeof c === "string"))) {
+      throw new ErroDeUso(MENSAGEM_REGISTRO_ILEGIVEL);
+    }
+    if (!nomesDaRodada(rodada).every((c) => Object.hasOwn(uniao, c))) throw new ErroDeUso(MENSAGEM_REGISTRO_ILEGIVEL);
   }
   return registro;
 }
@@ -350,14 +412,15 @@ function gravarRegistro(caminho, registro) {
   }
 }
 
-// `--spec <caminho> --autor cat=sim|nao,...`: exatamente um de cada, nada além disso.
-export function lerArgumentos(argv) {
+// `--spec <caminho> --autor cat=sim|nao,...`: exatamente um de cada, com exatamente as categorias efetivas.
+export function lerArgumentos(argv, categorias) {
+  const ids = idsDe(categorias);
   let spec;
   let autorBruto;
   for (let i = 0; i < argv.length; i++) {
     const nome = argv[i];
     if (nome !== "--spec" && nome !== "--autor") {
-      throw new ErroDeUso(`argumento inesperado: ${nome}. Uso: --spec <spec.md> --autor ${CATEGORIAS.map((c) => `${c}=<sim|nao>`).join(",")}`);
+      throw new ErroDeUso(`argumento inesperado: ${nome}. Uso: --spec <spec.md> --autor ${ids.map((c) => `${c}=<sim|nao>`).join(",")}`);
     }
     const valor = argv[++i];
     if (valor === undefined || valor.startsWith("--")) throw new ErroDeUso(`${nome} precisa de um valor`);
@@ -370,21 +433,31 @@ export function lerArgumentos(argv) {
     }
   }
   if (spec === undefined) throw new ErroDeUso("falta --spec <caminho do spec.md>");
-  if (autorBruto === undefined) throw new ErroDeUso("falta --autor com as quatro categorias");
+  if (autorBruto === undefined) throw new ErroDeUso(`falta --autor com as categorias: ${ids.join(", ")}`);
 
   const autor = {};
   for (const par of autorBruto.split(",")) {
     const [categoria, valor, ...sobra] = par.split("=");
-    if (!CATEGORIAS.includes(categoria)) throw new ErroDeUso(`categoria desconhecida em --autor: "${categoria}"`);
+    if (!ids.includes(categoria)) throw new ErroDeUso(`categoria desconhecida em --autor: "${categoria}"`);
     if (categoria in autor) throw new ErroDeUso(`categoria repetida em --autor: ${categoria}`);
     if (sobra.length > 0 || (valor !== "sim" && valor !== "nao")) {
       throw new ErroDeUso(`valor de ${categoria} em --autor deve ser sim ou nao`);
     }
     autor[categoria] = valor;
   }
-  const faltando = CATEGORIAS.filter((c) => !(c in autor));
+  const faltando = ids.filter((c) => !(c in autor));
   if (faltando.length > 0) throw new ErroDeUso(`--autor sem: ${faltando.join(", ")}`);
   return { spec, autor };
+}
+
+// O valor que segue `--spec` em `argv`, só para achar a spec antes de saber as categorias (a política
+// depende do diretório dela). A validação de verdade é de `lerArgumentos`.
+function especDe(argv) {
+  const i = argv.indexOf("--spec");
+  if (i === -1) throw new ErroDeUso("falta --spec <caminho do spec.md>");
+  const valor = argv[i + 1];
+  if (valor === undefined || valor.startsWith("--")) throw new ErroDeUso("--spec precisa de um valor");
+  return valor;
 }
 
 // O caminho feliz, na ordem da spec: lê e resume o spec.md, lê e valida o registro, classifica, decide,
@@ -392,9 +465,10 @@ export function lerArgumentos(argv) {
 // classificar: um registro que barraria a rodada tem de barrá-la antes de a spec sair da máquina
 // (achado 9 do G4 da PR #53).
 async function executar(argv) {
-  const { spec, autor } = lerArgumentos(argv);
-  const caminhoSpec = resolve(spec);
+  const caminhoSpec = resolve(especDe(argv));
   if (basename(caminhoSpec) !== "spec.md") throw new ErroDeUso("--spec deve apontar para um arquivo chamado spec.md");
+  const politica = politicaDaSpec(caminhoSpec);
+  const { autor } = lerArgumentos(argv, politica.categorias);
   let bytesDoSpec;
   try {
     bytesDoSpec = readFileSync(caminhoSpec);
@@ -409,30 +483,36 @@ async function executar(argv) {
   const registro = lerRegistro(caminhoRegistro);
 
   const optIn = optInLigado(claudeHomePadrao());
-  const { jev, cliente } = await classificar({ texto, optIn });
-  const rodada = decidir({ autor, jev });
+  const { jev, cliente } = await classificar({ texto, optIn, categorias: politica.categorias });
+  const rodada = decidir({ autor, jev, categorias: politica.categorias });
 
-  const { uniao, novos } = unir(registro.uniao, rodada.categorias);
+  // Categorias de saída: as do registro, na ordem das chaves de `uniao`, e as efetivas que ainda não
+  // estão lá, na ordem efetiva. Categoria que uma rodada antiga nomeou nunca sai.
+  const efetivas = idsDe(politica.categorias);
+  const doRegistro = categoriasDoRegistro(registro);
+  const deSaida = [...doRegistro, ...efetivas.filter((c) => !doRegistro.includes(c))];
+  const { uniao, novos } = unir(registro.uniao, rodada.categorias, deSaida);
   registro.rodadas.push({
     data: new Date().toISOString(),
     sha256,
     autor,
     cliente: cliente === null ? null : CLIENTE_NO_REGISTRO,
+    politica: { preset: politica.id.preset, pack: politica.id.pack, categorias: efetivas },
     // O que fica no registro é só o veredito da rodada e os motivos fixos do Jev, nunca texto da spec.
     categorias: Object.fromEntries(
-      CATEGORIAS.map((c) => [c, { motivos: rodada.categorias[c].motivos, jev: rodada.categorias[c].jev }]),
+      efetivas.map((c) => [c, { motivos: rodada.categorias[c].motivos, jev: rodada.categorias[c].jev }]),
     ),
   });
   registro.uniao = uniao;
   gravarRegistro(caminhoRegistro, registro);
 
   // `sensivel`, `motivos` e `categorias[c].motivos` são os da união; o da rodada ficou no registro.
-  const motivos = MOTIVOS.filter((m) => CATEGORIAS.some((c) => uniao[c].includes(m)));
+  const motivos = MOTIVOS.filter((m) => deSaida.some((c) => uniao[c].includes(m)));
   return {
     sensivel: motivos.length > 0,
     motivos,
     novos,
-    linha: montarLinha(uniao),
+    linha: montarLinha(uniao, deSaida),
     spec: caminhoSpec,
     bytes: bytesDoSpec.length,
     sha256,
@@ -440,7 +520,7 @@ async function executar(argv) {
     optIn,
     limiar: LIMIAR,
     categorias: Object.fromEntries(
-      CATEGORIAS.map((c) => [c, { autor: autor[c], jev: rodada.categorias[c].jev, motivos: uniao[c] }]),
+      deSaida.map((c) => [c, { autor: autor[c] ?? null, jev: rodada.categorias[c]?.jev ?? null, motivos: uniao[c] }]),
     ),
   };
 }
@@ -468,7 +548,8 @@ function lerArgumentosConsulta(argv) {
 }
 
 // Só lê o registro ao lado da spec e compara. `sensivel: false` exige as três coisas juntas: registro
-// legível, última rodada com o sha256 do spec.md de agora, e a união vazia nas quatro categorias. Tudo
+// legível, última rodada com o sha256 do spec.md de agora, e a união vazia em todas as categorias do
+// registro (não lê a política, nem carrega o resolvedor: o `merge-dev.mjs` só lê). Tudo
 // o mais é `true` com o motivo; nada aqui dispensa uma spec. Único erro (código 2): argumento.
 function consultar(argv) {
   const { spec } = lerArgumentosConsulta(argv);
@@ -493,16 +574,51 @@ function consultar(argv) {
   const ultima = registro.rodadas.at(-1);
   if (ultima === undefined) return sensivel("sem registro");
   if (ultima?.sha256 !== sha256) return sensivel("spec mudou depois da classificação");
-  const afetadas = CATEGORIAS.filter((c) => registro.uniao[c].length > 0);
-  if (afetadas.length > 0) return sensivel(`união não vazia: ${afetadas.join(", ")}`, montarLinha(registro.uniao));
-  return { sensivel: false, motivo: "classificada sem motivo", linha: montarLinha(registro.uniao) };
+  const doRegistro = categoriasDoRegistro(registro);
+  const afetadas = doRegistro.filter((c) => registro.uniao[c].length > 0);
+  if (afetadas.length > 0) return sensivel(`união não vazia: ${afetadas.join(", ")}`, montarLinha(registro.uniao, doRegistro));
+  return { sensivel: false, motivo: "classificada sem motivo", linha: montarLinha(registro.uniao, doRegistro) };
+}
+
+// `--categorias --spec <caminho>`: só esses dois, em qualquer ordem, sem repetição. Imprime as categorias
+// efetivas do workspace da spec, para a skill montar o `--autor` sem lista fixa.
+function categoriasEfetivas(argv) {
+  let spec;
+  let pedido = false;
+  for (let i = 0; i < argv.length; i++) {
+    const nome = argv[i];
+    if (nome === "--categorias") {
+      if (pedido) throw new ErroDeUso("--categorias repetido");
+      pedido = true;
+    } else if (nome === "--spec") {
+      const valor = argv[++i];
+      if (valor === undefined || valor.startsWith("--")) throw new ErroDeUso("--spec precisa de um valor");
+      if (spec !== undefined) throw new ErroDeUso("--spec repetido");
+      spec = valor;
+    } else {
+      throw new ErroDeUso(`argumento inesperado: ${nome}. Uso: --categorias --spec <spec.md>`);
+    }
+  }
+  if (spec === undefined) throw new ErroDeUso("falta --spec <caminho do spec.md>");
+  const caminhoSpec = resolve(spec);
+  if (basename(caminhoSpec) !== "spec.md") throw new ErroDeUso("--spec deve apontar para um arquivo chamado spec.md");
+  const politica = politicaDaSpec(caminhoSpec);
+  return {
+    categorias: politica.categorias.map((c) => c.id),
+    rotulos: Object.fromEntries(politica.categorias.map((c) => [c.id, c.rotulo])),
+    politica: politica.id,
+  };
 }
 
 async function main() {
   let saida;
   try {
     const argv = process.argv.slice(2);
-    saida = argv.includes("--consultar") ? consultar(argv) : await executar(argv);
+    saida = argv.includes("--consultar")
+      ? consultar(argv)
+      : argv.includes("--categorias")
+        ? categoriasEfetivas(argv)
+        : await executar(argv);
   } catch (erro) {
     if (!(erro instanceof ErroDeUso)) throw erro; // falha do script: exceção não tratada, código 1
     process.stderr.write(`sensivel.mjs: ${erro.message}\n`, () => process.exit(2));
