@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `scripts/classificar-parada.mjs`, `scripts/classificar-parada-teste.mjs`
