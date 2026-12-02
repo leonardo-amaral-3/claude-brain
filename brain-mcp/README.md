@@ -212,6 +212,32 @@ depois a worktree git onde o eval roda, e por último a linha `worktree=` do
 Código `2` não diz que o ranking piorou, diz que a medição não aconteceu. **Não é licença para
 seguir.**
 
+**Dois modos a mais, para quando o base não é um ref do git.**
+
+- `node scripts/eval.mjs --base-artefato <pasta> [--head-artefato <pasta>] [--config-base <json>] [--config-head <json>]`
+  compara dois **artefatos** (pasta com `package.json` e `dist/index.js`) contra o mesmo snapshot, com
+  os mesmos códigos `0/1/2`. Não usa git: cada servidor sobe com a pasta do artefato como `cwd` e com a
+  config do seu lado (padrão: `BRAIN_CONFIG`). O head padrão é o `dist/` desta instalação. Exclui
+  `--base` e `--repo`, e as guardas de branch e de `dist/` velho só valem no modo `--base`.
+  `node scripts/artefato.mjs --ref <ref> --repo <checkout> --node-modules <dir> --saida <dir>` monta o
+  artefato de um ref: extrai a pasta do pacote (`packages/brain-mcp` ou `brain-mcp`), copia o
+  `node_modules` dado (não roda `npm ci`), compila com o `tsc` dele e grava `ARTEFATO.txt` com ref, sha e
+  data. Recusa uma `--saida` que não esteja vazia (código `2`).
+- `npm run eval:exemplo [-- <argumentos do eval>]` indexa o workspace fictício `examples/loja-exemplo`
+  num banco temporário e mede o `scripts/golden-exemplo.json` (25 casos, 2 negativos). Depois sobe o
+  servidor e confere que a pergunta-demo ("por que o cancelamento de um pedido exige revisão?") traz a
+  decisão esperada no **rank 1**. Sai `0` só com as duas coisas; demo fora do rank 1 sai `1`; o código do
+  eval vale quando não é `0`. O temporário some também em erro. Referência de hoje: **nDCG@5 0.945**
+  (`hit@1` 21/23, `hit@5` 22/23, negativos vazios 2/2).
+
+**O papel de cada golden.** O `golden-exemplo.json` é **exemplo**: roda em qualquer máquina, sem dado
+de ninguém, e mostra o formato de um caso e o que o portão mede. O `golden.json` do consumidor, apontado
+por `BRAIN_GOLDEN`, é o **portão de regressão dele**: casos colhidos do uso real do próprio índice. Um
+não substitui o outro. Os dois smokes seguem a mesma divisão: `BRAIN_SMOKE_CASOS=<json>` troca as
+consultas fixas do `npm run smoke` (`busca`, `buscaCodigo`, `buscaGithub`, `vizinhanca`,
+`buscaNatural`) e o mínimo de features (`minFeatures`); chave ausente no arquivo mantém o literal, e sem
+a variável o smoke é o de sempre. O exemplo traz o seu `examples/loja-exemplo/smoke-casos.json`.
+
 Rode de onde o modelo de embeddings está em cache, com `BRAIN_DB` e `BRAIN_CONFIG` apontando para o
 seu índice. Sem o cache, o aquecimento tenta baixar ~465 MB, estoura o teto e toda rodada sai com `2`.
 
@@ -274,7 +300,9 @@ npm run index              # varredura incremental + estatísticas
 npm run index:full         # reindexação do zero (APAGA os embeddings — precisa rodar embed depois)
 npm run embed              # gera embeddings dos chunks que ainda não têm (retomável)
 npm run grafo              # reconstrói o grafo de entidades
-npm run eval               # golden set: nDCG@5 sobre snapshot (--base <ref> é o portão)
+npm run eval               # golden set: nDCG@5 sobre snapshot (--base <ref> ou --base-artefato <pasta> é o portão)
+npm run eval:exemplo       # mede o golden público no workspace fictício examples/loja-exemplo
+npm run artefato -- --ref <ref> --repo <checkout> --node-modules <dir> --saida <dir>   # monta o artefato de um ref
 npm run colher             # recolhe o golden set da tabela uso, preservando os casos manuais
 npm run contradicao -- --enviar   # critério 4 do #46: mede a marca do Jev em substituições conhecidas (manda fatos à TypeSafe AI)
 npm run uso                # quantas vezes o Claude chamou cada tool
