@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `skills/gm-triage/SKILL.md`, `skills/gm-card/SKILL.md`

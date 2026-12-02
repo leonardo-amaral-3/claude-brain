@@ -76,10 +76,12 @@ Decide **before** writing anything:
 
 | O que chegou | Destino |
 |---|---|
-| Pergunta cuja resposta encerra o assunto | responde; se exigir código, `/gm-explore`. Card ❓ Dúvida só se a resposta precisar virar conhecimento consultável do time |
+| Pergunta cuja resposta encerra o assunto | responde; se exigir código, a `esteira` explora pelo cérebro (`passo:especificar`). Card ❓ Dúvida só se a resposta precisar virar conhecimento consultável do time |
 | Incidente de infra (AWS fora, certificado, fila entupida) | roteia para quem opera. Card só para a **causa estrutural**, depois de estabilizado |
 | Pedido de operação (rodar script, consultar banco, reprocessar) | trabalho operacional, fora da esteira — faz e reporta, sem card |
 | Sistema faz o errado · falta capacidade · custo de mudar subiu | **demanda** → segue |
+| **Achado de um dev agêntico**: bug pré-existente, débito vizinho ou dependência que a task não previa, visto fora do escopo da task em curso | **demanda** → segue, com a origem «achado durante a task N do card #n» e a evidência `arquivo:linha` que o dev já tem na mão. Nasce em 📥 Triagem como qualquer outra; o dev **não** corrige na task |
+| **Post-mortem de um hotfix** (modo S1 do `gm-release`) | **demanda** → segue, Tipo 🧰 Débito técnico, com `## Incidente`, `## Qual gate deveria ter pego isso?` e `## Ajuste proposto no gate` — o alvo é o gate, nunca a pessoa |
 
 Ambiguous — it fits two rows, or none of them cleanly — → one `AskUserQuestion` call before
 anything is written; header `Destino`, question and options in pt-BR:
@@ -103,7 +105,7 @@ in the transcript and not only in the tool's answer.
 
 A report that carries more than one point (several defects, a test run with a list, several asks in one message) is decided **before** dedup:
 
-- **One scope** — the points share the objective in one sentence (same flow, screen or feature) and are validated together → **one** card with the label `épico` and a `## Pontos` list in the body: one line per point, in the reporter's words, with its evidence. The phases are cut by `/gm-spec`, which owns slicing.
+- **One scope** — the points share the objective in one sentence (same flow, screen or feature) and are validated together → **one** card with the label `épico` and a `## Pontos` list in the body: one line per point, in the reporter's words, with its evidence. The phases are cut by the `esteira` (`passo:especificar`), which owns slicing.
 - **Separate card** only for a point that is independent for real: another flow or module, another severity (an S1 among improvements leaves alone, by the hotfix track), another requester with another deadline.
 - **In doubt, one card**: merging cards later costs more than splitting a phase.
 
@@ -112,11 +114,11 @@ With a human, the full list of points goes in the message and one `AskUserQuesti
 > O relato traz <N> pontos: <lista curta>. Abrir um card por ponto espalha um objetivo só pelo
 > board, e alguém precisa reuni-los depois.
 >
-> - **Um card épico** — nasce um card com `## Pontos`; o `/gm-spec` corta as fases depois.
+> - **Um card épico** — nasce um card com `## Pontos`; a `esteira` corta as fases depois (`passo:especificar`).
 > - **Cards separados** — cada ponto é independente de verdade (outro fluxo, outra severidade ou
 >   outro solicitante) e nasce sozinho.
 
-Then dedup (Step 2) runs once per card that will be born. The épico's Severidade is the highest among its points. The label may not exist in the repo yet: `gh label list --repo <owner>/<repo> --search épico` empty → `gh label create épico --repo <owner>/<repo> --description "Um escopo com vários pontos; as fases nascem no /gm-spec"`. Publish (Step 5) passes `--label épico`.
+Then dedup (Step 2) runs once per card that will be born. The épico's Severidade is the highest among its points. The label may not exist in the repo yet: `gh label list --repo <owner>/<repo> --search épico` empty → `gh label create épico --repo <owner>/<repo> --description "Um escopo com vários pontos; as fases nascem na esteira"`. Publish (Step 5) passes `--label épico`.
 
 ## Step 2 — Deduplicate
 
@@ -204,7 +206,7 @@ Title: short, imperative, in the user's vocabulary (someone searching for the du
 [quem pediu · canal · data]
 ```
 
-Keep it under ~20 lines. Diagnosis, direction, acceptance criteria and technical design **do not** belong here — the first two go to `gm-card`, the last to `gm-spec`.
+Keep it under ~20 lines. Diagnosis, direction, acceptance criteria and technical design **do not** belong here — the first two go to `gm-card`, the last to the `esteira` (`passo:especificar`).
 
 ## Step 4b — Sugestão do Jev (só quando o Jev do brain está ligado)
 
@@ -270,9 +272,9 @@ S1 → also set Rota=Hotfix (`<opt:Rota=Hotfix>`). Missing `project` scope → `
 
 Issue URL, the classification with its justification in one line, and exactly **one** follow-up:
 
-- **S1** → "isso é S1: `/gm-hotfix #<n>` agora — máximo 1 hotfix no sistema por vez."
-- **❓ Dúvida** → "`/gm-explore #<n>` responde e fecha o card como conhecimento."
-- **Everything else** → "dentro do SLA de 2 dias, qualificar com `/gm-card #<n>` (é lá que nascem os critérios de aceite)."
+- **S1** → "isso é S1: o modo S1 do `gm-release` (manual, do humano) agora — máximo 1 hotfix no sistema por vez."
+- **❓ Dúvida** → "a `esteira` responde pelo cérebro e fecha o card como conhecimento."
+- **Everything else** → "dentro do SLA de 2 dias, qualificar com `gm-card #<n>` (é lá que nascem os critérios de aceite)."
 
 Nothing stays in 📥 Triagem longer than the SLA. A card parked there without a decision is exactly the demand-rot the station exists to prevent.
 
