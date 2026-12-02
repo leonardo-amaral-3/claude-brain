@@ -563,6 +563,9 @@ const hookDeReferencia = join(pastaTemporaria, "referencia", "brain-contexto.js"
   mkdirSync(join(pastaTemporaria, "referencia"));
   writeFileSync(hookDeReferencia, hook);
   writeFileSync(join(pastaTemporaria, "referencia", "brain-config.js"), config);
+  // O resolvedor, quando a ref o tem (origin/dev ainda não: a fachada cai no `legado`).
+  const resolvedor = doGit("config-efetiva.cjs");
+  if (resolvedor !== null) writeFileSync(join(pastaTemporaria, "referencia", "config-efetiva.cjs"), resolvedor);
 }
 
 const PROMPT_DE_PROVA = "como o hook de contexto filtra os trechos que injeta";
