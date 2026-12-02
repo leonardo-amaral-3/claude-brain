@@ -6,10 +6,13 @@
 # Sem dependência instalada e sem suíte. Token só de leitura. Este arquivo não liga proteção de branch nem
 # muda configuração do repo: tornar o check `portao` obrigatório na `dev` é decisão de quem administra o repo.
 #
-# O script roda da BASE (a `dev`), não da PR: uma PR que mexe em `portao-pr.mjs`, em `lib/` ou neste arquivo
-# não muda o juiz que a julga. A PR entra só como dado (o git, para ancestralidade e diff). Enquanto a base
-# ainda não tem o script (a PR que o traz), o check avisa e não julga: esse buraco fecha com o merge dela.
-# Quem altera este arquivo numa PR muda o workflow que roda nela; isso só se fecha com a revisão dessa PR.
+# O script roda da BASE (a `dev`, na raiz do workspace), não da PR: uma PR que mexe em `portao-pr.mjs` ou em
+# `lib/` não muda o juiz que a julga. A PR entra só como dado, em `pr/` (o git, para ancestralidade e diff), e
+# nunca divide caminho com o juiz. Enquanto a base ainda não tem o script (a PR que o traz), o check avisa e
+# não julga: esse buraco fecha com o merge dela.
+# Limite: com `pull_request`, roda a versão DESTE arquivo que está na PR, e uma PR pode também criar outro
+# workflow com um job `portao`. Fechar isso é da configuração do repo (check obrigatório preso à fonte, ou
+# workflow obrigatório por ruleset), não deste arquivo: card #135.
 #
 # O evento `pull_request` não dispara quando só um comentário chega. Depois de publicar os `gm:parecer` e o
 # `gm:g4`, quem os publica reexecuta o check (`gh run rerun`), ou um push novo o refaz.
@@ -30,23 +33,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Checkout da PR (só dado), com histórico
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
       - name: Checkout da base (o juiz)
         uses: actions/checkout@v4
         with:
           ref: ${{ github.base_ref }}
-          path: .portao-base
+          persist-credentials: false
+      - name: Checkout da PR (só dado), com histórico
+        uses: actions/checkout@v4
+        with:
+          path: pr
+          fetch-depth: 0
           persist-credentials: false
       - name: Base sem o portão (transição)
-        if: hashFiles('.portao-base/skills/_esteira/portao-pr.mjs') == ''
+        if: hashFiles('skills/_esteira/portao-pr.mjs') == ''
         run: echo "::warning::a base ainda não tem skills/_esteira/portao-pr.mjs; o check não julga esta PR"
       - name: Portão de achados
-        if: hashFiles('.portao-base/skills/_esteira/portao-pr.mjs') != ''
-        run: node .portao-base/skills/_esteira/portao-pr.mjs --so-comentarios --repo "$GITHUB_REPOSITORY" --base "$BASE_REF" --pr "$PR_NUMBER" --cwd "$GITHUB_WORKSPACE"
+        if: hashFiles('skills/_esteira/portao-pr.mjs') != ''
+        run: node skills/_esteira/portao-pr.mjs --so-comentarios --repo "$GITHUB_REPOSITORY" --base "$BASE_REF" --pr "$PR_NUMBER" --cwd "$GITHUB_WORKSPACE/pr"
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}

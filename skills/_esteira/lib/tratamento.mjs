@@ -83,7 +83,8 @@ function escapar(texto) {
  *   - `ehAncestralDoHead(sha)`  → o sha está no histórico do head da PR;
  *   - `estaNaBase(sha)`         → o sha já estava na `dev` antes da PR;
  *   - `card(n)`                 → `{estado: "OPEN"|…, citaPr: boolean}` ou `null` se não existe;
- *   - `cardDaPr` (opcional)     → o número do card da própria PR (`Card: #n`): ele não adia nada;
+ *   - `cardDaPr`                → o número do card da própria PR (`Card: #n`), que não adia nada; `null` se
+ *                                 não se sabe (então `card #n` é recusado); ausente = não se aplica;
  *   - `parecer(idParecer)`      → o JSON do parecer v1, ou `null`.
  */
 export function avaliarAchado(achado, linha, ctx) {
@@ -115,7 +116,10 @@ export function avaliarAchado(achado, linha, ctx) {
 
   m = linha.match(/^card\s+#(\d+)\b/i);
   if (m) {
-    if (ctx.cardDaPr != null && Number(m[1]) === Number(ctx.cardDaPr)) return recusa(`card #${m[1]} é o card da própria PR: não adia nada`);
+    // `cardDaPr === null`: quem chama não achou o card da PR (sem `Card: #n` na primeira linha, nem `--card`):
+    // sem ele não há como saber se o card é o da própria PR, e a recusa fecha. `undefined` = não se aplica.
+    if (ctx.cardDaPr === null) return recusa(`card #${m[1]}: o card da PR não é conhecido (\`Card: #n\` na primeira linha do corpo, ou --card)`);
+    if (ctx.cardDaPr !== undefined && Number(m[1]) === Number(ctx.cardDaPr)) return recusa(`card #${m[1]} é o card da própria PR: não adia nada`);
     const card = ctx.card(Number(m[1]));
     if (!card) return recusa(`card #${m[1]} não existe`);
     if (card.estado !== "OPEN") return recusa(`card #${m[1]} não está aberto (${card.estado})`);

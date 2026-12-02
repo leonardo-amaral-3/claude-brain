@@ -134,15 +134,26 @@ function rodar(a) {
   const head = pr?.headRefOid ?? a.head ?? headDoCwd(a.cwd);
 
   // Pareceres: do disco (antes da PR) ou dos comentários (CI). O `--publicar` lê os dois.
-  // A pasta de pareceres é do `<git-common-dir>`, comum a todas as worktrees: só contam os que revisaram este
-  // head ou um ancestral dele. Os de outro card não podem tirar este da transição nem entrar na rodada; um
-  // local ilegível vira nota (não tem head confiável para decidir de quem é).
+  // A pasta de pareceres é do `<git-common-dir>`, comum a todas as worktrees e a todos os cards que já passaram
+  // por ela. Uma rodada local só conta se algum `head_revisado` dela está no intervalo `origin/<base>..head`:
+  // é o head ou um ancestral dele E ainda não está na base. Fica fora a rodada de outro card em voo (fora do
+  // histórico), a de card já mesclado (o head dela está na base) e a de spec e plano (sem head). Um parecer de
+  // head `null` (o que falhou) entra só junto com uma rodada que passou. Local ilegível vira nota.
   const doDisco = [];
   if (a.modo !== "so-comentarios") {
+    const porRodada = new Map();
     for (const l of lerPareceresLocais({ dir: git.dirDePareceres() })) {
       if (l.parecer === null) notas.push(`parecer local ilegível, ignorado (${l.origem}): ${l.erros.join("; ")}`);
-      else if (l.parecer.head_revisado === null || l.parecer.head_revisado === head || git.ehAncestral(l.parecer.head_revisado, head)) doDisco.push(l);
+      else porRodada.set(l.parecer.rodada, [...(porRodada.get(l.parecer.rodada) ?? []), l]);
     }
+    const baseExiste = executar("git", ["rev-parse", "--verify", "--quiet", `origin/${a.base}`], a.cwd).status === 0;
+    const desteIntervalo = (h) => h !== null && (h === head || git.ehAncestral(h, head)) && !(baseExiste && git.ehAncestral(h, `origin/${a.base}`));
+    let fora = 0;
+    for (const ls of porRodada.values()) {
+      if (ls.some((l) => desteIntervalo(l.parecer.head_revisado))) doDisco.push(...ls);
+      else fora++;
+    }
+    if (fora > 0) notas.push(`${fora} rodada(s) local(is) de outro card, já mesclada(s) ou sem head: ignorada(s)`);
   }
   const doPr = lerPareceresDeComentarios({ comentarios, autores });
   if (doPr.ignorados > 0) notas.push(`${doPr.ignorados} gm:parecer de autor não permitido ignorado(s)`);
@@ -156,6 +167,7 @@ function rodar(a) {
   // malformado (ou de terceiro) rebaixaria o portão para o gm:g4.
   const temMarcador = comentarios.some((c) => typeof c?.body === "string" && c.body.includes("<!-- gm:parecer"));
   const semParecer = lidos.length === 0 && !temMarcador;
+  if (lidos.length === 0 && temMarcador) notas.push("a PR saiu da transição só por um marcador gm:parecer, sem parecer válido: se ele é de terceiro, o dono apaga o comentário");
   if (semParecer && a.modo === "so-comentarios") return regraAntiga({ a, comentarios, head, notas, falhas, condicoes, autores });
   if (semParecer && a.modo === "publicar") {
     // Só com o veredito de transição do --local neste head: sem ele, "nada a publicar" não se prova.
@@ -230,9 +242,10 @@ function rodar(a) {
 
   if (a.modo === "local") {
     // O veredito prende o sha E o conteúdo dos pareceres da rodada: o `--publicar` só publica o que foi julgado.
-    gravarVeredito(git, head, { ...saida, pareceres_sha256: rodada.rodada ? impressaoDosPareceres(pareceres, rodada.rodada) : null });
+    // Só o disco: é o que o --local julgou (o --publicar compara com o mesmo recorte).
+    gravarVeredito(git, head, { ...saida, pareceres_sha256: rodada.rodada ? impressaoDosPareceres(doDisco.map((l) => l.parecer), rodada.rodada) : null });
   }
-  if (a.modo === "publicar") return { modo: "publicar", ...publicar({ a, gh, git, ok, saida, rodada, pareceres, comentarios, autores }) };
+  if (a.modo === "publicar") return { modo: "publicar", ...publicar({ a, gh, git, ok, saida, rodada, pareceres, doDisco: doDisco.map((l) => l.parecer), comentarios, autores }) };
   return resultado(a, saida);
 }
 
@@ -304,12 +317,12 @@ function regraAntiga({ a, comentarios, head, notas, falhas, condicoes, autores }
 }
 
 // `--publicar`: o veredito local do head da PR precisa estar verde; publica o que ainda não está na PR.
-function publicar({ a, gh, git, ok, saida, rodada, pareceres, comentarios, autores }) {
+function publicar({ a, gh, git, ok, saida, rodada, pareceres, doDisco, comentarios, autores }) {
   const veredito = lerVeredito(git, saida.head);
   const falhas = [...saida.falhas];
   if (!veredito) falhas.push(`veredito local: nenhum veredito para o head ${saida.head.slice(0, 9)} (rode --local nesse sha)`);
   else if (veredito.head !== saida.head || veredito.ok !== true) falhas.push("veredito local: o do head da PR não está verde");
-  else if (veredito.pareceres_sha256 !== impressaoDosPareceres(pareceres, rodada.rodada)) falhas.push("veredito local: os pareceres da rodada mudaram depois do --local (rode --local de novo)");
+  else if (veredito.pareceres_sha256 !== impressaoDosPareceres(doDisco, rodada.rodada)) falhas.push("veredito local: os pareceres da rodada mudaram depois do --local (rode --local de novo)");
   if (falhas.length > 0 || !ok) return { ...saida, ok: false, falhas, publicados: [] };
 
   const jaPublicados = new Set(lerPareceresDeComentarios({ comentarios, autores }).lidos.map((l) => l.parecer?.id_parecer).filter(Boolean));
