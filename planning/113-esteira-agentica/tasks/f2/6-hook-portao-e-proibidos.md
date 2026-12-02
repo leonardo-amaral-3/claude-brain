@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 3
 Depende de: 4
 Toca: `hooks/portao-pr.js`, `skills/_esteira/lib/proibidos.mjs`, `scripts/portao-hook-teste.mjs`
