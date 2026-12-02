@@ -12,6 +12,8 @@
     "smoke": "node scripts/smoke.mjs",
     "concorrencia": "node scripts/concorrencia.mjs",
     "eval": "node scripts/eval.mjs",
+    "artefato": "node scripts/artefato.mjs",
+    "eval:exemplo": "node scripts/eval-exemplo.mjs",
     "contradicao": "node scripts/contradicao.mjs",
     "colher": "node scripts/colher-golden.mjs",
     "uso": "node scripts/uso.mjs",

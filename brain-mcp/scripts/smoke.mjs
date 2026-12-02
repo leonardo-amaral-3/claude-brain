@@ -1,5 +1,6 @@
 // Smoke test: sobe o servidor por stdio e exercita initialize + tools/list + tools/call.
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { semJev } from "./sem-jev.mjs";
@@ -9,6 +10,25 @@ const limpeza = semJev(root);
 if (limpeza.erro) {
   console.error("FALHOU: " + limpeza.erro);
   process.exit(1);
+}
+// BRAIN_SMOKE_CASOS=<json> troca as consultas fixas e o mínimo de features por um corpus que não é o
+// do mantenedor: {busca, buscaCodigo, buscaGithub, vizinhanca, buscaNatural, minFeatures}. Chave ausente
+// no arquivo = o literal de sempre; sem a variável, o smoke é o de sempre.
+const casos = { ...{
+  busca: "subfaturamento",
+  buscaCodigo: "GUARDA_CHUVA_PERCENTUAIS",
+  buscaGithub: "porta unica designacao",
+  vizinhanca: "1072",
+  buscaNatural: "por que a AIH consolidada aparece duas vezes na tela?",
+  minFeatures: 5,
+} };
+if (process.env.BRAIN_SMOKE_CASOS) {
+  try {
+    Object.assign(casos, JSON.parse(readFileSync(process.env.BRAIN_SMOKE_CASOS, "utf8")));
+  } catch (err) {
+    console.error(`FALHOU: BRAIN_SMOKE_CASOS ilegível em ${process.env.BRAIN_SMOKE_CASOS}: ${err.message}`);
+    process.exit(1);
+  }
 }
 const child = spawn(process.execPath, [join(root, "dist", "index.js")], {
   stdio: ["pipe", "pipe", "inherit"],
@@ -71,12 +91,12 @@ for (const e of expected) if (!names.includes(e)) fail(`tool ausente: ${e}`);
 
 const search = await request("tools/call", {
   name: "search_context",
-  arguments: { query: "subfaturamento", limit: 5 },
+  arguments: { query: casos.busca, limit: 5 },
 });
 const searchText = search.result?.content?.[0]?.text ?? "";
-console.log("\n--- search_context('subfaturamento') ---\n" + searchText.slice(0, 900));
+console.log(`\n--- search_context('${casos.busca}') ---\n` + searchText.slice(0, 900));
 if (search.result?.isError || !searchText || searchText.startsWith("Nenhum resultado")) {
-  fail("search_context sem resultados para 'subfaturamento'");
+  fail(`search_context sem resultados para '${casos.busca}'`);
 }
 
 // O slug sai do próprio índice (card #55): um slug fixo envelhece com o corpus e deixa a base
@@ -128,29 +148,29 @@ const feats = await request("tools/call", { name: "list_features", arguments: {}
 const featsText = feats.result?.content?.[0]?.text ?? "";
 const nFeats = featsText.split("\n").filter((l) => l.startsWith("- ")).length;
 console.log(`\nlist_features OK: ${nFeats} features`);
-if (nFeats < 5) fail("list_features com poucas features");
+if (nFeats < casos.minFeatures) fail("list_features com poucas features");
 
 const code = await request("tools/call", {
   name: "search_context",
-  arguments: { query: "GUARDA_CHUVA_PERCENTUAIS", source: "code", limit: 3 },
+  arguments: { query: casos.buscaCodigo, source: "code", limit: 3 },
 });
 const codeText = code.result?.content?.[0]?.text ?? "";
 console.log("\n--- search_context code ---\n" + codeText.slice(0, 500));
 
 const gh = await request("tools/call", {
   name: "search_context",
-  arguments: { query: "porta unica designacao", source: "github", limit: 3 },
+  arguments: { query: casos.buscaGithub, source: "github", limit: 3 },
 });
 console.log("\n--- search_context github ---\n" + (gh.result?.content?.[0]?.text ?? "").slice(0, 600));
 
-const viz = await request("tools/call", { name: "vizinhanca", arguments: { alvo: "1072" } });
+const viz = await request("tools/call", { name: "vizinhanca", arguments: { alvo: casos.vizinhanca } });
 const vizText = viz.result?.content?.[0]?.text ?? "";
-console.log("\n--- vizinhanca(1072) ---\n" + vizText.slice(0, 900));
-if (!vizText.includes("implementa") && !vizText.includes("toca")) fail("vizinhanca sem arestas para o card 1072");
+console.log(`\n--- vizinhanca(${casos.vizinhanca}) ---\n` + vizText.slice(0, 900));
+if (!vizText.includes("implementa") && !vizText.includes("toca")) fail(`vizinhanca sem arestas para o card ${casos.vizinhanca}`);
 
 const semantica = await request("tools/call", {
   name: "search_context",
-  arguments: { query: "por que a AIH consolidada aparece duas vezes na tela?", limit: 3 },
+  arguments: { query: casos.buscaNatural, limit: 3 },
 });
 const semText = semantica.result?.content?.[0]?.text ?? "";
 console.log("\n--- busca em linguagem natural ---\n" + semText.slice(0, 700));
