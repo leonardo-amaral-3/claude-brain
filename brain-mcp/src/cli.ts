@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { loadConfig, dbPath, packageRoot } from "./config.js";
+import { loadConfig, dbPath, dataDir } from "./config.js";
 import { openDb } from "./db.js";
 import { Indexer } from "./indexer.js";
 import { GithubSyncer } from "./githubSync.js";
@@ -70,7 +70,7 @@ process.on("exit", () => {
 const indexer = new Indexer(db, config);
 
 if (github) {
-  const syncer = new GithubSyncer(config.github, join(packageRoot, "data", "github"), () => {});
+  const syncer = new GithubSyncer(config.github, join(dataDir(config), "github"), () => {});
   console.log("Sincronizando GitHub…");
   const gs = await syncer.syncNow();
   console.log(
@@ -81,7 +81,7 @@ if (github) {
 
 if (git) {
   console.log("Lendo histórico de git…");
-  const gs = sincronizarGit(config.git.repos, join(packageRoot, "data", "git"), {
+  const gs = sincronizarGit(config.git.repos, join(dataDir(config), "git"), {
     desde: config.git.desde,
     maximo: config.git.maximo,
   });
@@ -125,7 +125,7 @@ if (embed) {
 
 if (grafo) {
   const g = new Grafo(db, {
-    dir: join(packageRoot, "data", "git"),
+    dir: join(dataDir(config), "git"),
     repos: config.git.repos.map((r) => r.repo),
   }).reconstruir();
   console.log(`Grafo: ${g.entidades} entidades, ${g.arestas} arestas em ${g.ms} ms
