@@ -139,7 +139,9 @@ export function escolherRodada({ pareceres, papeis, head, ehAncestral, diffVazio
   }
   if (faltando.length > 0) motivos.push(`rodada ${rodada} sem parecer de: ${faltando.join(", ")}`);
   if (falhos.length > 0) motivos.push(`parecer falhou (não vale como sem achados): ${falhos.join(", ")}`);
-  const validos = ps.filter((p) => p.estado === "ok" && papeis.includes(p.papel));
+  // Todo parecer `ok` da rodada traz achados que precisam de tratamento, também o de papel que a config
+  // não exige (um `seguranca` a mais não pode ter o achado ignorado).
+  const validos = ps.filter((p) => p.estado === "ok");
   return {
     ok: motivos.length === 0,
     rodada,

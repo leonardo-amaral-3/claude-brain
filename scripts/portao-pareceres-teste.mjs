@@ -82,7 +82,7 @@ console.log("escolha da rodada");
   const dup = escolher([...completa(R1), ...completa(R1)]);
   afirmar(dup.ok && dup.achados.length === 2, "o mesmo parecer nas duas origens conta uma vez");
   const extra = escolher([...completa(R1), parecer(R1, "seguranca")]);
-  afirmar(extra.ok && extra.achados.length === 2, "parecer de papel fora da etapa não entra nos achados");
+  afirmar(extra.ok && extra.achados.length === 3, "parecer ok de papel a mais não tem o achado ignorado");
 }
 
 console.log("config do portão");
