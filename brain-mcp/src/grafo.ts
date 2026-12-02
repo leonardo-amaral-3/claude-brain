@@ -14,8 +14,9 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { lerCommitsEstruturados } from "./gitSync.js";
+import { chaveCard, chaveCriterio, lerParaGrafo, type Criterio } from "./criterio.js";
 
-export type TipoEntidade = "card" | "pr" | "feature" | "arquivo" | "doc" | "sessao" | "decisao" | "commit";
+export type TipoEntidade = "card" | "pr" | "feature" | "arquivo" | "doc" | "sessao" | "decisao" | "commit" | "criterio";
 export type Relacao = "implementa" | "pertence" | "toca" | "referencia" | "registra" | "decide";
 
 export interface Entidade {
@@ -343,6 +344,11 @@ export class Grafo {
         }
       }
 
+      // ---- passada 5: critérios de aceite (R4). A fonte é a tabela de eventos de `criterio.ts`;
+      // a entidade `criterio:<repo>#<card>/<k>` e a aresta para o card são derivadas dela, então
+      // a reconstrução reconverge e um critério nunca fica órfão.
+      this.derivarCriterios();
+
       // ---- passada 3: commits que citam card viram entidade.
       // Só esses: um commit sem card é história que a busca textual já cobre, e criar
       // entidade para todos inflaria o grafo em ordens de grandeza sem responder nada novo.
@@ -380,6 +386,50 @@ export class Grafo {
   }
 
   // ------------------------------------------------------------ consulta
+
+  /**
+   * Deriva as entidades `criterio` (e a aresta `pertence` para o card) da tabela de eventos. Idempotente
+   * e sem transação própria: `reconstruir` a chama dentro da dele, e `sincronizarCriterios` a embrulha.
+   * O card que ainda não foi indexado ganha uma entidade só com a chave, que a próxima reconstrução
+   * troca pela de verdade.
+   */
+  private derivarCriterios(): number {
+    const db = this.db;
+    const criterios: Criterio[] = lerParaGrafo(db);
+    if (criterios.length === 0) return 0;
+    const upsert = db.prepare(
+      `INSERT INTO entidades (tipo, chave, titulo, repo, status, data, doc_path) VALUES (?, ?, ?, ?, ?, ?, NULL)
+       ON CONFLICT(chave) DO UPDATE SET titulo = excluded.titulo, status = excluded.status, data = excluded.data
+       RETURNING id`
+    );
+    const idCard = db.prepare("SELECT id FROM entidades WHERE chave = ?");
+    const insArest = db.prepare("INSERT OR IGNORE INTO arestas (de, para, rel, origem) VALUES (?, ?, 'pertence', 'criterio')");
+    let n = 0;
+    for (const c of criterios) {
+      const ultimo = c.historico[c.historico.length - 1];
+      const dia = new Date(ultimo?.ts ?? Date.now()).toISOString().slice(0, 10);
+      const idC = (upsert.get("criterio", chaveCriterio(c), `${c.k}. ${c.texto}`.slice(0, 140), c.repo, c.estado, dia) as { id: number }).id;
+      const chave = chaveCard(c);
+      let card = idCard.get(chave) as { id: number } | undefined;
+      if (!card) card = upsert.get("card", chave, null, c.repo, null, null) as { id: number };
+      insArest.run(idC, card.id);
+      n++;
+    }
+    return n;
+  }
+
+  /** Torna visível já, sem esperar a reconstrução, o que a tool `criterio` acabou de gravar. */
+  sincronizarCriterios(): number {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const n = this.derivarCriterios();
+      this.db.exec("COMMIT");
+      return n;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
 
   /**
    * Resolve "214", "#214", "card 214", "loja-api#214", "dono/loja-api#214", "estornoParcial.ts" ou
