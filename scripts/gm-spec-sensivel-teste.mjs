@@ -930,7 +930,7 @@ console.log("strings: deploy nas listas de categorias da Fase 4 e dos docs (CA7)
 {
   const raizRepo = join(aqui, "..");
   const ler = (relativo) => readFileSync(join(raizRepo, relativo), "utf8");
-  const fase4 = ler("skills/gm-spec/SKILL.md");
+  const fase4 = ler("skills/esteira/passos/especificar.md"); // o passo `especificar` herdou a Fase 4 do antigo gm-spec (F4b do #113)
   const doc = ler("docs/esteira-gm.md");
   // O template quebra a linha no meio da lista: normaliza os espaços antes de procurar.
   const template = ler("templates/CLAUDE.example.md").replace(/\s+/g, " ");

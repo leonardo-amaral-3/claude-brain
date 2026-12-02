@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// As condições do merge na dev do /gm-ship (card #81, F3 do épico #78), em script: o que é mecânico
+// As condições do merge na dev do passo `entregar` da esteira (antes /gm-ship; card #81, F3 do épico #78), em script: o que é mecânico
 // fica aqui, testável sem cota e sem a Validação em dev; a skill só decide o que fazer com a `acao`.
 //
 // Só lê: `gh pr view`, `gh pr checks`, `git fetch`, `git merge-base` e `sensivel.mjs --consultar`.
@@ -281,7 +281,7 @@ function ler(argv) {
   return { pode: veredito.pode, head: pr.headRefOid, condicoes: veredito.condicoes, falhas: veredito.falhas, acao: veredito.acao };
 }
 
-// Exportada para o shim do caminho antigo (`skills/gm-ship/merge-dev.mjs`) rodar a mesma CLI.
+// Exportada para quem roda a mesma CLI de dentro de outro script.
 export function main() {
   let saida;
   try {

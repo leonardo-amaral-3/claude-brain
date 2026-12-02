@@ -33,4 +33,4 @@ with the reason and the output that proves it (no human → `PARADA: ambiente �
    declared → nothing to check.
 
 No *Ambiente* item at all → checks 1 and 2 with the defaults, and one line saying the workspace
-declares none. Applies to `gm-correcao` only on the *Corrige* path, the one that needs a checkout.
+declares none. Applies to every step that needs a checkout of the card's branch.

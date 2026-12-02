@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Testa o bloco `## Política do workspace` das seis skills `gm-*` e a saída de `politica --cwd` que elas
+// Testa o bloco `## Política do workspace` das cinco que o levam (três skills `gm-*` e dois passos da
+// `esteira`, que herdaram o bloco do gm-hotfix, do gm-spec e do gm-implement na F4b do #113) e a saída de `politica --cwd` que elas
 // leem (F2 do #100), sem rede, sem `gh` e sem `claude`. Molde: scripts/gm-spec-sensivel-teste.mjs.
 // Uso: node scripts/politica-teste.mjs [--pack <pasta do pack privado> --referencia <pasta congelada>]
 // Sai 0 se tudo passa, 1 se algum caso falha (vermelho: a PR não abre), 2 se o ambiente não deixa medir.
 // Modo privado (só na máquina do mantenedor): confere que nenhum arquivo de `<referencia>/blocos/dados/`
-// aparece mais no texto das seis skills (R2.1) e que a saída de `politica` com o pack privado contém cada
+// aparece mais no texto das cinco (R2.1) e que a saída de `politica` com o pack privado contém cada
 // um deles, ao pé da letra (R2.2). Sem as duas flags, só o modo público, que depende só do repo.
 // Todo caso que chama o CLI exporta `BRAIN_WORKSPACES` para um arquivo temporário: nunca lê a config viva.
 import { spawnSync } from "node:child_process";
@@ -23,12 +24,13 @@ function afirmar(ok, msg) {
   if (!ok) falhas++;
 }
 
-const SEIS = ["gm-triage", "gm-hotfix", "gm-card", "gm-release", "gm-implement", "gm-spec"];
+const SEIS = ["gm-triage", "gm-card", "gm-release", "esteira/passos/especificar.md", "esteira/passos/implementar.md"];
 const CABECALHO = "## Política do workspace";
 // Os nove marcadores do bloco, na forma que as skills escrevem.
 const MARCADORES = ["⟨fluxo crítico⟩", "⟨S1⟩", "⟨critério expedite⟩", "⟨S2⟩", "⟨S3⟩", "⟨janelas⟩", "⟨prazos externos⟩", "⟨evidências⟩", "⟨categorias sensíveis⟩"];
 
-const skill = (nome) => readFileSync(join(raiz, "skills", nome, "SKILL.md"), "utf8");
+// Um nome terminado em `.md` é um passo da `esteira`; o resto é a pasta de uma skill.
+const skill = (nome) => readFileSync(nome.endsWith(".md") ? join(raiz, "skills", nome) : join(raiz, "skills", nome, "SKILL.md"), "utf8");
 const tmp = mkdtempSync(join(tmpdir(), "politica-teste-"));
 process.on("exit", () => rmSync(tmp, { recursive: true, force: true }));
 
@@ -46,7 +48,7 @@ if (!existsSync(resolvedor)) {
   process.exit(2);
 }
 
-console.log("o bloco existe, carimbado, nas seis skills");
+console.log("o bloco existe, carimbado, nas cinco");
 {
   const fonte = readFileSync(join(raiz, "skills", "_comum", "opcionais.md"), "utf8");
   const bloco = fonte.split("\n## ").find((s) => s.startsWith("Política do workspace\n"));
@@ -82,16 +84,16 @@ console.log("as trocas pontuais (R2.1)");
   const triage = skill("gm-triage");
   afirmar(!/\*\*Módulo\*\* — [A-Z]/.test(triage), "gm-triage: sem a lista literal de módulos");
   afirmar(triage.includes("as opções do campo `Módulo` na seção `## Board`"), "gm-triage: manda ler o campo Módulo do `## Board`");
-  for (const nome of ["gm-card", "gm-hotfix", "gm-release", "gm-triage"]) {
+  for (const nome of ["gm-card", "gm-release", "gm-triage"]) {
     const texto = skill(nome);
     afirmar(texto.includes("nao assuma o de outro workspace") && !/nao assuma o da \w/.test(texto), `${nome}: "não assuma o de outro workspace"`);
   }
-  const hotfix = skill("gm-hotfix");
-  afirmar(hotfix.includes("⟨critério expedite⟩") && hotfix.includes("**S1 criterion**"), "gm-hotfix: o critério do trilho é o marcador, sob **S1 criterion**");
-  afirmar(hotfix.includes("block the affected tenant or record"), "gm-hotfix: contenção sem termo de domínio");
-  const spec = skill("gm-spec");
-  afirmar(spec.includes('sensivel.mjs" --categorias --spec <path>'), "gm-spec: o passo 2 pede as categorias ao --categorias");
-  afirmar(skill("gm-implement").includes("**S1 live in production** (⟨S1⟩)"), "gm-implement: o S1 vivo é o marcador");
+  const release = skill("gm-release");
+  afirmar(release.includes("⟨critério expedite⟩") && release.includes("**S1 criterion**"), "gm-release (modo S1): o critério do trilho é o marcador, sob **S1 criterion**");
+  afirmar(release.includes("block the affected tenant or record"), "gm-release (modo S1): contenção sem termo de domínio");
+  const spec = skill("esteira/passos/especificar.md");
+  afirmar(spec.includes('sensivel.mjs" --categorias --spec <path>'), "passo especificar: pede as categorias ao --categorias");
+  afirmar(skill("esteira/passos/implementar.md").includes("**S1 live in production** (⟨S1⟩)"), "passo implementar: o S1 vivo é o marcador");
 }
 
 console.log("politica --cwd com o pack de exemplo é o texto esperado literal");
@@ -160,7 +162,7 @@ if (pack !== undefined) {
   const saida = politica(pack);
   afirmar(saida.status === 0, `politica --cwd com o pack privado sai 0 (saiu ${saida.status})`);
   for (const [arquivo, texto] of Object.entries(textos)) {
-    afirmar(texto !== "" && !todas.includes(texto), `${arquivo}: não aparece mais no texto das seis skills (R2.1)`);
+    afirmar(texto !== "" && !todas.includes(texto), `${arquivo}: não aparece mais no texto das cinco (R2.1)`);
     afirmar(saida.stdout.includes(texto), `${arquivo}: está na saída de politica --cwd com o pack privado (R2.2)`);
   }
 }
