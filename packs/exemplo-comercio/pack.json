@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "exemplo-comercio",
+  "version": "1.0.0",
+  "nome": "Loja de exemplo (fictícia)",
+  "produto": "Loja Exemplo: pedidos, pagamentos e entregas",
+  "glossario": [{ "termo": "estorno", "definicao": "Devolução total ou parcial do valor de um pedido pago." }],
+  "sinonimos": { "pedido": ["ordem", "compra"], "estorno": ["reembolso", "devolucao"] },
+  "exemplos": {
+    "buscaPalavraChave": "estorno parcial",
+    "buscaPergunta": "por que o pedido aparece duas vezes?",
+    "repos": ["loja-api", "loja-web"],
+    "card": "214",
+    "arquivo": "estornoParcial.ts"
+  },
+  "politica": {
+    "fluxoCritico": "a venda",
+    "evidencias": ["nº do pedido", "data e hora", "loja", "print", "trecho do log"],
+    "severidade": {
+      "S1": {
+        "resumo": "venda parada ou dado corrompido em produção",
+        "complemento": "Sem workaround, ou o workaround é reparar dado à mão.",
+        "criterios": [
+          "venda parada — o cliente não consegue fechar nem pagar um pedido",
+          "dado corrompido — o sistema gravou algo errado que exige reparo, e cada minuto aberto amplia o estrago."
+        ]
+      },
+      "S2": { "resumo": "resultado errado ou fluxo travado, **com** workaround praticável." },
+      "S3": { "resumo": "incômodo, cosmético, ou dor sem prazo." }
+    },
+    "janelas": [{ "id": "black-friday", "texto": "Na semana da Black Friday, o que atrapalha o checkout sobe uma faixa e cai de volta depois dela." }],
+    "prazosExternos": ["Black Friday", "contrato"],
+    "categoriasSensiveis": [
+      { "id": "precificacao", "rotulo": "precificação", "pergunta": "A mudança descrita nesta spec altera como um preço, desconto ou frete é calculado?" }
+    ],
+    "ordemCategorias": ["dado", "precificacao", "deploy", "migration"]
+  }
+}
