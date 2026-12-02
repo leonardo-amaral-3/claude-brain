@@ -74,6 +74,10 @@ try {
     ["sudo com flag de valor", "sudo -u alguem gh pr merge 3", "--so-comentarios"],
     ["env com -i", "env -i PATH=/usr/bin gh pr create", "--local"],
     ["-R entre pr e a ação", "gh pr -R o/r merge 3", "--so-comentarios"],
+    ["sudo -E (flag sem valor)", "sudo -E gh pr create --fill", "--local"],
+    ["sudo -n (flag sem valor no sudo)", "sudo -n gh pr merge 3", "--so-comentarios"],
+    ["time -p (flag sem valor)", "time -p gh pr merge 3", "--so-comentarios"],
+    ["nice -n (flag com valor)", "nice -n 5 gh pr merge 3", "--so-comentarios"],
   ]) {
     const x = dispara(comando);
     afirmar(x.chamadas.length === 1 && x.chamadas[0][0] === modo, `${rotulo} → portão ${modo}`);
@@ -87,6 +91,12 @@ try {
     writeFileSync(join(repo, ".git", "esteira", "tratamento.md"), "x");
     x = dispara("gh pr create --base feat/70-outro");
     afirmar(x.chamadas[0].includes("--tratamento") && x.chamadas[0].includes("feat/70-outro"), "create: repassa o tratamento.md do git-common-dir e a base do comando");
+    const cardDe = (y) => { const k = y.chamadas[0]?.indexOf("--card") ?? -1; return k === -1 ? null : y.chamadas[0][k + 1]; };
+    afirmar(cardDe(dispara(`gh pr create --body "**Card:** #42\n\nresto"`)) === "42", "create: --card vem da linha Card: #n do --body");
+    writeFileSync(join(raiz, "corpo.md"), "Card: #43\n\nx\n");
+    afirmar(cardDe(dispara(`gh pr create --body-file ${join(raiz, "corpo.md")}`)) === "43", "create: --card vem do --body-file");
+    afirmar(cardDe(dispara("gh pr create --head feat/9-outra --fill")) === "9", "create: sem Card no corpo, --card vem da branch feat/<n>-");
+    afirmar(cardDe(dispara("gh pr create --head topico --fill")) === null, "create: sem card reconhecível, não inventa --card");
     x = dispara("gh pr merge 12");
     afirmar(JSON.stringify(x.chamadas[0]) === JSON.stringify(["--so-comentarios", "--repo", "o/r", "--base", "dev", "--pr", "12"]), "merge: --so-comentarios com o número da PR");
     x = dispara("gh -R outro/repo pr merge 4");

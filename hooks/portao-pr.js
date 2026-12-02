@@ -62,8 +62,14 @@ function tokenizar(texto) {
 
 const FLAGS_GH_COM_VALOR = new Set(['-R', '--repo', '--hostname']);
 const ENVOLTORIOS = new Set(['sudo', 'command', 'exec', 'time', 'env', 'nohup', 'nice', 'xargs']);
-// Flags de envoltorio que levam valor na palavra seguinte (`sudo -u x gh ...`, `env -u VAR gh ...`).
-const FLAGS_ENVOLTORIO_COM_VALOR = new Set(['-u', '-g', '-h', '-p', '-C', '-S', '-n', '-I', '-L', '-P', '-d', '-s', '-E', '-a']);
+// Flags que levam valor na palavra seguinte, por envoltorio (`sudo -u x gh ...`; mas `sudo -E gh ...` e
+// `time -p gh ...` nao levam): a uniao de todas engoliria o `gh`.
+const FLAGS_ENVOLTORIO_COM_VALOR = {
+  sudo: new Set(['-u', '-g', '-h', '-p', '-C', '-U', '-r', '-t', '-D', '-R', '-T']),
+  env: new Set(['-u', '-C', '-S']),
+  nice: new Set(['-n']),
+  xargs: new Set(['-n', '-I', '-L', '-P', '-d', '-s', '-E', '-a']),
+};
 // Palavras reservadas do shell que podem abrir um segmento: `if x; then gh pr merge 3; fi`.
 const RESERVADAS = new Set(['then', 'do', 'else', 'elif', '!', 'if', 'while', 'until']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash']);
@@ -80,9 +86,11 @@ function acharInvocacoes(comando, cdInicial, profundidade) {
     let i = 0;
     while (i < seg.length) {
       if (RESERVADAS.has(seg[i]) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(seg[i])) { i++; continue; }
-      if (!ENVOLTORIOS.has(path.basename(seg[i]))) break;
+      const envoltorio = path.basename(seg[i]);
+      if (!ENVOLTORIOS.has(envoltorio)) break;
+      const comValor = FLAGS_ENVOLTORIO_COM_VALOR[envoltorio] || new Set();
       i++;
-      while (i < seg.length && seg[i].startsWith('-')) i += FLAGS_ENVOLTORIO_COM_VALOR.has(seg[i]) ? 2 : 1;
+      while (i < seg.length && seg[i].startsWith('-')) i += comValor.has(seg[i]) ? 2 : 1;
     }
     const palavras = seg.slice(i);
     seg = [];
@@ -141,6 +149,24 @@ function caminhoDoPortao() {
   return process.env.BRAIN_PORTAO_PR || path.join(__dirname, '..', 'skills', '_esteira', 'portao-pr.mjs');
 }
 
+// O card da PR que vai nascer: a linha `Card: #n` no topo do `--body`/`--body-file`, senao a branch
+// (`--head` ou a atual) no formato `feat/<n>-...` ou `fix/<n>-...`. Sem card, o portao recusa `card #n`.
+function cardDoCreate(args, cwd) {
+  const doCorpo = (texto) => {
+    const m = String(texto || '').split('\n')[0].match(/^\W*Card:\W*#(\d+)\b/i);
+    return m ? m[1] : null;
+  };
+  const corpo = valorDe(args, '-b', '--body');
+  if (corpo !== null && doCorpo(corpo)) return doCorpo(corpo);
+  const arquivo = valorDe(args, '-F', '--body-file');
+  if (arquivo && arquivo !== '-') {
+    try { const c = doCorpo(fs.readFileSync(path.resolve(cwd, arquivo), 'utf8')); if (c) return c; } catch (_) { /* segue para a branch */ }
+  }
+  const branch = valorDe(args, '-H', '--head') || git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
+  const m = String(branch || '').match(/^(?:[^:]+:)?(?:feat|fix)\/(\d+)-/);
+  return m ? m[1] : null;
+}
+
 // Monta os argumentos do portao para a invocacao, ou null se nao ha como avaliar (entao nao bloqueia).
 function montarArgumentos(inv, cwdBase) {
   const cwd = inv.cd ? path.resolve(cwdBase, inv.cd) : cwdBase;
@@ -150,6 +176,8 @@ function montarArgumentos(inv, cwdBase) {
   if (inv.acao === 'create') {
     const comum = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
     const argumentos = ['--local', '--repo', repo, '--base', base];
+    const card = cardDoCreate(inv.args, cwd);
+    if (card) argumentos.push('--card', card);
     if (comum) {
       for (const [flag, arquivo] of [['--tratamento', 'tratamento.md'], ['--criterios', 'criterios.json']]) {
         const f = path.join(comum, 'esteira', arquivo);

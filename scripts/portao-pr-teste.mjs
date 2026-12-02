@@ -127,6 +127,22 @@ try {
     gravarPareceres("0".repeat(14));
     const outroCard = local();
     afirmar(outroCard.r.status === 0 && outroCard.saida.condicoes.transicao === true, "parecer de outro card (head fora do histórico) no git-common-dir não tira este da transição");
+    gravarPareceres(git(clone, "rev-parse", "origin/dev"));
+    afirmar(local().saida?.condicoes?.transicao === true, "rodada de card já mesclado (head na base) não tira este da transição");
+    rmSync(join(comum, "pareceres"), { recursive: true, force: true });
+    mkdirSync(join(comum, "pareceres", RODADA), { recursive: true });
+    writeFileSync(join(comum, "pareceres", RODADA, "revisor.json"), JSON.stringify({ ...parecer("revisor", null), estado: "falhou", motivo: "caiu" }));
+    afirmar(local().saida?.condicoes?.transicao === true, "rodada só com parecer sem head (falhou, ou de spec) não tira este da transição");
+    // card #n: sem o card da PR conhecido, recusa; com ele, recusa o próprio e aceita outro.
+    gravarPareceres(head);
+    novoEstado({ issues: { 10: { state: "OPEN", author: { login: "dono" }, body: "", comments: [] } } });
+    writeFileSync(tratamentoArq, `${A1}: card #10\n`);
+    const semCard = local(["--tratamento", tratamentoArq]);
+    afirmar(semCard.r.status === 1 && semCard.saida.falhas.some((f) => f.includes("não é conhecido")), "card #n sem o card da PR conhecido (sem --card) → recusa");
+    const proprio = local(["--tratamento", tratamentoArq, "--card", "10"]);
+    afirmar(proprio.r.status === 1 && proprio.saida.falhas.some((f) => f.includes("própria PR")), "card #n igual ao --card → recusa");
+    afirmar(local(["--tratamento", tratamentoArq, "--card", "117"]).r.status === 0, "card #n aberto, outro que não o da PR → vale");
+    novoEstado();
     rmSync(join(comum, "pareceres"), { recursive: true, force: true });
     const nada = local();
     afirmar(nada.r.status === 0 && nada.saida.condicoes.transicao === true, "sem nenhum parecer local: transição, vale a regra antiga");
