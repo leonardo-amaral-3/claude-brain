@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Portão da spec sensível do /gm-spec (card #43).
+// Portão da spec sensível do passo `especificar` da esteira (antes /gm-spec; card #43).
 //
 // Por quê: quem escreve a spec não deve julgar sozinho se o próprio portão se aplica. Aqui a regra é
 // invertida e fail-closed — uma categoria só fica limpa quando o autor disse "nao" E o Jev respondeu
@@ -18,7 +18,7 @@
 //   node sensivel.mjs --consultar --spec <caminho do spec.md>
 //   node sensivel.mjs --categorias --spec <caminho do spec.md>
 // O segundo só lê: responde se a spec, como está agora, já foi classificada e saiu limpa (card #81, F3
-// do #78 — é a condição `sensivel` do merge na dev do /gm-ship). Não chama o Jev, não escreve nada e não
+// do #78 — é a condição `sensivel` do merge na dev do passo `entregar`). Não chama o Jev, não escreve nada e não
 // lê a política: só o registro. O terceiro imprime as categorias efetivas do workspace da spec.
 // Saída: uma linha JSON no stdout, código 0 com qualquer veredito; código 2 é erro de uso ou de
 // ambiente (a mensagem em pt-BR vai ao stderr); qualquer outro código é falha do script.
@@ -208,7 +208,7 @@ function desviarStdoutParaStderr() {
 
 // Faz ao Jev uma pergunta por categoria (a `pergunta` da política) e devolve uma resposta por categoria;
 // nunca lança. Um único temporizador de `orcamentoMs` cobre carregar o cliente e as perguntas (o hook que o #42
-// serve tem teto próprio e o /gm-spec não espera indefinidamente). O `texto` vai inteiro e sem
+// serve tem teto próprio e o passo `especificar` não espera indefinidamente). O `texto` vai inteiro e sem
 // alteração a cada pergunta: truncar calado esconderia justamente o trecho que torna a spec sensível.
 /** @returns {Promise<{jev: Record<string, RespostaJev>, cliente: string|null}>} */
 export async function classificar({ texto, carregar = carregarJev, optIn, orcamentoMs = ORCAMENTO_MS, categorias }) {
@@ -617,7 +617,7 @@ function categoriasEfetivas(argv) {
   };
 }
 
-// Exportada para o shim do caminho antigo (`skills/gm-spec/sensivel.mjs`) rodar a mesma CLI.
+// Exportada para quem roda a mesma CLI de dentro de outro script.
 export async function main() {
   let saida;
   try {

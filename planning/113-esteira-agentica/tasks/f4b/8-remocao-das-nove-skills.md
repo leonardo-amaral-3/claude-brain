@@ -1,7 +1,7 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 3
 Depende de: 1, 2, 3, 4, 5, 6, 7
-Toca: `skills/gm-prd/`, `skills/gm-tech-spec/`, `skills/gm-explore/`, `skills/gm-spec/`, `skills/gm-plan-tasks/`, `skills/gm-implement/`, `skills/gm-ship/`, `skills/gm-correcao/`, `skills/gm-hotfix/`, `scripts/esteira-lib-teste.mjs`, `scripts/gm-spec-sensivel-teste.mjs`, `scripts/politica-teste.mjs`, `skills/_esteira/lib/merge-dev.mjs`, `skills/_esteira/lib/sensivel.mjs`, `skills/_comum/opcionais.md`, `skills/diario/SKILL.md`, `CLAUDE.md`, `docs/esteira-gm.md`
+Toca: `skills/gm-prd/`, `skills/gm-tech-spec/`, `skills/gm-explore/`, `skills/gm-spec/`, `skills/gm-plan-tasks/`, `skills/gm-implement/`, `skills/gm-ship/`, `skills/gm-correcao/`, `skills/gm-hotfix/`, `scripts/esteira-lib-teste.mjs`, `scripts/gm-spec-sensivel-teste.mjs`, `scripts/politica-teste.mjs`, `skills/_esteira/lib/merge-dev.mjs`, `skills/_esteira/lib/sensivel.mjs`, `skills/_comum/opcionais.md`, `skills/diario/SKILL.md`, `CLAUDE.md`, `docs/esteira-gm.md`, `skills/esteira/passos/entregar.md`, `skills/esteira/passos/implementar.md` (só o recarimbo, Emenda F4b-4)
 
 # Task 8: Apagar as nove skills e tudo que apontava para elas
 

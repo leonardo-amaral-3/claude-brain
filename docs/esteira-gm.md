@@ -95,7 +95,7 @@ os passos seguintes a encontrem no GitHub.
 
 Spec sensível é a que toca uma das categorias sensíveis da política do workspace — no preset
 `gm-github`, **dado, deploy ou migration**; um pack pode acrescentar as do seu domínio —, e quem
-decide é a regra do `skills/gm-spec/sensivel.mjs`, não o julgamento livre da sessão: vale qualquer condição — o autor
+decide é a regra do `skills/_esteira/lib/sensivel.mjs`, não o julgamento livre da sessão: vale qualquer condição — o autor
 disse sim, o Jev disse sim, o Jev disse não com confiança baixa, ou o Jev não respondeu. O Jev só
 acrescenta a exigência, nunca a dispensa; sem chave, ou sem o opt-in de envio, toda spec é sensível.
 O opt-in é `~/.claude/gm-spec-jev.json` com `{"enviarSpecAoJev": true}`: autoriza mandar o texto da
