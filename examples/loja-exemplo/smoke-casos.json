@@ -1,0 +1,8 @@
+{
+  "busca": "reserva de estoque expira",
+  "buscaCodigo": "RESERVA_TTL_MINUTOS",
+  "buscaGithub": "cancelamento revisao do pedido",
+  "vizinhanca": "201",
+  "buscaNatural": "por que o cancelamento de um pedido exige revisao?",
+  "minFeatures": 2
+}
