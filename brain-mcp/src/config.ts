@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import type { Exemplos } from "./descricoes.js";
 
 export interface RootConfig {
   path: string;
@@ -25,13 +26,31 @@ export interface GitSection {
   maximo: number;
 }
 
+/** O que o MCP usa da config efetiva; o resto do objeto viaja sem tipo. */
+export interface ConfigEfetiva {
+  produto: string;
+  sinonimos: Record<string, string[]>;
+  exemplos: Exemplos;
+  [chave: string]: unknown;
+}
+
 export interface BrainConfig {
   /** Variaveis do usuario usadas como ${NOME} nos caminhos. Ex.: { "WS": "${HOME}/meu-workspace" } */
   vars?: Record<string, string>;
   /** Nome do produto, citado na descricao das tools. Ajuda o modelo a saber de que indice se trata. */
-  produto?: string;
-  /** Sinonimos do SEU dominio, somados aos embutidos. Ex.: { "nfe": ["nota", "fiscal"] } */
+  produto: string;
+  /** Sinonimos do SEU dominio, somados aos do padrao, do preset e do pack. Ex.: { "nfe": ["nota", "fiscal"] } */
   sinonimos?: Record<string, string[]>;
+  schemaVersion?: number;
+  /** Pasta (ou arquivo) de um pack de dominio; veja docs/pack.md. */
+  pack?: string;
+  /** Preset de politica; `null` desliga. Padrao: "gm-github". */
+  preset?: string | null;
+  exemplos?: Partial<Exemplos>;
+  escrita?: unknown;
+  dados?: string;
+  /** A config efetiva (padrao -> preset -> pack -> config), montada por config-efetiva.cjs. */
+  efetiva: ConfigEfetiva;
   roots: RootConfig[];
   codeExtensions: string[];
   excludeDirs: string[];
@@ -48,52 +67,50 @@ export const packageRoot = join(here, "..");
 const barras = (p: string) => p.split("\\").join("/");
 
 /**
- * Caminhos do config aceitam ${VAR}. Sem isso o arquivo so serve na maquina de quem o escreveu —
- * e ele e justamente a parte que muda de dev para dev. Caminho absoluto continua valendo como
- * sempre: quem nao usa variavel nao paga nada.
- *
- * Embutidas: HOME (pasta do usuario), CLAUDE_HOME (~/.claude ou $CLAUDE_CONFIG_DIR),
- * BRAIN_ROOT (esta pasta). O bloco `vars` do config acrescenta as suas, e uma pode citar outra.
+ * Leitura do brain.config.json, expansao de ${VAR} e mescla de pack/preset moram em
+ * config-efetiva.cjs: o MCP, os hooks e os scripts obtem a mesma config efetiva porque chamam o
+ * mesmo modulo (o tsc com allowJs o emite ao lado deste arquivo em dist/).
  */
-function construirVars(cfg: BrainConfig): Record<string, string> {
-  const vars: Record<string, string> = {
-    HOME: barras(homedir()),
-    CLAUDE_HOME: barras(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")),
-    BRAIN_ROOT: barras(packageRoot),
-  };
-  // Duas passadas bastam para `vars` citar embutidas e umas as outras sem virar resolvedor de grafo.
-  for (const [k, v] of Object.entries(cfg.vars || {})) vars[k] = expandir(v, vars);
-  for (const k of Object.keys(cfg.vars || {})) vars[k] = expandir(vars[k], vars);
-  return vars;
-}
-
-function expandir(valor: string, vars: Record<string, string>): string {
-  const saida = valor.replace(/\$\{(\w+)\}/g, (todo, nome: string) => {
-    const v = vars[nome] ?? process.env[nome];
-    if (v === undefined) throw new Error(`brain.config.json: variavel \${${nome}} nao definida (veja o bloco "vars")`);
-    return barras(v);
-  });
-  // Sobrou um `${`? O nome nao casou o \w+ do regex (`${WS-1}`, `${ WS }`) e passaria reto.
-  // Falhar aqui e obrigatorio: um caminho meio-expandido vira pasta LITERAL na primeira escrita,
-  // e a tool que escreveu jura que gravou. Ja aconteceu — melhor o servidor nem subir.
-  if (saida.includes("${")) {
-    throw new Error(`brain.config.json: "${valor}" tem variavel malformada — use \${NOME} com letras, numeros ou _`);
-  }
-  return saida;
-}
+const resolvedor = createRequire(import.meta.url)("./config-efetiva.cjs") as {
+  ErroConfig: new (...a: never[]) => Error;
+  resolverMcp(a: {
+    arquivo: string;
+    builtins: Record<string, string>;
+  }): { bruto: Omit<BrainConfig, "efetiva" | "produto"> & { produto?: string }; efetiva: ConfigEfetiva };
+};
 
 /** Caminho do config: $BRAIN_CONFIG, ou brain.config.json ao lado do pacote. */
 export const configPath = process.env.BRAIN_CONFIG || join(packageRoot, "brain.config.json");
 
+let emCache: BrainConfig | null = null;
+
+/**
+ * A config do boot: o primeiro resultado bem-sucedido fica em cache e e devolvido nas chamadas
+ * seguintes (`memoria.ts` e `tools.ts` leem daqui sem revalidar o pack: um pack movido depois do
+ * boot nao derruba o `lembrar`). Pack invalido ou variavel indefinida: o servidor nem sobe.
+ */
 export function loadConfig(): BrainConfig {
-  const cfg = JSON.parse(readFileSync(configPath, "utf8")) as BrainConfig;
-  const vars = construirVars(cfg);
-  for (const root of cfg.roots) {
-    root.path = expandir(root.path, vars);
-    if (root.recursive === undefined) root.recursive = true;
+  if (emCache) return emCache;
+  try {
+    const { bruto, efetiva } = resolvedor.resolverMcp({
+      arquivo: configPath,
+      builtins: {
+        HOME: barras(homedir()),
+        CLAUDE_HOME: barras(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")),
+        BRAIN_ROOT: barras(packageRoot),
+      },
+    });
+    emCache = { ...bruto, produto: efetiva.produto, sinonimos: efetiva.sinonimos, efetiva };
+    return emCache;
+  } catch (e) {
+    if (e instanceof resolvedor.ErroConfig) throw new Error(`brain.config.json: ${e.message}`);
+    throw e;
   }
-  for (const r of cfg.git.repos) r.path = expandir(r.path, vars);
-  return cfg;
+}
+
+/** So para teste: esquece a config do boot. */
+export function recarregarConfig(): void {
+  emCache = null;
 }
 
 /**
