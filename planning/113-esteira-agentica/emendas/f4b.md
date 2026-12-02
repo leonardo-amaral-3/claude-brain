@@ -1,0 +1,43 @@
+# Emendas da F4b (#120) — skill `esteira` completa
+
+Desvios da spec registrados na quebra em tasks (02/12/2026). Nenhum muda contrato com outra fase:
+o `### Protocolo de despacho` fica como está, e a F4a (que corre ao mesmo tempo) não é dona de
+nenhum arquivo tocado aqui.
+
+## Emenda F4b-1: o inventário das 6 inconsistências foi medido de novo, na quebra
+
+A seção `### F4b` manda corrigir "as 6 inconsistências do inventário", mas o inventário era um
+parecer do painel do rascunho 1, guardado no scratchpad do orquestrador, fora do repo e do cofre.
+As duas que a spec nomeia continuam valendo; as outras quatro foram medidas no código da branch de
+integração, com a prova ao lado:
+
+| # | Inconsistência | Prova | Onde se corrige |
+|---|---|---|---|
+| I1 | Regra de um workspace dentro de skill: o deploy por `deploy.yml`/`yarn deploy -p` e a migration Prisma no boot | `skills/gm-release/SKILL.md:60`, `skills/gm-hotfix/SKILL.md:55` | task 5: vira leitura do `CLAUDE.md`/política do workspace |
+| I2 | O hotfix exige revisão humana do PR, contra o delta 3 (G4 só com revisão de IA) dos workspaces sem segundo humano | `skills/gm-hotfix/SKILL.md:3`, `:234` | task 5: a revisão humana só onde o workspace declara segundo humano |
+| I3 | Skill que enumera os repos de um workspace consumidor | `skills/gm-correcao/SKILL.md:75` | task 4 não a herda; some com a pasta na task 8 |
+| I4 | Skills que apontam para os shims (`gm-frente/ondas.mjs`) em vez de `_esteira/lib/` | `skills/gm-implement/SKILL.md:242`, `skills/gm-plan-tasks/SKILL.md:154` | tasks 2 e 3: os passos usam `_esteira/lib/ondas.mjs` |
+| I5 | A `esteira` da F0 invoca as `gm-*` pela Skill tool na mesma sessão, carregando todas as estações num contexto só | `skills/esteira/SKILL.md`, passo 5 | task 7: cada passo na sua sessão |
+| I6 | O fechamento carimbado diz `PROXIMO: /gm-<skill>`, e o protocolo novo é `PROXIMO: passo:<id>` | `skills/_comum/convencoes.md` › `## Convenções de saída` | Emenda F4b-3 |
+
+## Emenda F4b-2: arquivos fora da partição que a remoção obriga a tocar
+
+A remoção das 9 skills quebraria testes e caminhos de arquivos que a `## Partição de arquivos` não
+dá a ninguém, ou dá à F4c (que só começa depois da F4b). A task 8 toca, só no que aponta para o que
+saiu: `scripts/esteira-lib-teste.mjs` (os shims de `gm-ship` e `gm-spec`), `scripts/gm-spec-sensivel-teste.mjs`
+(lê o texto da Fase 4 do `gm-spec`), `scripts/politica-teste.mjs` (a lista das seis skills com a
+política), `skills/_comum/opcionais.md` (cita `gm-correcao`), `skills/_esteira/lib/{merge-dev,sensivel}.mjs`
+(comentário que cita o shim), `skills/diario/SKILL.md` (exemplo `/gm-spec`), as linhas de suíte e de
+regra do `CLAUDE.md` que nomeiam skill removida e a linha 98 de `docs/esteira-gm.md` (caminho do shim).
+A task 7 toca `scripts/skills-comum-teste.mjs`, que usa `gm-ship`, `gm-explore` e `gm-correcao` como
+fixture. A reescrita narrativa de `docs/**`, `templates/`, `README.md` e `hooks/brain-contexto.js`
+continua da F4c; menção a nome de skill removida nesses arquivos, sem caminho, fica para ela.
+
+## Emenda F4b-3: o passo fecha pelo protocolo, não pela `## Convenções de saída` carimbada
+
+Os passos recebem os três blocos comuns (a `## Política do workspace` só existe onde a skill tem os
+três, `scripts/skills-comum.mjs` › "todos ou nenhum"), e o bloco `## Convenções de saída` ainda manda
+fechar com `PROXIMO: /gm-<skill>` até a F4c reescrevê-lo. Cada passo traz uma seção própria de
+fechamento que manda a linha do protocolo (`PROXIMO: passo:<id> [args]`, `PARADA caso=<a-e>: <motivo>`
+ou `FIM: <resumo>`) e diz que ela prevalece sobre o item 1 do bloco carimbado. É a transição que o
+contrato já prevê ("a forma `/gm-<skill>` continua aceita só até a F4c").
