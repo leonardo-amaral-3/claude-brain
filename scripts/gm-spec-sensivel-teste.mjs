@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Testa skills/gm-spec/sensivel.mjs sem rede e sem framework (padrão de skills-comum-teste.mjs).
+// Testa skills/_esteira/lib/sensivel.mjs sem rede e sem framework (padrão de skills-comum-teste.mjs).
 // Uso: node scripts/gm-spec-sensivel-teste.mjs [--referencia <pasta congelada>]
 // Sai 0 se todos os cenários passam, 1 se algum falha. `--referencia` é o modo privado (só na máquina do
 // mantenedor): confere que `--consultar` reproduz cada linha de `<pasta>/consultar.jsonl` (R2.4); sem a
@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const caminhoModulo = join(aqui, "..", "skills", "gm-spec", "sensivel.mjs");
+const caminhoModulo = join(aqui, "..", "skills", "_esteira", "lib", "sensivel.mjs");
 const modulo = await import(pathToFileURL(caminhoModulo).href);
 const { carregarJev, politicaDaSpec, lerArgumentos, EXTENSO } = modulo;
 
@@ -32,13 +32,13 @@ const decidir = (o) => modulo.decidir({ categorias: CATEGORIAS, ...o });
 const unir = (anterior, atual, categorias = CATEGORIAS) => modulo.unir(anterior, atual, categorias);
 const montarLinha = (motivos, categorias = CATEGORIAS) => modulo.montarLinha(motivos, categorias);
 
-// Uma "instalação" de brinquedo: o `sensivel.mjs` em `<casa>/skills/gm-spec/` e o resolvedor em
+// Uma "instalação" de brinquedo: o `sensivel.mjs` em `<casa>/skills/_esteira/lib/` e o resolvedor em
 // `<casa>/hooks/`, como em `~/.claude/`. O pack é fictício (`precificacao`) e o `BRAIN_WORKSPACES` é
 // sempre um arquivo temporário, para nenhum caso ler a config viva da máquina.
 function instalar(casa, { comPack = true, comResolvedor = true } = {}) {
-  mkdirSync(join(casa, "skills", "gm-spec"), { recursive: true });
+  mkdirSync(join(casa, "skills", "_esteira", "lib"), { recursive: true });
   mkdirSync(join(casa, "hooks"), { recursive: true });
-  const script = join(casa, "skills", "gm-spec", "sensivel.mjs");
+  const script = join(casa, "skills", "_esteira", "lib", "sensivel.mjs");
   copyFileSync(caminhoModulo, script);
   if (comResolvedor) copyFileSync(join(aqui, "..", "hooks", "config-efetiva.cjs"), join(casa, "hooks", "config-efetiva.cjs"));
   const pack = { schemaVersion: 1, id: "loja-teste", version: "1.0.0", politica: {
