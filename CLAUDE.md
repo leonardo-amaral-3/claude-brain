@@ -90,7 +90,9 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
    `node scripts/gm-frente-teste.mjs`; mudou `skills/gm-ship/merge-dev.mjs` ou
    `skills/gm-spec/sensivel.mjs` → `node scripts/gm-ship-merge-teste.mjs`; mudou
    `skills/gm-release/trem.mjs` → `node scripts/gm-release-trem-teste.mjs`; mudou `peso/`,
-   `scripts/peso-teste.mjs` ou `scripts/peso-gh-falso.mjs` → `node scripts/peso-teste.mjs`.
+   `scripts/peso-teste.mjs` ou `scripts/peso-gh-falso.mjs` → `node scripts/peso-teste.mjs`; mudou
+   `hooks/config-efetiva.cjs`, `brain-mcp/src/config-efetiva.cjs`, `hooks/brain-config.js` ou `packs/` →
+   `node scripts/config-efetiva-teste.mjs`; código `1` é **vermelho**.
 
    Mudou a tabela do `## Modo despachado` em `skills/_comum/convencoes.md`, o `hooks/jev.js`, ou um
    dos `scripts/classificar-parada.mjs`, `scripts/classificar-parada-teste.mjs` e

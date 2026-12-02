@@ -380,7 +380,7 @@ async function casoEventos() {
     // serve: responde `timeout` em 2000 ms, antes do prazo de 2200 ms do hook (brain-contexto.js).
     const pastaPrazo = join(tmp, "hooks-prazo");
     fs.mkdirSync(pastaPrazo);
-    for (const f of ["brain-contexto.js", "brain-config.js", "telemetria.js"]) fs.copyFileSync(join(repo, "hooks", f), join(pastaPrazo, f));
+    for (const f of ["brain-contexto.js", "brain-config.js", "config-efetiva.cjs", "telemetria.js"]) fs.copyFileSync(join(repo, "hooks", f), join(pastaPrazo, f));
     fs.writeFileSync(join(pastaPrazo, "jev.js"), "module.exports = { ligado: () => true, julgar: () => new Promise(() => {}) };\n");
 
     const casos = [

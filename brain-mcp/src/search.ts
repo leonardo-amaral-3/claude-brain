@@ -24,29 +24,11 @@ const STOPWORDS = new Set(
     "the of in to for and or is are how what where when why does did an").split(" ")
 );
 
-// Vocabulário do domínio: o jeito que a pergunta é feita raramente é o jeito que o documento
-// foi escrito. Estes termos entram SÓ na passada OR — no AND eles destruiriam a precisão.
-const SINONIMOS: Record<string, string[]> = {
-  aih: ["autorizacao", "internacao", "sisaih"],
-  sisaih: ["aih", "importacao"],
-  critica: ["criticas", "inconsistencia", "inconsistencias"],
-  criticas: ["critica", "inconsistencia"],
-  inconsistencia: ["critica", "criticas"],
-  fragmento: ["fragmentacao", "fragmentada", "fragmentado"],
-  consolidada: ["consolidacao", "consolidado", "consolidar"],
-  consolidacao: ["consolidada", "consolidado"],
-  designacao: ["designar", "designada", "designado"],
-  designar: ["designacao", "designada"],
-  competencia: ["competencias", "faturamento"],
-  faturista: ["faturamento", "faturistas"],
-  auditoria: ["auditorias", "auditar"],
-  pendencia: ["pendencias", "pendente"],
-  instituicao: ["instituicoes", "hospital"],
-  solicitante: ["responsavel"],
-  responsavel: ["solicitante"],
-  esteira: ["gm", "fluxo"],
-  spec: ["especificacao", "tech-spec"],
-};
+// Vocabulário de sinônimos: o jeito que a pergunta é feita raramente é o jeito que o documento
+// foi escrito. Nasce vazio; o vocabulário vem da config efetiva (padrão, preset, pack e o
+// `sinonimos` do config), registrado no boot por `registrarSinonimos`. Estes termos entram SÓ na
+// passada OR — no AND eles destruiriam a precisão.
+const SINONIMOS: Record<string, string[]> = {};
 
 export function normalizar(s: string): string {
   return s

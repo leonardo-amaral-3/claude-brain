@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { readFileSync } from "node:fs";
-import { SOMENTE_CONSULTA } from "./config.js";
+import { SOMENTE_CONSULTA, loadConfig } from "./config.js";
+import { descricoes } from "./descricoes.js";
 import { isAbsolute, resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -62,6 +63,8 @@ export function registerTools(
     escolher: escolherFonteJev,
   }
 ): void {
+  // A config do boot (cache de `loadConfig`): um pack movido depois do boot não derruba o servidor.
+  const textos = descricoes(produto, loadConfig().efetiva.exemplos);
   // Toda chamada vira uma linha em `uso` — é o que transforma "acho que o Claude
   // não usa o cérebro" em número. Ver: npm run uso
   const registerTool = (name: string, cfg: unknown, handler: (args: any) => Promise<any>): void => {
@@ -108,14 +111,11 @@ export function registerTools(
     {
       title: "Buscar no cérebro do produto",
       description:
-        `Busca híbrida (BM25 + similaridade semântica) sobre TODO o contexto do produto ${produto}: specs de planning (PRD/tech-spec/tasks), docs, diário de sessões, memória, mapas de arquitetura, notas do produto, cards/PRs do GitHub e o próprio código-fonte dos repos. ` +
-        "USE ESTA TOOL ANTES de explorar arquivos manualmente ou lançar agentes de exploração — uma consulta aqui costuma achar de uma vez a spec, o card e o arquivo que implementam algo. " +
-        "Aceita tanto palavras-chave (`blocklist fragmento`) quanto a pergunta inteira (`por que a AIH aparece duas vezes?`) — a metade semântica cobre o caso em que você não sabe o termo exato. " +
-        "Filtre por source ('mapa' para arquitetura, 'code' para código, 'diario' para histórico de sessões, 'github' para cards/PRs).",
+        textos.search,
       inputSchema: {
         query: z.string().describe("Termos de busca (pt-BR; acentos são ignorados)"),
         source: z.enum(SOURCES).optional().describe("Filtrar por fonte"),
-        repo: z.string().optional().describe("ex.: modulo-processos, shd-rpa, processos-criticas"),
+        repo: z.string().optional().describe(textos.repo),
         feature: z.string().optional().describe("slug da pasta da feature em planning/docs"),
         doc_type: z
           .string()
@@ -500,15 +500,9 @@ export function registerTools(
     {
       title: "O que está ligado a isto",
       description:
-        "Percorre o grafo do produto a partir de um card, PR, feature ou arquivo e mostra o que está ligado a ele: " +
-        "qual PR implementou o card, qual spec o descreve, quais arquivos ele toca, quais sessões e decisões o mencionam. " +
-        "Use ANTES de mexer em algo para saber o que aquilo puxa junto ('o que mudou por causa do #1072?', " +
-        "'quais decisões tocaram aihDeFragmento.ts?'). As ligações vêm dos dados (corpo do PR, branch, pasta de planning, " +
-        "arquivos citados em crase), não de adivinhação — arquivo com nome ambíguo simplesmente não é ligado.",
+        textos.vizinhanca,
       inputSchema: {
-        alvo: z
-          .string()
-          .describe("número do card (1072), #1072, slug da feature, ou nome de arquivo (aihDeFragmento.ts)"),
+        alvo: z.string().describe(textos.alvo),
         limite: z.number().int().min(1).max(60).optional().describe("máx. de vizinhos por entidade (default 20)"),
       },
     },
