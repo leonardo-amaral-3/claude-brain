@@ -80,7 +80,7 @@ console.log("cada marcador usado é um dos nove, e cada skill usa ao menos um");
 console.log("as trocas pontuais (R2.1)");
 {
   const triage = skill("gm-triage");
-  afirmar(!triage.includes("Processos · Faturamento"), "gm-triage: sem a lista literal de módulos");
+  afirmar(!/\*\*Módulo\*\* — [A-Z]/.test(triage), "gm-triage: sem a lista literal de módulos");
   afirmar(triage.includes("as opções do campo `Módulo` na seção `## Board`"), "gm-triage: manda ler o campo Módulo do `## Board`");
   for (const nome of ["gm-card", "gm-hotfix", "gm-release", "gm-triage"]) {
     const texto = skill(nome);

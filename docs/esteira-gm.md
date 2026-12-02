@@ -90,8 +90,9 @@ pelo card, construída com exploração do código e perguntas focadas, endureci
 adversarial e liberada por uma escolha sua no portão. Publicada como comentário no card, para que
 os passos seguintes a encontrem no GitHub.
 
-Spec sensível é a que toca **dado, faturamento, deploy ou migration**, e quem decide é a regra do
-`skills/gm-spec/sensivel.mjs`, não o julgamento livre da sessão: vale qualquer condição — o autor
+Spec sensível é a que toca uma das categorias sensíveis da política do workspace — no preset
+`gm-github`, **dado, deploy ou migration**; um pack pode acrescentar as do seu domínio —, e quem
+decide é a regra do `skills/gm-spec/sensivel.mjs`, não o julgamento livre da sessão: vale qualquer condição — o autor
 disse sim, o Jev disse sim, o Jev disse não com confiança baixa, ou o Jev não respondeu. O Jev só
 acrescenta a exigência, nunca a dispensa; sem chave, ou sem o opt-in de envio, toda spec é sensível.
 O opt-in é `~/.claude/gm-spec-jev.json` com `{"enviarSpecAoJev": true}`: autoriza mandar o texto da
@@ -119,6 +120,20 @@ pergunta por task —, respeita o teto de 6–8 tasks e espelha a lista no card.
 de 2026-10-12 sem `## Premissas medidas`, ou com linha sem prova, é recusada e volta ao `/gm-spec`,
 que escreve a seção. Contrato aprovado antes dela — spec antiga, `tech-spec.md`, fase de épico —
 segue: o próprio `/gm-plan-tasks` mede as premissas de que as tasks dependem e avisa em uma linha.
+
+### A política do workspace
+
+Severidade, janelas de negócio, prazos externos, evidências, o fluxo crítico e as categorias
+sensíveis não moram nas skills: moram na **política do workspace**, que o resolvedor
+`hooks/config-efetiva.cjs` monta somando o padrão, o preset `gm-github` e o pack declarado para o
+workspace da sessão. As seis skills que usam algo disso (`gm-triage`, `gm-hotfix`, `gm-card`,
+`gm-release`, `gm-implement` e `gm-spec`) carregam o bloco `## Política do workspace`: antes do
+primeiro passo que precisa dela, rodam `config-efetiva.cjs politica --cwd <diretório da sessão>` e
+usam, no lugar de cada marcador `⟨…⟩` do texto, o que a política imprimiu. Saída ilegível ou código
+diferente de 0 para a skill, com o motivo; nunca vale uma política lembrada de outra sessão. O
+`sensivel.mjs` lê a mesma política e grava, em cada rodada do `sensibilidade.json`, a versão dela
+(`preset`, `pack` e as categorias), sem nunca tirar do registro uma categoria que uma rodada antiga
+já nomeou. O formato do pack e as regras de mescla estão em [`pack.md`](pack.md).
 
 ### Implementação
 

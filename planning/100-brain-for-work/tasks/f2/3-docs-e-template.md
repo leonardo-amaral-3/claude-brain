@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 3
 Depende de: 1, 2
 Toca: `docs/esteira-gm.md`, `templates/CLAUDE.example.md`, `scripts/gm-spec-sensivel-teste.mjs`
