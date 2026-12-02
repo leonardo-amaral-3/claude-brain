@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 2
 Depende de: 2
 Toca: `skills/_esteira/qa/web-url.mjs`, `skills/_esteira/qa/electron.mjs`, `skills/_esteira/qa/playwright.mjs`, `scripts/qa-teste/adaptadores.mjs`
