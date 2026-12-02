@@ -133,6 +133,14 @@ Explore the codebase **before** asking anything: structure, conventions, the cod
 - Default to existing project patterns; confirm when deviating.
 - Stop only when zero decisions remain for the implementer.
 
+## Política do workspace
+
+Before the first step that uses severity, business windows, evidence, the critical flow, external deadlines or sensitive categories, run once, with a 60 s timeout: `node "<Base directory for this skill>/../../hooks/config-efetiva.cjs" politica --cwd "<the session's working directory>"`. It prints `Política: …` and the sections `### Fluxo crítico`, `### Severidade`, `### Janelas de negócio`, `### Prazos externos`, `### Evidências` and `### Categorias sensíveis`.
+
+Wherever this skill writes a marker, use exactly what the policy printed for it: ⟨fluxo crítico⟩ = the body of `### Fluxo crítico`; ⟨S1⟩ = the text after `**S1** — ` up to the end of that line; ⟨critério expedite⟩ = the indented list under `Critério do trilho expedite`; ⟨S2⟩, ⟨S3⟩ = the text after `**S2** — ` / `**S3** — `; ⟨janelas⟩ = the body of `### Janelas de negócio`; ⟨prazos externos⟩, ⟨evidências⟩ = the body of those sections; ⟨categorias sensíveis⟩ = the list under `### Categorias sensíveis`.
+
+Any exit code other than 0, or empty output → stop: say what failed (no human → `PARADA: política do workspace ilegível — <stderr>`). Never fall back to a policy remembered from another session or from this file.
+
 ## Phase 2: Write the spec
 
 Write `planning/<folder>/spec.md`. Keep the exact section names — downstream skills machine-read them:
@@ -173,7 +181,7 @@ Write `planning/<folder>/spec.md`. Keep the exact section names — downstream s
 [como reverter se der errado em prod — ou N/A + por quê]
 
 ## Verificação pós-deploy
-[query/checagem que prova que funcionou; obrigatória quando a spec é sensível — toca dado, faturamento, deploy ou migration (Fase 4) — ou N/A + por quê]
+[query/checagem que prova que funcionou; obrigatória quando a spec é sensível — toca uma das ⟨categorias sensíveis⟩ (Fase 4) — ou N/A + por quê]
 
 ## Plano de testes
 [qual teste prova cada critério de aceite — nome do arquivo/suíte e o caso]
@@ -201,16 +209,16 @@ Fix what the critique finds; what can't be resolved alone goes to the user as an
 
 This is the gate the rest of the chain leans on: everything downstream executes what clears it, literally.
 
-**Classify first: is this spec sensitive?** A spec is sensitive when it touches any of the four
-categories of the norm: **data, faturamento, deploy, migration** (in pt-BR, in the messages: dado,
-faturamento, deploy, migration). The author does not decide alone — the verdict comes from a script
+**Classify first: is this spec sensitive?** A spec is sensitive when it touches any of the ⟨categorias sensíveis⟩
+the policy lists (in pt-BR, use the `rotulo` of each). The author does not decide alone — the verdict comes from a script
 that asks the Jev as well and only ever adds to what the author said:
 
 1. With `spec.md` saved (the card's `planning/<n>-<slug>/spec.md`; for an epic, the one in the epic's
-   folder), decide **your own** classification of the four, yes/no each.
+   folder), decide **your own** classification of each ⟨categorias sensíveis⟩, yes/no each.
 2. Run, **exactly in this mold, with no environment-variable prefix, no `cd`, and a 60 s timeout on
-   the Bash call**: `node "<Base directory for this skill>/sensivel.mjs" --spec <path>
-   --autor dado=<sim|nao>,faturamento=<sim|nao>,deploy=<sim|nao>,migration=<sim|nao>`.
+   each Bash call**: first `node "<Base directory for this skill>/sensivel.mjs" --categorias --spec <path>`,
+   and use exactly the categories of the JSON line it prints; then `node "<Base directory for this
+   skill>/sensivel.mjs" --spec <path> --autor <id>=<sim|nao>,…`.
 3. Exit code 2 earns **at most one** new run, and only when the message is about the arguments (it
    names `--spec` or `--autor`): fix them and run again. A second exit code 2, or one whose message
    is not about the arguments (unreadable or unwritable `sensibilidade.json`, unreadable or empty

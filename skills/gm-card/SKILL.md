@@ -56,10 +56,18 @@ As coordenadas do board (**project**, **owner**, **project-id**, field-ids, opti
 Use aquelas — nunca IDs escritos aqui ou lembrados de outra sessao.
 
 **Se o CLAUDE.md do workspace nao tiver a secao `## Board`, pare e peca ao usuario.** Nao descubra
-board sozinho e nao assuma o da Notoria: escrever card no board errado e pior que nao escrever.
+board sozinho e nao assuma o de outro workspace: escrever card no board errado e pior que nao escrever.
 
 Placeholders usados adiante: `<owner>`, `<project>`, `<project-id>`, `<repo>`, `<field:Nome>` (o
 field-id do campo) e `<opt:Campo=Valor>` (o option-id da opcao).
+
+## Política do workspace
+
+Before the first step that uses severity, business windows, evidence, the critical flow, external deadlines or sensitive categories, run once, with a 60 s timeout: `node "<Base directory for this skill>/../../hooks/config-efetiva.cjs" politica --cwd "<the session's working directory>"`. It prints `Política: …` and the sections `### Fluxo crítico`, `### Severidade`, `### Janelas de negócio`, `### Prazos externos`, `### Evidências` and `### Categorias sensíveis`.
+
+Wherever this skill writes a marker, use exactly what the policy printed for it: ⟨fluxo crítico⟩ = the body of `### Fluxo crítico`; ⟨S1⟩ = the text after `**S1** — ` up to the end of that line; ⟨critério expedite⟩ = the indented list under `Critério do trilho expedite`; ⟨S2⟩, ⟨S3⟩ = the text after `**S2** — ` / `**S3** — `; ⟨janelas⟩ = the body of `### Janelas de negócio`; ⟨prazos externos⟩, ⟨evidências⟩ = the body of those sections; ⟨categorias sensíveis⟩ = the list under `### Categorias sensíveis`.
+
+Any exit code other than 0, or empty output → stop: say what failed (no human → `PARADA: política do workspace ilegível — <stderr>`). Never fall back to a policy remembered from another session or from this file.
 
 ## Two modes
 
@@ -110,13 +118,13 @@ Both end with the same product: a card that satisfies G1.
    **Bug:**
    ```markdown
    ## Comportamento esperado × observado
-   [o que deveria acontecer vs o que acontece; evidência: nº AIH, competência, print, arquivo:linha]
+   [o que deveria acontecer vs o que acontece; evidência: ⟨evidências⟩, arquivo:linha]
 
    ## Reprodução
    [passos mínimos]
 
    ## Severidade e origem
-   [S1 (faturamento parado/dado corrompido em prod) · S2 (errado com workaround) · S3 · quem reportou/canal]
+   [S1 (⟨S1⟩) · S2 (errado com workaround) · S3 · quem reportou/canal]
 
    ## Critérios de aceite
    - [pronto quando…]
@@ -135,7 +143,7 @@ Both end with the same product: a card that satisfies G1.
    > - **Completa** — spec inteira, requisitos e técnica, quebrada em 6–8 tasks independentes.
    >   Custa dias, e é o que protege mudança que toca contrato de API, schema ou regra de negócio.
    > - **Hotfix** — sai de `main` sem passar por `dev`, com verificação pós-deploy bloqueante. Só
-   >   com faturamento parado ou dado corrompendo em produção agora.
+   >   com ⟨fluxo crítico⟩ parado ou dado corrompendo em produção agora.
 
    Keep it under ~25 lines. Data models, file lists, step-by-step → stop, that's spec.
 
