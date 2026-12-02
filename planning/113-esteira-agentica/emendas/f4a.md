@@ -73,3 +73,15 @@ unidade do orçamento da frente, reservada e gravada no estado antes do disparo.
 `painel.orcamento_por_frente.sessoes` da config efetiva (padrão 40); o teto global de vagas vem de
 `painel.teto_sessoes`, e `null` é a linha `Paralelo` do `CLAUDE.md` do workspace (padrão 3). A opção
 `--paralelo` do `iniciar` continua aceita e vence as duas, para a frente em voo e para os testes.
+
+## E6 — `--orcamento` no `iniciar` e as variáveis de teste do condutor
+
+Registrada na task 5. Não muda contrato com outra fase: são opções do próprio condutor.
+
+- `iniciar --orcamento <n>` é opcional e vence `painel.orcamento_por_frente.sessoes`, como o
+  `--paralelo` vence o teto (E5). Serve à frente em voo e aos testes.
+- Sem `--paralelo`, o estado guarda `null` e o teto é resolvido no começo do `conduzir`: `--paralelo`,
+  depois `painel.teto_sessoes`, depois a linha `Paralelo` do `CLAUDE.md` do workspace, depois 3.
+- `ESTEIRA_PASSOS_DIR` troca a pasta dos passos (os testes apontam para uma pasta controlada, para os
+  cenários de hoje não mudarem quando a F4b escrever os passos). `GM_FRENTE_VAGA_ESPERA_MS` (padrão
+  24 h) e `GM_FRENTE_VAGA_PASSO_MS` (padrão 250 ms) controlam a espera por vaga.
