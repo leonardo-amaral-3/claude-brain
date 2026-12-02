@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 2
 Depende de: 1, 2, 3, 4, 5, 6
 Toca: `skills/esteira/SKILL.md`, `skills/esteira/passos/especificar.md`, `skills/esteira/passos/planejar.md`, `skills/esteira/passos/implementar.md`, `skills/esteira/passos/entregar.md`, `scripts/skills-comum.mjs`, `scripts/skills-comum-teste.mjs`

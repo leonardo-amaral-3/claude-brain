@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Carimba as seções de skills/_comum/convencoes.md em toda skills/gm-*/SKILL.md que já tenha os
-// cabeçalhos — todos ou nenhum — e as de skills/_comum/opcionais.md onde a skill tem o cabeçalho. Sem flag: escreve o que mudou. `--check`: só compara.
-import { readFileSync, writeFileSync, readdirSync } from "node:fs";
+// Carimba as seções de skills/_comum/convencoes.md em toda skills/gm-*/SKILL.md, na skills/esteira/SKILL.md
+// e em cada skills/esteira/passos/*.md que já tenha os cabeçalhos — todos ou nenhum — e as de
+// skills/_comum/opcionais.md onde o alvo tem o cabeçalho. Um passo sem nenhum cabeçalho (o qa.md) fica
+// intocado. Sem flag: escreve o que mudou. `--check`: só compara.
+import { readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -151,18 +153,31 @@ const gramasDasFontesComuns = gramasDasFontes([
 ]);
 
 // --- alvos ---
+// Cada alvo: { nome, rel } — `nome` é o rótulo da saída (gm-card, esteira, esteira/passos/entregar) e
+// `rel` o caminho dentro de skills/.
 const skillsDir = join(root, "skills");
-const nomesSkills = readdirSync(skillsDir, { withFileTypes: true })
-  .filter((d) => d.isDirectory() && d.name.startsWith("gm-"))
-  .map((d) => d.name)
-  .sort();
+const alvosDoCarimbo = [
+  ...readdirSync(skillsDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && d.name.startsWith("gm-"))
+    .map((d) => d.name)
+    .sort()
+    .map((nome) => ({ nome, rel: join(nome, "SKILL.md") })),
+  ...(existsSync(join(skillsDir, "esteira", "SKILL.md")) ? [{ nome: "esteira", rel: join("esteira", "SKILL.md") }] : []),
+  ...(existsSync(join(skillsDir, "esteira", "passos"))
+    ? readdirSync(join(skillsDir, "esteira", "passos"), { withFileTypes: true })
+        .filter((d) => d.isFile() && d.name.endsWith(".md"))
+        .map((d) => d.name)
+        .sort()
+        .map((arq) => ({ nome: `esteira/passos/${arq.slice(0, -3)}`, rel: join("esteira", "passos", arq) }))
+    : []),
+];
 
 let algumDivergenteOuQuebrado = false;
 let skillsComBlocos = 0;
 
-for (const nome of nomesSkills) {
-  const caminho = join(skillsDir, nome, "SKILL.md");
-  const origem = `skills/${nome}/SKILL.md`;
+for (const { nome, rel } of alvosDoCarimbo) {
+  const caminho = join(skillsDir, rel);
+  const origem = `skills/${rel}`;
   const textoOriginal = lerUtf8(caminho);
   const linhas = textoOriginal.split("\n");
   const foraDeCerca = marcarForaDeCerca(linhas);

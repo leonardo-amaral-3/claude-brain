@@ -113,8 +113,8 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
    - Resolve **each** finding against the code: applied, or not applied with the reason; write the section `## Pareceres do painel`
      in `spec.md` (a table of role, executor, verdict, and where each finding went). A divergence between roles is shown as such,
      never averaged.
-   - A `alta` finding of `produto` or `seguranca` that another role contests, and a second round does not close → `PARADA caso=b`
-     with both sides.
+   - A high-severity (`alta`) finding from `produto` or `seguranca`, contested by another role and still open after a
+     second round → `PARADA caso=b` with both sides.
    - `spec.md` changed after a round → run the classification again; if it now says sensitive, the panel runs again with `--sensivel sim`.
    - **The second human**: the workspace `CLAUDE.md` (`## Convenções da esteira`, item *Segundo humano*) says whether one exists. It
      says no → the panel plus the blocking post-deploy verification are the counterweight, and `## Verificação pós-deploy` stays
