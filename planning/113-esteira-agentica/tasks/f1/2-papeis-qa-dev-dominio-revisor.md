@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `skills/_papeis/qa.md`, `skills/_papeis/dev-dominio.md`, `skills/_papeis/revisor.md`
