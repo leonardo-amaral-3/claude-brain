@@ -28,6 +28,6 @@ export function descricoes(
       `Use ANTES de mexer em algo para saber o que aquilo puxa junto ('o que mudou por causa do #${ex.card}?', ` +
       `'quais decisões tocaram ${ex.arquivo}?'). As ligações vêm dos dados (corpo do PR, branch, pasta de planning, ` +
       "arquivos citados em crase), não de adivinhação — arquivo com nome ambíguo simplesmente não é ligado.",
-    alvo: `número do card (${ex.card}), #${ex.card}, slug da feature, ou nome de arquivo (${ex.arquivo})`,
+    alvo: `número do card (${ex.card}), #${ex.card}, repo#${ex.card}, slug da feature, ou nome de arquivo (${ex.arquivo})`,
   };
 }

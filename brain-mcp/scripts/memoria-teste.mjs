@@ -8,8 +8,8 @@
 // Sem rede, sem `gh` nem `claude` de verdade, sem tocar o indice vivo nem a instalacao: banco,
 // config e pastas sao temporarios e o `env` de cada processo e explicito. Fixtures usam a loja
 // ficticia (`loja-api`).
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -192,6 +192,71 @@ try {
     igual([x.pub.onde, x.pub.motivo, x.comentarios.length], [null, "", 0], "feature: nada publicado, sem motivo");
     x = rodar("minha-org/loja-api#214", optin.escrita, { GH_FALHA: "1" });
     igual([x.pub.onde, x.pub.motivo], [null, "falha ao comentar no GitHub"], "gh falha: a decisao fica, publicacao nao diz que publicou");
+  }
+  // ---- read_doc canonico (R3.7) -----------------------------------------------------------------
+  // Servidor de verdade por stdio, em somente-consulta, contra raizes temporarias: uma com um
+  // documento e um link simbolico para fora, e uma raiz que nao existe (nunca casa, nao derruba).
+  {
+    const raiz = join(tmp, "raiz-rd");
+    const fora = join(tmp, "fora-rd");
+    mkdirSync(raiz, { recursive: true });
+    mkdirSync(fora, { recursive: true });
+    writeFileSync(join(raiz, "dentro.md"), "# Dentro\n\nconteudo de dentro\n");
+    writeFileSync(join(fora, "segredo.md"), "# Fora\n\nconteudo de fora\n");
+    symlinkSync(join(fora, "segredo.md"), join(raiz, "atalho.md"));
+    symlinkSync(fora, join(raiz, "pasta-fora"));
+    const cfg = configTmp("read-doc.json", {
+      codeExtensions: [".ts"],
+      excludeDirs: ["node_modules"],
+      excludeFiles: [],
+      maxCodeFileBytes: 200000,
+      github: { repos: [], syncIntervalMin: 60, commentsSinceDays: 30, maxItems: 10 },
+      git: { repos: [], desde: "2000-01-01", maximo: 10 },
+      roots: [
+        { path: raiz, source: "notas", repo: null, recursive: true },
+        { path: join(tmp, "raiz-que-nao-existe"), source: "notas", repo: null, recursive: true },
+      ],
+    });
+    const filho = spawn(process.execPath, [join(dist, "index.js")], {
+      env: { PATH: process.env.PATH, HOME: tmp, BRAIN_CONFIG: cfg, BRAIN_DB: join(tmp, "rd.db"), BRAIN_SOMENTE_CONSULTA: "1" },
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    let buf = "";
+    const espera = new Map();
+    filho.stdout.on("data", (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf("\n")) !== -1) {
+        const linha = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        try {
+          const m = JSON.parse(linha);
+          if (m.id !== undefined) espera.get(m.id)?.(m);
+        } catch { /* linha que nao e JSON */ }
+      }
+    });
+    let n = 0;
+    const pedir = (method, params) =>
+      new Promise((ok, falha) => {
+        const id = ++n;
+        const t = setTimeout(() => falha(new Error(`${method}: sem resposta em 20 s`)), 20000);
+        espera.set(id, (m) => { clearTimeout(t); ok(m); });
+        filho.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      });
+    try {
+      await pedir("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "memoria-teste", version: "0" } });
+      filho.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+      const ler = async (path) => (await pedir("tools/call", { name: "read_doc", arguments: { path } })).result.content[0].text;
+      const recusa = "Caminho fora das raízes";
+      afirmar((await ler(join(raiz, "dentro.md"))).includes("conteudo de dentro"), "read_doc: documento dentro da raiz le");
+      afirmar((await ler(join(raiz, "atalho.md"))).startsWith(recusa), "read_doc: link simbolico para arquivo de fora e recusado");
+      afirmar((await ler(join(raiz, "pasta-fora", "segredo.md"))).startsWith(recusa), "read_doc: link simbolico para pasta de fora e recusado");
+      afirmar((await ler(join(fora, "segredo.md"))).startsWith(recusa), "read_doc: caminho de fora segue recusado");
+      const inexistente = await ler(join(raiz, "nao-existe.md"));
+      afirmar(inexistente.startsWith("Não consegui ler"), `read_doc: alvo inexistente na raiz mantem a resposta de hoje (${inexistente.slice(0, 40)})`);
+    } finally {
+      filho.kill();
+    }
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
