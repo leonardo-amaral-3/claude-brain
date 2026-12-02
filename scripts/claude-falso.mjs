@@ -15,7 +15,9 @@
 //   {duracaoMs, planning, cards: {"<n>": {pasta, fase, tasks: [{nome, onda, dep, toca}]}},
 //    comportamento: {"<chave>": {acao: "parada"|"semlinha"|"dormir"|"fora", motivo, caminho, duracaoMs}}}
 // chave = `<estacao>:<card>:<id da task>` | `<estacao>:<card>` | `<estacao>`, a mais específica vale;
-// estacao = spec | plan-tasks | implement | ship | ship-merge.
+// estacao = spec | plan-tasks | implement | ship | ship-merge | qa. `caso` (a-e) escolhe o caso da PARADA no formato novo.
+// Formato novo: primeira linha `[esteira passo=<id> card=<repo>#<n> fase=<k>]`, argumento na última linha `Argumento: …`;
+// a resposta usa `PROXIMO: passo:<id>`, `PARADA caso=<x>:` e `FIM:`.
 // Registro: $FALSO_DIR/sessoes.jsonl, uma linha por início e por fim, com o horário, para provar sobreposição.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -29,7 +31,16 @@ if (!dir) {
 const argv = process.argv.slice(2);
 const prompt = argv[argv.indexOf("-p") + 1] || "";
 const primeira = prompt.split("\n")[0].trim();
-const m = /^\/gm-([a-z-]+)\s*(.*)$/.exec(primeira);
+let m = /^\/gm-([a-z-]+)\s*(.*)$/.exec(primeira);
+// Formato novo (F4a): `[esteira passo=<id> card=<repo>#<n> fase=<k>]` e, no corpo, a última linha `Argumento: <arg>`.
+// Mapeia o passo para a estação que o falso já emula e responde no formato novo.
+const cab = /^\[esteira passo=([a-z-]+) card=\S*?#(\d+)(?: fase=\S+)?\]$/.exec(primeira);
+const novo = !!cab;
+if (cab) {
+  const arg = [...prompt.matchAll(/^Argumento: (.*)$/gm)].pop()?.[1] ?? "";
+  const skillDe = { especificar: "spec", planejar: "plan-tasks", implementar: "implement", entregar: "ship", qa: "qa" }[cab[1]];
+  m = skillDe ? [primeira, skillDe, arg] : null;
+}
 const config = existsSync(join(dir, "claude.json")) ? JSON.parse(readFileSync(join(dir, "claude.json"), "utf8")) : {};
 // config.planning (caminho absoluto): planning fora do repo, em <workspace>/planning/.
 const planning = () => config.planning || join(process.cwd(), "planning");
@@ -40,6 +51,8 @@ function opcao(arg, flag) {
   return i < 0 ? undefined : arg.slice(i + flag.length + 1).split(/\s+/)[0];
 }
 const registrar = (evento, extra = {}) => appendFileSync(join(dir, "sessoes.jsonl"), JSON.stringify({ evento, t: Date.now(), pid: process.pid, cwd: process.cwd(), ...extra }) + "\n");
+// No formato novo a linha final é a do protocolo; no antigo, a de sempre.
+const linhaFinal = (antiga, nova) => (novo ? nova : antiga);
 const responder = (texto) => {
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: texto, session_id: `falso-${process.pid}` }) + "\n");
   process.exit(0);
@@ -59,10 +72,14 @@ let task;
 let pasta;
 if (skill === "spec") {
   estacao = "spec";
-  card = /^#(\d+)/.exec(arg)?.[1];
+  card = /^#(\d+)/.exec(arg)?.[1] ?? cab?.[2];
+} else if (skill === "qa") {
+  estacao = "qa";
+  card = opcao(arg, "--card") ?? cab?.[2];
+  pasta = arg.split(/\s+/)[0];
 } else {
   pasta = arg.split(/\s+/)[0];
-  card = opcao(arg, "--card");
+  card = opcao(arg, "--card") ?? cab?.[2];
   task = opcao(arg, "--task");
   estacao = { "plan-tasks": "plan-tasks", implement: "implement", ship: arg.includes("--merge") ? "ship-merge" : "ship" }[skill];
 }
@@ -84,8 +101,16 @@ const fim = (texto) => {
 if (comportamento.acao === "dormir") {
   await esperar(10 * 60 * 1000);
 }
-if (comportamento.acao === "parada") fim(`Parei.\n\nPARADA: ${comportamento.motivo || "parada pedida pelo teste"}`);
+if (comportamento.acao === "parada") {
+  const motivo = comportamento.motivo || "parada pedida pelo teste";
+  fim(`Parei.\n\n${linhaFinal(`PARADA: ${motivo}`, `PARADA caso=${comportamento.caso || "b"}: ${motivo}`)}`);
+}
 if (comportamento.acao === "semlinha") fim("Terminei, mas esqueci a linha de despacho.");
+
+if (estacao === "qa") {
+  await esperar(comportamento.duracaoMs ?? 100);
+  fim(`QA feito.\n\n${linhaFinal(`PROXIMO: /gm-ship ${pasta} --card ${card}`, "FIM: qa aprovado")}`);
+}
 
 if (estacao === "spec") {
   const d = join(planning(), cfgCard.pasta || `${card}-falso`);
@@ -100,7 +125,8 @@ if (estacao === "spec") {
     git("commit", "-q", "-m", `spec do #${card}`);
     git("push", "-q", "-u", "origin", comportamento.branch);
   }
-  fim(`Spec escrita.\n\nPROXIMO: /gm-plan-tasks ${cfgCard.pasta || `${card}-falso`} --card ${card}`);
+  const p = `${cfgCard.pasta || `${card}-falso`} --card ${card}`;
+  fim(`Spec escrita.\n\n${linhaFinal(`PROXIMO: /gm-plan-tasks ${p}`, `PROXIMO: passo:planejar ${p}`)}`);
 }
 
 if (estacao === "plan-tasks") {
@@ -112,7 +138,7 @@ if (estacao === "plan-tasks") {
     if (novas) linhas.push(`Onda: ${t.onda}`, `Depende de: ${t.dep && t.dep.length ? t.dep.join(", ") : "—"}`, `Toca: ${t.toca.map((p) => `\`${p}\``).join(", ")}`);
     writeFileSync(join(d, t.nome), [...linhas, "", `# Task ${t.nome}`, ""].join("\n"));
   }
-  fim(`Tasks escritas.\n\nPROXIMO: /gm-implement ${pasta} --card ${card}`);
+  fim(`Tasks escritas.\n\n${linhaFinal(`PROXIMO: /gm-implement ${pasta} --card ${card}`, `PROXIMO: passo:implementar ${pasta} --card ${card}`)}`);
 }
 
 if (estacao === "implement") {
@@ -136,7 +162,7 @@ if (estacao === "implement") {
   git("add", "-A");
   const c = git("commit", "-q", "-m", `feat: task ${idTask} (#${card})`, "-m", `Card: #${card}`);
   if (c.status !== 0) fim(`Commit falhou.\n\nPARADA: ${c.stderr.trim()}`);
-  fim(`Task ${idTask} feita.\n\nPROXIMO: /gm-implement ${pasta} --card ${card}`);
+  fim(`Task ${idTask} feita.\n\n${linhaFinal(`PROXIMO: /gm-implement ${pasta} --card ${card}`, `PROXIMO: passo:implementar ${pasta} --card ${card}`)}`);
 }
 
 if (estacao === "ship") {
@@ -149,7 +175,7 @@ if (estacao === "ship") {
     join(pdir, `${numero}.json`),
     JSON.stringify({ number: numero, state: "OPEN", url: `https://github.com/falso/falso/pull/${numero}`, headRefName: branch, baseRefName: "dev", mergedAt: null }),
   );
-  fim(`PR #${numero} aberta.\n\nPROXIMO: /gm-ship ${pasta} --card ${card} --merge`);
+  fim(`PR #${numero} aberta.\n\n${linhaFinal(`PROXIMO: /gm-ship ${pasta} --card ${card} --merge`, `PROXIMO: passo:entregar ${pasta} --card ${card} --merge`)}`);
 }
 
 if (estacao === "ship-merge") {
@@ -160,8 +186,8 @@ if (estacao === "ship-merge") {
     const p = JSON.parse(readFileSync(join(pdir, f), "utf8"));
     if (p.headRefName === branch && p.state === "OPEN") {
       writeFileSync(join(pdir, f), JSON.stringify({ ...p, state: "MERGED", mergedAt: new Date().toISOString() }));
-      fim(`Merge feito.\n\nPARADA: PR #${p.number} na dev; o card espera o trem do /gm-release`);
+      fim(`Merge feito.\n\n${linhaFinal(`PARADA: PR #${p.number} na dev; o card espera o trem do /gm-release`, `FIM: PR #${p.number} na dev; o card espera o trem do /gm-release`)}`);
     }
   }
-  fim("Sem PR aberta para esta branch.\n\nPARADA: sem PR aberta");
+  fim(`Sem PR aberta para esta branch.\n\n${linhaFinal("PARADA: sem PR aberta", "PARADA caso=e: sem PR aberta")}`);
 }

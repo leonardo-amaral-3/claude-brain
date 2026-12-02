@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `skills/_esteira/lib/despacho.mjs`, `scripts/despacho-teste.mjs`, `scripts/claude-falso.mjs`
