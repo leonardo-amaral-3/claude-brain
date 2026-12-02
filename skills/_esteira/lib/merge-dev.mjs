@@ -76,8 +76,14 @@ export function temMotivoDaBase(textoDaSpec) {
 // campos que a condição confere. Todo `achado` precisa de tratamento: `corrigido em <sha>` ou
 // `refutado: <porquê>` (o `corrigido` pode seguir com uma nota depois de `:`) — qualquer outra coisa
 // conta como sem tratamento.
+// Só vale comentário de quem tem associação de escrita com o repo (OWNER, MEMBER, COLLABORATOR): o
+// repo pode ser público, e um gm:g4 de terceiro não pode liberar merge (painel de segurança, F0 do #113).
+export const AUTORES_G4 = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 export function lerG4(comentarios) {
-  const corpos = comentarios.map((c) => c?.body).filter((b) => typeof b === "string" && b.includes("<!-- gm:g4 -->"));
+  const corpos = comentarios
+    .filter((c) => AUTORES_G4.has(c?.authorAssociation))
+    .map((c) => c?.body)
+    .filter((b) => typeof b === "string" && b.includes("<!-- gm:g4 -->"));
   if (corpos.length === 0) return null;
   const corpo = corpos.at(-1);
   const campo = (rotulo) => corpo.match(new RegExp(`^\\W*${rotulo}:\\s*\`?([0-9a-f]{7,40})\`?`, "im"))?.[1] ?? null;
