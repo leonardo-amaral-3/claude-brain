@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { escolherRodada, gitPadrao, lerPareceresDeComentarios } from "./pareceres.mjs";
 import { autoresDaConfig, lerConfig, papeisDaEtapa, qaDaConfig } from "./portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, lerFalas } from "./qa-evidencia.mjs";
-import { autoresPermitidos, comentarioPermitido, lerTratamento, validarTratamento } from "./tratamento.mjs";
+import { autoresPermitidos, cardDaIssue, cardDoCorpoDaPr, comentarioPermitido, lerTratamento, validarTratamento } from "./tratamento.mjs";
 
 export const ACOES = ["merge", "atualizar", "esperar-ci", "parar"];
 // Vizinho nesta mesma pasta (`skills/_esteira/lib/`), no repo e na instalação.
@@ -187,12 +187,11 @@ function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base
       ehAncestralDoHead: (sha) => git.ehAncestral(sha, pr.headRefOid),
       estaNaBase: (sha) => git.ehAncestral(sha, `origin/${base}`),
       parecer: (id) => pareceres.find((p) => p.id_parecer === id) ?? null,
+      cardDaPr: cardDoCorpoDaPr(pr.body),
       card: (n) => {
-        const r = gh(["issue", "view", String(n), "--repo", a.repo, "--json", "state,body,comments"]);
+        const r = gh(["issue", "view", String(n), "--repo", a.repo, "--json", "state,author,body,comments"]);
         if (r.status !== 0) return null;
-        const issue = jsonDe(r.stdout, "gh issue view");
-        const textos = [issue.body ?? "", ...(Array.isArray(issue.comments) ? issue.comments.map((c) => c?.body ?? "") : [])].join("\n");
-        return { estado: issue.state, citaPr: new RegExp(`(?:#|/pull/)${a.pr}(?![0-9])`).test(textos) };
+        return cardDaIssue(jsonDe(r.stdout, "gh issue view"), { pr: a.pr, autores });
       },
     };
     const v = validarTratamento({ achados: rodada.achados, linhas: t.linhas, ctx });
@@ -235,7 +234,7 @@ function ler(argv) {
     throw new ErroDeUso(`não consegui ler ${caminhoSpec}: ${erro.message}`);
   }
 
-  const visao = gh(["pr", "view", numero, "--repo", repo, "--json", "state,baseRefName,mergeable,headRefOid,comments"]);
+  const visao = gh(["pr", "view", numero, "--repo", repo, "--json", "state,baseRefName,mergeable,headRefOid,body,comments"]);
   if (visao.status !== 0) throw new ErroDeUso(`gh pr view falhou: ${visao.stderr.trim()}`);
   const pr = jsonDe(visao.stdout, "gh pr view");
   if (typeof pr?.headRefOid !== "string" || pr.headRefOid === "") throw new ErroDeUso("gh pr view: sem headRefOid");

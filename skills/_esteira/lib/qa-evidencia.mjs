@@ -20,7 +20,7 @@ export const caminhoDoLogDeFalas = (env = process.env) => join(env.CLAUDE_CONFIG
 const sha256 = (buffer) => createHash("sha256").update(buffer).digest("hex");
 const mesmoSha = (a, b) => typeof a === "string" && typeof b === "string" && a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
 
-/** Lê o log inteiro; linha quebrada é ignorada (um acréscimo truncado não derruba o portão). */
+/** Lê o log inteiro; linha quebrada é ignorada (um acréscimo truncado não derruba o portão). Id repetido: vale o primeiro. */
 export function lerFalas({ caminho, ler = (c) => readFileSync(c, "utf8") }) {
   let texto;
   try {
@@ -33,7 +33,8 @@ export function lerFalas({ caminho, ler = (c) => readFileSync(c, "utf8") }) {
     if (linha.trim() === "") continue;
     try {
       const f = JSON.parse(linha);
-      if (typeof f?.id === "string") falas.set(f.id, f);
+      // A primeira ocorrência de um id vale: uma linha acrescentada depois não reescreve a fala original.
+      if (typeof f?.id === "string" && !falas.has(f.id)) falas.set(f.id, f);
     } catch {
       /* linha truncada */
     }

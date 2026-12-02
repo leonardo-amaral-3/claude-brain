@@ -44,8 +44,11 @@ function montarFala({ prompt, sessao, agora = Date.now(), env = process.env }) {
 
 function gravar(fala, env = process.env) {
   const dir = path.join(claudeHome(env), 'esteira');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.appendFileSync(path.join(dir, 'falas.jsonl'), JSON.stringify(fala) + '\n', { flag: 'a' });
+  // O prompt vai em claro: so o dono le (pasta 0700, arquivo 0600), tambem quando ja existiam.
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const arquivo = path.join(dir, 'falas.jsonl');
+  fs.appendFileSync(arquivo, JSON.stringify(fala) + '\n', { flag: 'a', mode: 0o600 });
+  try { fs.chmodSync(dir, 0o700); fs.chmodSync(arquivo, 0o600); } catch (_) { /* outro dono: nao bloqueia */ }
 }
 
 function principal() {

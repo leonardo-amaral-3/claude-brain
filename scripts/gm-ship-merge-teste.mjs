@@ -350,8 +350,10 @@ try {
   console.log("o comando do workflow `portao.yml`, extraído do próprio arquivo, roda verde e vermelho");
   {
     const yml = readFileSync(join(aqui, "..", ".github", "workflows", "portao.yml"), "utf8");
-    const comando = yml.match(/^\s*run:\s*(node skills\/_esteira\/portao-pr\.mjs .+)$/m)?.[1];
-    afirmar(!!comando && comando.includes("--so-comentarios"), "o portao.yml roda `portao-pr.mjs --so-comentarios`");
+    const comando = yml.match(/^\s*run:\s*(node \.portao-base\/skills\/_esteira\/portao-pr\.mjs .+)$/m)?.[1];
+    afirmar(!!comando && comando.includes("--so-comentarios") && comando.includes('--cwd "$GITHUB_WORKSPACE"'), "o portao.yml roda `portao-pr.mjs --so-comentarios` da base, com a PR só como --cwd");
+    afirmar(/ref:\s*\$\{\{\s*github\.base_ref\s*\}\}\s*\n\s*path:\s*\.portao-base/.test(yml), "o script vem do checkout da base, não do da PR");
+    afirmar(!/^\s*run:\s*node skills\//m.test(yml), "nenhum passo roda o script da PR");
     afirmar(/fetch-depth:\s*0/.test(yml) && /^permissions:\n  contents: read\n  pull-requests: read\n  issues: read\n/m.test(yml) && !/write/.test(yml.replace(/^#.*$/gm, "")), "checkout com histórico e permissões só de leitura");
     afirmar(/branches:\s*\[dev\]/.test(yml) && /^\s*pull_request:/m.test(yml), "dispara em pull_request para a dev");
     const RODADA = "codigo-aaaaaaaaaaaa-20261202T100000";
@@ -361,9 +363,9 @@ try {
     const achado = { id: `${RODADA}/revisor-1`, severidade: "media", arquivo: "a.mjs", linha: 3, titulo: "t", evidencia: "e", sugestao: "s" };
     const noCi = (comentarios) => {
       writeFileSync(arquivoCenario, JSON.stringify({ pr: { state: "OPEN", baseRefName: "dev", mergeable: "MERGEABLE", headRefOid: head2, comments: comentarios }, checks: [] }));
-      const r = spawnSync("bash", ["-c", comando.replace("skills/_esteira/portao-pr.mjs", script.replace("lib/merge-dev.mjs", "portao-pr.mjs"))], {
-        cwd: clone, encoding: "utf8", timeout: 60000,
-        env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: arquivoCenario, GITHUB_REPOSITORY: "o/r", BASE_REF: "dev", PR_NUMBER: "7", CLAUDE_CONFIG_DIR: join(raiz, "ci-sem-claude-home"), ...ambienteGit },
+      const r = spawnSync("bash", ["-c", comando.replace(".portao-base/skills/_esteira/portao-pr.mjs", script.replace("lib/merge-dev.mjs", "portao-pr.mjs"))], {
+        cwd: raiz, encoding: "utf8", timeout: 60000,
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: arquivoCenario, GITHUB_REPOSITORY: "o/r", BASE_REF: "dev", PR_NUMBER: "7", GITHUB_WORKSPACE: clone, CLAUDE_CONFIG_DIR: join(raiz, "ci-sem-claude-home"), ...ambienteGit },
       });
       let saida = null;
       try { saida = JSON.parse(r.stdout.trim().split("\n").at(-1)); } catch { /* fica null */ }

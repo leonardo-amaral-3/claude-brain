@@ -84,6 +84,18 @@ afirmar(julga(media, "card #10").ok, "card aberto que cita a PR vale");
 afirmar(/não está aberto/.test(julga(media, "card #11").motivo ?? ""), "card fechado é recusado");
 afirmar(/não cita a PR/.test(julga(media, "card #12").motivo ?? ""), "card que não cita a PR é recusado");
 afirmar(/não existe/.test(julga(media, "card #99").motivo ?? ""), "card inexistente é recusado");
+afirmar(/card da própria PR/.test(avaliarAchado(media, "card #10", { ...ctx, cardDaPr: 10 }).motivo ?? ""), "card #n com o card da própria PR é recusado: não adia nada");
+afirmar(avaliarAchado(media, "card #10", { ...ctx, cardDaPr: 117 }).ok, "outro card, com o card da PR conhecido, vale");
+{
+  const { cardDaIssue, cardDoCorpoDaPr } = await import(join(aqui, "..", "skills", "_esteira", "lib", "tratamento.mjs"));
+  const aut = new Set(["dono"]);
+  const de = (login, assoc, body) => ({ author: { login }, authorAssociation: assoc, body });
+  afirmar(cardDaIssue({ state: "OPEN", author: { login: "dono" }, body: "vem da PR #7", comments: [] }, { pr: "7", autores: aut }).citaPr, "corpo do card aberto pelo autor permitido cita a PR");
+  afirmar(!cardDaIssue({ state: "OPEN", author: { login: "estranho" }, body: "vem da PR #7", comments: [] }, { pr: "7", autores: aut }).citaPr, "corpo de card aberto por terceiro não conta como citação");
+  afirmar(!cardDaIssue({ state: "OPEN", author: { login: "dono" }, body: "", comments: [de("estranho", "NONE", "#7")] }, { pr: "7", autores: aut }).citaPr, "comentário de terceiro citando a PR não conta");
+  afirmar(cardDaIssue({ state: "OPEN", author: { login: "dono" }, body: "", comments: [de("dono", "OWNER", "/pull/7")] }, { pr: "7", autores: aut }).citaPr, "comentário do autor permitido citando a PR conta");
+  afirmar(cardDoCorpoDaPr("**Card:** #117\n\nresto") === 117 && cardDoCorpoDaPr("Card: #9") === 9 && cardDoCorpoDaPr("x\nCard: #9") === null, "o card da PR vem só da primeira linha do corpo");
+}
 
 console.log("refutado");
 afirmar(julga(media, "refutado: o guard está em skills/x/y.mjs:42").ok, "media refutado com arquivo:linha vale");

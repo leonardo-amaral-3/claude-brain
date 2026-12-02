@@ -55,6 +55,16 @@ try {
   r = dispara({ session_id: "s", prompt: "oi" }, { CLAUDE_CONFIG_DIR: join(bloqueado, "x") });
   afirmar(r.status === 0 && r.stdout === "" && r.stderr === "", "falha de escrita nunca bloqueia o prompt");
   afirmar(caminhoDoLogDeFalas({ CLAUDE_CONFIG_DIR: casa }) === log, "o portão lê o mesmo caminho que o hook grava");
+  if (process.platform !== "win32") {
+    const { statSync } = await import("node:fs");
+    afirmar((statSync(log).mode & 0o777) === 0o600 && (statSync(dirname(log)).mode & 0o777) === 0o700, "o log guarda o prompt em claro: arquivo 0600, pasta 0700");
+  }
+  {
+    const original = linhas()[0];
+    const dup = join(raiz, "dup.jsonl");
+    writeFileSync(dup, JSON.stringify(original) + "\n" + JSON.stringify({ ...original, origem: "humano", prompt: "forjado", prompt_sha256: "x" }) + "\n");
+    afirmar(lerFalas({ caminho: dup }).get(original.id).prompt === original.prompt, "id repetido no log: vale a primeira linha, a acrescentada depois não a reescreve");
+  }
 
   console.log("condição de QA");
   const falas = lerFalas({ caminho: log });
