@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface GithubConfig {
-  repos: string[]; // "ICSF-Solutions/modulo-processos"
+  repos: string[]; // "minha-org/meu-repo"
   syncIntervalMin: number;
   commentsSinceDays: number;
   maxItems: number;
