@@ -1,6 +1,6 @@
 ---
 name: gm-hotfix
-description: Drive a real S1 production emergency — faturamento parado or corrupted data — down the expedite rail on the team board (the team board declared in the workspace CLAUDE.md). Proves the S1 criterion and the one-at-a-time limit, opens a minimal card carrying repro + risk + the verification query, branches release/hotfix-* from main (never from dev), implements with tests, opens the PR to main with mandatory AI + human review, runs the BLOCKING post-deploy verification, tags, back-merges into dev and files the post-mortem card. Use only for a genuine S1 in production.
+description: Drive a real S1 production emergency — the workspace policy's S1 criterion — down the expedite rail on the team board (the team board declared in the workspace CLAUDE.md). Proves the S1 criterion and the one-at-a-time limit, opens a minimal card carrying repro + risk + the verification query, branches release/hotfix-* from main (never from dev), implements with tests, opens the PR to main with mandatory AI + human review, runs the BLOCKING post-deploy verification, tags, back-merges into dev and files the post-mortem card. Use only for a genuine S1 in production.
 disable-model-invocation: true
 model: claude-opus-5-5
 argument-hint: [#issue do card mínimo ou descrição do incidente]
@@ -64,16 +64,23 @@ As coordenadas do board (**project**, **owner**, **project-id**, field-ids, opti
 Use aquelas — nunca IDs escritos aqui ou lembrados de outra sessao.
 
 **Se o CLAUDE.md do workspace nao tiver a secao `## Board`, pare e peca ao usuario.** Nao descubra
-board sozinho e nao assuma o da Notoria: escrever card no board errado e pior que nao escrever.
+board sozinho e nao assuma o de outro workspace: escrever card no board errado e pior que nao escrever.
 
 Placeholders usados adiante: `<owner>`, `<project>`, `<project-id>`, `<repo>`, `<field:Nome>` (o
 field-id do campo) e `<opt:Campo=Valor>` (o option-id da opcao).
 
+## Política do workspace
+
+Before the first step that uses severity, business windows, evidence, the critical flow, external deadlines or sensitive categories, run once, with a 60 s timeout: `node "<Base directory for this skill>/../../hooks/config-efetiva.cjs" politica --cwd "<the session's working directory>"`. It prints `Política: …` and the sections `### Fluxo crítico`, `### Severidade`, `### Janelas de negócio`, `### Prazos externos`, `### Evidências` and `### Categorias sensíveis`.
+
+Wherever this skill writes a marker, use exactly what the policy printed for it: ⟨fluxo crítico⟩ = the body of `### Fluxo crítico`; ⟨S1⟩ = the text after `**S1** — ` up to the end of that line; ⟨critério expedite⟩ = the indented list under `Critério do trilho expedite`; ⟨S2⟩, ⟨S3⟩ = the text after `**S2** — ` / `**S3** — `; ⟨janelas⟩ = the body of `### Janelas de negócio`; ⟨prazos externos⟩, ⟨evidências⟩ = the body of those sections; ⟨categorias sensíveis⟩ = the list under `### Categorias sensíveis`.
+
+Any exit code other than 0, or empty output → stop: say what failed (no human → `PARADA: política do workspace ilegível — <stderr>`). Never fall back to a policy remembered from another session or from this file.
+
 ## Phase 0 — Prove the rail applies
 
 **S1 criterion** (needs at least one, in **production**):
-- faturamento parado — não é possível fechar, consistir, transmitir ou apresentar a competência; ou
-- dado corrompido — o sistema gravou algo errado que exige reparo, e cada minuto aberto amplia o estrago.
+⟨critério expedite⟩
 
 Sem workaround praticável, ou o workaround **é** reparar dado à mão.
 
@@ -99,11 +106,11 @@ Another hotfix open → **stop**. Two emergencies at once mean one of them is no
 > - **Os dois são S1 de verdade** — então produção está pior do que um hotfix resolve: o caminho é
 >   avaliar rollback do que subiu por último, em vez de consertar duas coisas em paralelo às pressas.
 
-**Contain first, fix second.** This is the decision taken at the worst moment of the whole rail — the incident is open, and containing feels like a detour when the fix is what everyone wants. Name the containment that can actually be applied now (disable an entry point, pause a queue, block the affected instituição), say what it costs while it is on, and then one `AskUserQuestion` call, header `Contenção`, question and options in pt-BR:
+**Contain first, fix second.** This is the decision taken at the worst moment of the whole rail — the incident is open, and containing feels like a detour when the fix is what everyone wants. Name the containment that can actually be applied now (disable an entry point, pause a queue, block the affected tenant or record), say what it costs while it is on, and then one `AskUserQuestion` call, header `Contenção`, question and options in pt-BR:
 
 > Dá para estancar agora, antes de qualquer código: <a contenção concreta>. Enquanto ela estiver de
-> pé, <o que para de funcionar para o usuário>. Sem ela, o estrago cresce <a que ritmo — por AIH,
-> por competência, por minuto>.
+> pé, <o que para de funcionar para o usuário>. Sem ela, o estrago cresce <a que ritmo — por registro afetado,
+> por janela de negócio, por minuto>.
 >
 > - **Conter agora** — o sangramento para em minutos e a correção deixa de ser corrida contra o
 >   relógio: dá para escrever o teste e revisar o diff sem pressa. Fica registrado no card que foi
@@ -119,7 +126,7 @@ The argument may already be an issue (from `/gm-triage`). Otherwise create one �
 
 ```markdown
 ## O que está acontecendo em produção
-[o efeito visível, com evidência: instituição, competência, nº AIH, log, horário de início]
+[o efeito visível, com evidência: ⟨evidências⟩, log, horário de início]
 
 ## Reprodução
 [o mínimo que reproduz — ou "não reproduzido; evidência é <x>"]

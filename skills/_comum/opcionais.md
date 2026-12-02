@@ -8,6 +8,14 @@ Cabeçalho que exista nas duas fontes é erro (código `2`): um bloco tem uma fo
 
 As seções abaixo são instruções de skill: ficam em inglês, e o que o humano lê fica em pt-BR.
 
+## Política do workspace
+
+Before the first step that uses severity, business windows, evidence, the critical flow, external deadlines or sensitive categories, run once, with a 60 s timeout: `node "<Base directory for this skill>/../../hooks/config-efetiva.cjs" politica --cwd "<the session's working directory>"`. It prints `Política: …` and the sections `### Fluxo crítico`, `### Severidade`, `### Janelas de negócio`, `### Prazos externos`, `### Evidências` and `### Categorias sensíveis`.
+
+Wherever this skill writes a marker, use exactly what the policy printed for it: ⟨fluxo crítico⟩ = the body of `### Fluxo crítico`; ⟨S1⟩ = the text after `**S1** — ` up to the end of that line; ⟨critério expedite⟩ = the indented list under `Critério do trilho expedite`; ⟨S2⟩, ⟨S3⟩ = the text after `**S2** — ` / `**S3** — `; ⟨janelas⟩ = the body of `### Janelas de negócio`; ⟨prazos externos⟩, ⟨evidências⟩ = the body of those sections; ⟨categorias sensíveis⟩ = the list under `### Categorias sensíveis`.
+
+Any exit code other than 0, or empty output → stop: say what failed (no human → `PARADA: política do workspace ilegível — <stderr>`). Never fall back to a policy remembered from another session or from this file.
+
 ## Ambiente na entrada
 
 Before the first test, build or commit — a broken environment found halfway costs the minutes

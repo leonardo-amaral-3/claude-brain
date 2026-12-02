@@ -66,7 +66,7 @@ As coordenadas do board (**project**, **owner**, **project-id**, field-ids, opti
 Use aquelas — nunca IDs escritos aqui ou lembrados de outra sessao.
 
 **Se o CLAUDE.md do workspace nao tiver a secao `## Board`, pare e peca ao usuario.** Nao descubra
-board sozinho e nao assuma o da Notoria: escrever card no board errado e pior que nao escrever.
+board sozinho e nao assuma o de outro workspace: escrever card no board errado e pior que nao escrever.
 
 Placeholders usados adiante: `<owner>`, `<project>`, `<project-id>`, `<repo>`, `<field:Nome>` (o
 field-id do campo) e `<opt:Campo=Valor>` (o option-id da opcao).
@@ -132,6 +132,14 @@ gh issue view <n> --repo <owner>/<repo> --json title,state,body,projectItems
 - **Closed and shipped** → likely regression: create a new card whose title says so and whose body links the old one ("regressão da #X, fechada em <data>").
 - **Nothing found** → continue.
 
+## Política do workspace
+
+Before the first step that uses severity, business windows, evidence, the critical flow, external deadlines or sensitive categories, run once, with a 60 s timeout: `node "<Base directory for this skill>/../../hooks/config-efetiva.cjs" politica --cwd "<the session's working directory>"`. It prints `Política: …` and the sections `### Fluxo crítico`, `### Severidade`, `### Janelas de negócio`, `### Prazos externos`, `### Evidências` and `### Categorias sensíveis`.
+
+Wherever this skill writes a marker, use exactly what the policy printed for it: ⟨fluxo crítico⟩ = the body of `### Fluxo crítico`; ⟨S1⟩ = the text after `**S1** — ` up to the end of that line; ⟨critério expedite⟩ = the indented list under `Critério do trilho expedite`; ⟨S2⟩, ⟨S3⟩ = the text after `**S2** — ` / `**S3** — `; ⟨janelas⟩ = the body of `### Janelas de negócio`; ⟨prazos externos⟩, ⟨evidências⟩ = the body of those sections; ⟨categorias sensíveis⟩ = the list under `### Categorias sensíveis`.
+
+Any exit code other than 0, or empty output → stop: say what failed (no human → `PARADA: política do workspace ilegível — <stderr>`). Never fall back to a policy remembered from another session or from this file.
+
 ## Step 3 — Classify with written criteria
 
 **Tipo**
@@ -141,15 +149,15 @@ gh issue view <n> --repo <owner>/<repo> --json title,state,body,projectItems
 - 🧰 **Débito técnico** — sem efeito visível para o usuário, mas o custo de mudar naquela área subiu.
 
 **Severidade** — critério escrito, não sensação:
-- **S1** — faturamento parado ou dado corrompido em produção. Sem workaround, ou o workaround é reparar dado à mão. → Classe 🔴 Expedite, Rota Hotfix.
-- **S2** — resultado errado ou fluxo travado, **com** workaround praticável.
-- **S3** — incômodo, cosmético, ou dor sem prazo.
+- **S1** — ⟨S1⟩ → Classe 🔴 Expedite, Rota Hotfix.
+- **S2** — ⟨S2⟩
+- **S3** — ⟨S3⟩
 
-**O calendário do SISAIH pesa na severidade.** O mesmo bug não vale o mesmo em dias diferentes do mês: o que atrapalha o fechamento da competência perto da janela de envio sobe de faixa e cai de volta depois dela. Registre isso como data, não como urgência genérica — `S2 hoje; vira S1 se não sair antes do fechamento de <competência>`. Uma severidade que sobe por calendário é 📅 Data fixa na Classe.
+**As janelas de negócio pesam na severidade.** ⟨janelas⟩ Registre isso como data, não como urgência genérica — `S2 hoje; vira S1 se não sair antes de <a data da janela>`. Uma severidade que sobe por calendário é 📅 Data fixa na Classe.
 
-**Classe** — 🔴 Expedite (S1 real) · 📅 Data fixa (prazo externo: fechamento de competência, contrato, obrigação DATASUS) · ⚪ Padrão · 🔧 Intangível (débito, sem dor externa hoje).
+**Classe** — 🔴 Expedite (S1 real) · 📅 Data fixa (prazo externo: ⟨prazos externos⟩) · ⚪ Padrão · 🔧 Intangível (débito, sem dor externa hoje).
 
-**Módulo** — Processos · Faturamento · OCI · ERP · Comum · Cursos.
+**Módulo** — as opções do campo `Módulo` na seção `## Board` do `CLAUDE.md` do workspace.
 
 ## Step 4 — Draft in pt-BR, template by type
 
@@ -158,7 +166,7 @@ Title: short, imperative, in the user's vocabulary (someone searching for the du
 **🐞 Bug**
 ```markdown
 ## Comportamento esperado × observado
-[o que deveria acontecer vs o que acontece — com evidência concreta: nº da AIH, competência, instituição, print, trecho do log]
+[o que deveria acontecer vs o que acontece — com evidência concreta: ⟨evidências⟩]
 
 ## Reprodução
 [passos mínimos; se não foi possível reproduzir, dizer isso e o que foi tentado]
@@ -167,7 +175,7 @@ Title: short, imperative, in the user's vocabulary (someone searching for the du
 [quem é afetado, quantos casos, existe workaround e qual]
 
 ## Severidade
-[S1 | S2 | S3 — com o critério que a justifica; se depende do calendário do SISAIH, a data que vira o jogo]
+[S1 | S2 | S3 — com o critério que a justifica; se depende de uma janela de negócio, a data que vira o jogo]
 
 ## Origem
 [quem reportou · canal · data]
