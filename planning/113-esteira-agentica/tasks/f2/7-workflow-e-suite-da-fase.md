@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 4
 Depende de: 4, 5, 6
 Toca: `.github/workflows/portao.yml`, `scripts/gm-ship-merge-teste.mjs`
