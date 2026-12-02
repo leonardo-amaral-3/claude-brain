@@ -69,7 +69,7 @@ As coordenadas do board (**project**, **owner**, **project-id**, field-ids, opti
 Use aquelas — nunca IDs escritos aqui ou lembrados de outra sessao.
 
 **Se o CLAUDE.md do workspace nao tiver a secao `## Board`, pare e peca ao usuario.** Nao descubra
-board sozinho e nao assuma o da Notoria: escrever card no board errado e pior que nao escrever.
+board sozinho e nao assuma o de outro workspace: escrever card no board errado e pior que nao escrever.
 
 Placeholders usados adiante: `<owner>`, `<project>`, `<project-id>`, `<repo>`, `<field:Nome>` (o
 field-id do campo) e `<opt:Campo=Valor>` (o option-id da opcao).
@@ -150,9 +150,17 @@ git diff --stat origin/main...origin/dev -- 'prisma/schema.prisma'
 
 For a sensitive train, list every migration by name and say what each does — a train carrying accumulated migrations against a 10 GB table is the difference between a Tuesday and an outage.
 
+## Política do workspace
+
+Before the first step that uses severity, business windows, evidence, the critical flow, external deadlines or sensitive categories, run once, with a 60 s timeout: `node "<Base directory for this skill>/../../hooks/config-efetiva.cjs" politica --cwd "<the session's working directory>"`. It prints `Política: …` and the sections `### Fluxo crítico`, `### Severidade`, `### Janelas de negócio`, `### Prazos externos`, `### Evidências` and `### Categorias sensíveis`.
+
+Wherever this skill writes a marker, use exactly what the policy printed for it: ⟨fluxo crítico⟩ = the body of `### Fluxo crítico`; ⟨S1⟩ = the text after `**S1** — ` up to the end of that line; ⟨critério expedite⟩ = the indented list under `Critério do trilho expedite`; ⟨S2⟩, ⟨S3⟩ = the text after `**S2** — ` / `**S3** — `; ⟨janelas⟩ = the body of `### Janelas de negócio`; ⟨prazos externos⟩, ⟨evidências⟩ = the body of those sections; ⟨categorias sensíveis⟩ = the list under `### Categorias sensíveis`.
+
+Any exit code other than 0, or empty output → stop: say what failed (no human → `PARADA: política do workspace ilegível — <stderr>`). Never fall back to a policy remembered from another session or from this file.
+
 ## Phase 3 — Ensaio (sensitive trains only)
 
-A **release environment** is a copy of production where the accumulated migrations and the data treatment run before they count, with acceptance queries comparing faturamento before and after; only what passes gets promoted. The workspace `CLAUDE.md` says whether one exists and how to run the payload against it (`## Convenções da esteira`, item *Ambiente de ensaio*). **Declared:** run it as declared, put the result under `### Ensaio` in the release notes, and a red result holds the train. **Not declared, or declared `não`:** do not pretend it happened. Stop: name every migration and data treatment in the payload in the message — what each one does, against which table, how much data — and then one `AskUserQuestion` call, header `Ensaio`, question and options in pt-BR:
+A **release environment** is a copy of production where the accumulated migrations and the data treatment run before they count, with acceptance queries comparing ⟨fluxo crítico⟩ before and after; only what passes gets promoted. The workspace `CLAUDE.md` says whether one exists and how to run the payload against it (`## Convenções da esteira`, item *Ambiente de ensaio*). **Declared:** run it as declared, put the result under `### Ensaio` in the release notes, and a red result holds the train. **Not declared, or declared `não`:** do not pretend it happened. Stop: name every migration and data treatment in the payload in the message — what each one does, against which table, how much data — and then one `AskUserQuestion` call, header `Ensaio`, question and options in pt-BR:
 
 > Este trem carrega <as migrations/tratamentos, pelo nome>, e este workspace não declara — ou declara
 > que não há — um ambiente de ensaio, a cópia de produção onde isto rodaria antes de valer. Não há
@@ -160,7 +168,7 @@ A **release environment** is a copy of production where the accumulated migratio
 > fazer sem essa prova.
 >
 > - **Segurar o trem** — nada sobe; os cards ficam em 🚂 Release até um ambiente de ensaio ser
->   declarado no `CLAUDE.md` do workspace. É o caminho correto quando o trem toca faturamento ou
+>   declarado no `CLAUDE.md` do workspace. É o caminho correto quando o trem toca ⟨fluxo crítico⟩ ou
 >   reescreve dado.
 > - **Partir o trem** — a parte trivial sobe hoje por uma branch `release/<data>` (cherry-pick a
 >   partir de `origin/main`; o `pr-branch-check` aceita `release/*` em `main`) e os cards sensíveis
@@ -174,7 +182,7 @@ affected card: `promovido sem ensaio em ambiente release — decisão registrada
 identity, and the train PR carries the identity better anyway — whoever approved and merged it is
 recorded by GitHub, checkable months later, which a name typed into release notes never is.
 
-Never argue one option into being the obvious one. When the train touches data or faturamento, say
+Never argue one option into being the obvious one. When the train touches data or ⟨fluxo crítico⟩, say
 in the message that holding or splitting is what this skill recommends — as information, before the
 call, never as pressure inside it.
 
@@ -258,7 +266,7 @@ a person. It runs after the train PR is open and before the merge.
 
 1. The merge is this skill's point of no return, so it goes to the human by the *ação irreversível* set from `## Como perguntar e como aprovar`: header `Merge`, options in pt-BR, and the physical consequence written into each `description` — never a bare verb.
 
-   > - **Mergear e subir** — o faturamento passa a rodar este código em minutos: o merge em `main`
+   > - **Mergear e subir** — ⟨fluxo crítico⟩ passa a rodar este código em minutos: o merge em `main`
    >   dispara o `deploy.yml` sozinho e as migrations rodam no boot do contêiner. **Não existe passo
    >   manual entre o merge e produção**, e desfazer é outro deploy, não um botão.
    > - **Revisar antes de mergear** — nada é mergeado agora; volto com o que você apontar (o diff de

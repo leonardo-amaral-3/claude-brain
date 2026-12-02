@@ -243,6 +243,32 @@ try {
     gravarSpec(textoSpec);
   }
 
+  console.log("sensivel: registro no formato novo (politica, três categorias) continua o contrato do --consultar");
+  {
+    const doHead = (c) => { c.pr.headRefOid = head2; comentarioG4(c, { headFinal: head2, portao: head2 }); };
+    // Rodada com `politica` (F2 do #100): três categorias, sem a de domínio, como num workspace sem pack.
+    const politica = { preset: "gm-github@1", pack: null, categorias: ["dado", "deploy", "migration"] };
+    const gravarNovo = (texto, uniao) => {
+      writeFileSync(spec, texto);
+      const rodada = { sha256: createHash("sha256").update(texto).digest("hex"), politica, categorias: Object.fromEntries(politica.categorias.map((c) => [c, { motivos: uniao[c] }])) };
+      writeFileSync(registro, JSON.stringify({ rodadas: [rodada], uniao }));
+    };
+    gravarNovo(textoSpec, { dado: [], deploy: [], migration: [] });
+    let { saida } = mudar(doHead);
+    afirmar(saida?.condicoes.sensivel === true && saida.falhas.length === 0, "união vazia nas três categorias → sensivel true, sem falhas");
+    gravarNovo(textoSpec, { dado: [], deploy: ["autor"], migration: ["jev-indisponivel"] });
+    ({ saida } = mudar(doHead));
+    afirmar(saida?.pode === false && saida.condicoes.sensivel === false && saida.falhas.some((f) => f.includes("união não vazia: deploy, migration")), "união não vazia numa política de três → sensivel false, com as categorias");
+    gravarNovo(textoSpec, { dado: ["jev-indisponivel"], deploy: ["jev-indisponivel"], migration: ["jev-indisponivel"] });
+    ({ saida } = mudar(doHead));
+    afirmar(saida?.condicoes.sensivel === false && saida.falhas.some((f) => f.includes("união não vazia: dado, deploy, migration")), "as três categorias com motivo → sensivel false, e o motivo lista as três");
+    // Registro com `politica` que nomeia categoria fora da união: ilegível, e ilegível é sensível.
+    writeFileSync(registro, JSON.stringify({ rodadas: [{ sha256: createHash("sha256").update(textoSpec).digest("hex"), politica }], uniao: { dado: [] } }));
+    ({ saida } = mudar(doHead));
+    afirmar(saida?.condicoes.sensivel === false && saida.falhas.some((f) => f.includes("registro ilegível")), "politica que nomeia categoria fora da união → registro ilegível, sensível");
+    gravarSpec(textoSpec);
+  }
+
   console.log("só leitura");
   {
     const status = () => git(clone, "status", "--porcelain");
