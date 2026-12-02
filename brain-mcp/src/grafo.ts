@@ -1,11 +1,11 @@
 // Grafo de entidades do produto.
 //
-// Até aqui o cérebro só sabia que dois documentos compartilhavam palavras. O card #1072,
-// o PR #1078, a spec em planning/1072-… e o arquivo aihDeFragmento.ts são a MESMA história,
+// Até aqui o cérebro só sabia que dois documentos compartilhavam palavras. O card #214,
+// o PR #218, a spec em planning/214-… e o arquivo estornoParcial.ts são a MESMA história,
 // e essa ligação existe explícita nos dados — só nunca tinha sido lida:
 //
-//   - o corpo do PR traz "**Card:** #1072"
-//   - o branch do PR ("feat/1072-gestao-aihs-linha-fragmento") traz número E slug da feature
+//   - o corpo do PR traz "**Card:** #214"
+//   - o branch do PR ("feat/214-estorno-parcial") traz número E slug da feature
 //   - a pasta em planning começa com o número do card
 //   - specs e PRs citam os arquivos que mexem, em crase
 //
@@ -181,8 +181,8 @@ export class Grafo {
 
       // ---- passada 1: cria cards, PRs, features e docs de planning
       // Cards e PRs dividem a numeração DENTRO de um repo, mas repos diferentes repetem
-      // números à vontade: o #1078 do faturamento não tem nada a ver com o #1078 do
-      // processos. Por isso a resolução é sempre repo-primeiro, e o atalho só-por-número
+      // números à vontade: o #214 da loja-api não tem nada a ver com o #214 da
+      // loja-web. Por isso a resolução é sempre repo-primeiro, e o atalho só-por-número
       // vale apenas para números que aparecem uma única vez no workspace inteiro.
       interface Ref {
         id: number;
@@ -381,9 +381,20 @@ export class Grafo {
 
   // ------------------------------------------------------------ consulta
 
-  /** Resolve "1072", "#1072", "card 1072", "aihDeFragmento.ts" ou um slug para entidades. */
+  /**
+   * Resolve "214", "#214", "card 214", "loja-api#214", "dono/loja-api#214", "estornoParcial.ts" ou
+   * um slug para entidades. A forma com repo (`repo#n`, `owner/repo#n`) so devolve o card e o PR
+   * daquele repo, mesmo vazio: cair no numero puro misturaria repos de mesmo numero. A chave do
+   * grafo nao tem owner, entao o owner e descartado aqui.
+   */
   resolver(consulta: string): Entidade[] {
     const q = consulta.trim();
+    const qual = q.match(/^(?:([\w.-]+)\/)?([\w.-]+)#(\d+)$/);
+    if (qual) {
+      return this.db
+        .prepare("SELECT * FROM entidades WHERE chave IN (?, ?) ORDER BY tipo")
+        .all(`card:${qual[2]}#${qual[3]}`, `pr:${qual[2]}#${qual[3]}`) as unknown as Entidade[];
+    }
     const num = q.match(/(\d{3,5})/)?.[1];
     const achados: Entidade[] = [];
     if (num) {

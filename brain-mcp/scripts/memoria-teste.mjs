@@ -83,6 +83,28 @@ try {
     afirmar(mensais.length > 0, "cli: espelho do git gravado em BRAIN_DATA/git");
     afirmar(!existsSync(join(raiz, "data", "git", "loja-api")), "cli: nada gravado em <pacote>/data/git/loja-api");
   }
+
+  // ---- grafo.resolver qualificado (R3.5) --------------------------------------------------------
+  // Dois repos com o mesmo numero: `repo#n` e `owner/repo#n` ficam no repo; o numero puro continua
+  // casando nos dois (sem regressao); forma qualificada sem entidade devolve vazio, sem cair no puro.
+  {
+    const { openDb } = await import(pathToFileURL(join(dist, "db.js")).href);
+    const { Grafo } = await import(pathToFileURL(join(dist, "grafo.js")).href);
+    const db = openDb(join(tmp, "grafo.db"));
+    const ins = db.prepare("INSERT INTO entidades (tipo, chave, titulo, repo) VALUES (?, ?, ?, ?)");
+    for (const [tipo, chave, repo] of [["card", "card:a#7", "a"], ["pr", "pr:a#7", "a"], ["card", "card:b#7", "b"]]) ins.run(tipo, chave, `t ${chave}`, repo);
+    const g = new Grafo(db, { dir: join(tmp, "sem-git"), repos: [] });
+    const chaves = (q) => g.resolver(q).map((e) => e.chave).sort();
+    igual(chaves("a#7"), ["card:a#7", "pr:a#7"], "resolver repo#n: so o repo a");
+    igual(chaves("dono/b#7"), ["card:b#7"], "resolver owner/repo#n: owner descartado, so o repo b");
+    igual(chaves("c#7"), [], "resolver repo#n sem entidade: vazio, nao cai no numero puro");
+    igual(chaves("#7"), ["card:a#7", "card:b#7", "pr:a#7"], "resolver #7: <3 digitos cai no LIKE de sempre (sem regressao)");
+    ins.run("card", "card:a#214", "estorno", "a");
+    ins.run("card", "card:b#214", "estorno", "b");
+    igual(chaves("214"), ["card:a#214", "card:b#214"], "resolver numero puro: os dois repos, sem regressao");
+    igual(chaves("#214"), ["card:a#214", "card:b#214"], "resolver #n: os dois repos, sem regressao");
+    db.close();
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
