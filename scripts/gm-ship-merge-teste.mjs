@@ -6,7 +6,7 @@
 // Sai 0 se todos os cenários passam, 1 se algum falha.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -347,6 +347,38 @@ try {
     rmSync(join(falas, "falas.jsonl"));
   }
 
+  console.log("o comando do workflow `portao.yml`, extraído do próprio arquivo, roda verde e vermelho");
+  {
+    const yml = readFileSync(join(aqui, "..", ".github", "workflows", "portao.yml"), "utf8");
+    const comando = yml.match(/^\s*run:\s*(node skills\/_esteira\/portao-pr\.mjs .+)$/m)?.[1];
+    afirmar(!!comando && comando.includes("--so-comentarios"), "o portao.yml roda `portao-pr.mjs --so-comentarios`");
+    afirmar(/fetch-depth:\s*0/.test(yml) && /^permissions:\n  contents: read\n  pull-requests: read\n  issues: read\n/m.test(yml) && !/write/.test(yml.replace(/^#.*$/gm, "")), "checkout com histórico e permissões só de leitura");
+    afirmar(/branches:\s*\[dev\]/.test(yml) && /^\s*pull_request:/m.test(yml), "dispara em pull_request para a dev");
+    const RODADA = "codigo-aaaaaaaaaaaa-20261202T100000";
+    const parecerDe = (papel, achados = []) => ({ versao: 1, rodada: RODADA, id_parecer: `${RODADA}/${papel}`, papel, etapa: "codigo", executor: "claude", executor_pedido: "claude", modelo: "m", head_revisado: head2, estado: "ok", motivo: null, envio_sha256: null, achados, divergencias: [], resumo: "r", ms: 1 });
+    const dono = (body) => ({ author: { login: "o" }, authorAssociation: "OWNER", body }); // o dono de o/r
+    const cp = (p) => dono(`<!-- gm:parecer id=${p.id_parecer} -->\n\`\`\`json\n${JSON.stringify(p)}\n\`\`\`\n`);
+    const achado = { id: `${RODADA}/revisor-1`, severidade: "media", arquivo: "a.mjs", linha: 3, titulo: "t", evidencia: "e", sugestao: "s" };
+    const noCi = (comentarios) => {
+      writeFileSync(arquivoCenario, JSON.stringify({ pr: { state: "OPEN", baseRefName: "dev", mergeable: "MERGEABLE", headRefOid: head2, comments: comentarios }, checks: [] }));
+      const r = spawnSync("bash", ["-c", comando.replace("skills/_esteira/portao-pr.mjs", script.replace("lib/merge-dev.mjs", "portao-pr.mjs"))], {
+        cwd: clone, encoding: "utf8", timeout: 60000,
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: arquivoCenario, GITHUB_REPOSITORY: "o/r", BASE_REF: "dev", PR_NUMBER: "7", CLAUDE_CONFIG_DIR: join(raiz, "ci-sem-claude-home"), ...ambienteGit },
+      });
+      let saida = null;
+      try { saida = JSON.parse(r.stdout.trim().split("\n").at(-1)); } catch { /* fica null */ }
+      return { r, saida };
+    };
+    const limpo = [cp(parecerDe("revisor")), cp(parecerDe("arquiteto"))];
+    let x = noCi(limpo);
+    afirmar(x.r.status === 0 && x.saida?.ok === true && x.saida.modo === "so-comentarios", "pareceres no head, sem achado → o comando do workflow sai 0");
+    x = noCi([cp(parecerDe("revisor", [achado])), cp(parecerDe("arquiteto"))]);
+    afirmar(x.r.status === 1 && x.saida?.ok === false && x.saida.falhas.some((f) => f.includes("revisor-1")), "achado sem tratamento → o comando sai 1, nomeando o achado");
+    x = noCi([cp(parecerDe("revisor", [achado])), cp(parecerDe("arquiteto")), dono(`<!-- gm:g4 rodada=${RODADA} -->\n${RODADA}/revisor-1: corrigido em ${head.slice(0, 9)}\n`)]);
+    afirmar(x.r.status === 0, "achado corrigido por sha da branch, pelo dono → sai 0");
+    afirmar(!existsSync(join(raiz, "ci-sem-claude-home")), "o check do CI não toca <CLAUDE_HOME>");
+  }
+
   console.log("só leitura");
   {
     const status = () => git(clone, "status", "--porcelain");
@@ -389,6 +421,15 @@ try {
   }
 } finally {
   rmSync(raiz, { recursive: true, force: true });
+}
+
+// A suíte da F2 inteira por um comando só (E1): cada teste novo roda em processo próprio, e qualquer um que
+// saia diferente de 0 derruba este.
+console.log("testes do portão da F2 (agregados)");
+for (const nome of ["portao-tratamento", "portao-pareceres", "portao-qa", "portao-pr", "portao-hook"]) {
+  const r = spawnSync(process.execPath, [join(aqui, `${nome}-teste.mjs`)], { encoding: "utf8", timeout: 300000 });
+  afirmar(r.status === 0, `${nome}-teste.mjs sai 0`);
+  if (r.status !== 0) console.log(`${r.stdout.split("\n").filter((l) => l.includes("FALHA")).join("\n")}\n${r.stderr}`);
 }
 
 console.log(falhas === 0 ? "\ntudo certo" : `\n${falhas} falha(s)`);

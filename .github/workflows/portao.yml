@@ -1,0 +1,37 @@
+# O check `portao` da dev (F2 do #113, R3, camada "status check"): recusa a PR enquanto houver achado sem
+# tratamento. Lê só comentários e git (E4): autor permitido, pareceres `gm:parecer` da etapa `codigo` no head
+# e o tratamento de cada achado. NÃO confere QA nem falas (moram na máquina: conferidos no `--local` e no
+# `merge-dev.mjs`). PR sem nenhum `gm:parecer` cai na regra antiga do `gm:g4` (transição até a F4c).
+#
+# Sem dependência instalada e sem suíte. Token só de leitura. Este arquivo não liga proteção de branch nem
+# muda configuração do repo: tornar o check `portao` obrigatório na `dev` é decisão de quem administra o repo.
+#
+# O evento `pull_request` não dispara quando só um comentário chega. Depois de publicar os `gm:parecer` e o
+# `gm:g4`, quem os publica reexecuta o check (`gh run rerun`), ou um push novo o refaz.
+name: portao
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+jobs:
+  portao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout com histórico
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Portão de achados
+        run: node skills/_esteira/portao-pr.mjs --so-comentarios --repo "$GITHUB_REPOSITORY" --base "$BASE_REF" --pr "$PR_NUMBER"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
