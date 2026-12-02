@@ -29,7 +29,7 @@
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,7 +46,6 @@ export const PARALELO_PADRAO = 3; // a linha `Paralelo` do CLAUDE.md do workspac
 export const LIMITE_ARTEFATO = 300_000; // bytes do artefato no prompt; o resto o papel lê pelo caminho
 
 // As tools do executor Claude: leitura de código e de histórico, e só as tools de leitura do brain.
-export const TOOLS_BASE = ["Read", "Grep", "Glob", "Bash"];
 export const PERMITIDAS = ["Read", "Grep", "Glob", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)"];
 export const TOOLS_BRAIN = ["search_context", "read_doc", "vizinhanca", "feature_timeline"];
 export const PROIBIDAS = [
@@ -59,7 +58,15 @@ export const PROIBIDAS = [
   "Task",
   "mcp__brain__lembrar",
   "mcp__brain__reindex",
+  // `git diff/log/show` com estas opções escrevem em arquivo ou rodam programa configurado no repo.
+  "Bash(*--output*)",
+  "Bash(*--ext-diff*)",
+  "Bash(*--textconv*)",
 ];
+// O que um papel pode pedir em `tools_claude`: só restringir o conjunto acima, nunca ampliar (#100: o pack
+// nunca concede permissão). Qualquer outra tool no frontmatter é erro de carga.
+export const TOOLS_PAPEL_PERMITIDAS = new Set(PERMITIDAS);
+export const LIMITE_SAIDA = 5_000_000; // bytes de stdout/stderr guardados de um executor
 
 class ErroDeUso extends Error {}
 class ErroDeConfig extends Error {}
@@ -101,6 +108,8 @@ export function carregarPapeis(pastas) {
       if (fora.length) throw new ErroDeConfig(`papel ${id}: etapa desconhecida: ${fora.join(", ")}`);
       if (typeof fm.precisa_brain !== "boolean") throw new ErroDeConfig(`papel ${id}: precisa_brain deve ser true ou false`);
       if (fm.tools_claude !== undefined && !Array.isArray(fm.tools_claude)) throw new ErroDeConfig(`papel ${id}: tools_claude deve ser uma lista`);
+      const amplia = (fm.tools_claude || []).filter((t) => !TOOLS_PAPEL_PERMITIDAS.has(t));
+      if (amplia.length) throw new ErroDeConfig(`papel ${id}: tools_claude só restringe o conjunto de leitura (${PERMITIDAS.join(", ")}); fora dele: ${amplia.join(", ")}`);
       if (!corpo) throw new ErroDeConfig(`papel ${id}: sem mandato`);
       if (papeis.has(id)) throw new ErroDeConfig(`papel ${id} repetido (${join(pasta, arq)})`);
       papeis.set(id, { id, nome: fm.nome, etapas: fm.etapas, precisa_brain: fm.precisa_brain, tools_claude: fm.tools_claude || null, mandato: corpo });
@@ -267,7 +276,7 @@ export function montarPrompt({ entrada, textoArtefato }) {
     "```",
     "",
     `<artefato caminho="${entrada.artefato.caminho}" sha256="${entrada.artefato.sha256}">`,
-    corpo.split("</artefato>").join("<\\/artefato>") + nota,
+    corpo.replace(/<\s*\/\s*artefato\b[^>]*>/gi, "<\\/artefato>") + nota,
     "</artefato>",
     "",
   ].join("\n");
@@ -337,6 +346,7 @@ export function validarResposta(obj, papel) {
 /** Roda um binário (ou o falso) com o prompt no stdin. Nunca lança: devolve {codigo, stdout, stderr, timeout}. */
 export function rodar({ binario, args, cwd, env, entrada, timeoutMs, falso }) {
   const [cmd, argv] = falso ? [process.execPath, [falso, binario, ...args]] : [binario, args];
+  const acumular = (atual, d) => (atual.length >= LIMITE_SAIDA ? atual : (atual + d).slice(0, LIMITE_SAIDA));
   return new Promise((ok) => {
     let stdout = "";
     let stderr = "";
@@ -350,16 +360,21 @@ export function rodar({ binario, args, cwd, env, entrada, timeoutMs, falso }) {
       ok({ codigo, stdout, stderr, timeout });
     };
     try {
-      filho = spawn(cmd, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+      // Grupo de processos próprio: o timeout mata o executor e os filhos dele (o MCP, os comandos).
+      filho = spawn(cmd, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     } catch (e) {
       return ok({ codigo: -1, stdout: "", stderr: e.message, timeout: false });
     }
     const timer = setTimeout(() => {
       timeout = true;
-      filho.kill("SIGKILL");
+      try {
+        process.kill(-filho.pid, "SIGKILL");
+      } catch {
+        filho.kill("SIGKILL");
+      }
     }, timeoutMs);
-    filho.stdout.on("data", (d) => (stdout += d));
-    filho.stderr.on("data", (d) => (stderr += d));
+    filho.stdout.on("data", (d) => (stdout = acumular(stdout, d)));
+    filho.stderr.on("data", (d) => (stderr = acumular(stderr, d)));
     filho.on("error", (e) => {
       stderr += e.message;
       fim(-1);
@@ -370,7 +385,7 @@ export function rodar({ binario, args, cwd, env, entrada, timeoutMs, falso }) {
   });
 }
 
-/** O `mcpServers.brain` do Claude desta máquina (só leitura), para o executor ter só o brain. */
+/** O `mcpServers.brain` do Claude desta máquina (só leitura), para o executor ter só o brain; `{}` sem ele. */
 function mcpDoBrain(env) {
   const candidatos = [env.CLAUDE_CONFIG_DIR && join(env.CLAUDE_CONFIG_DIR, ".claude.json"), join(env.HOME || homedir(), ".claude.json")].filter(Boolean);
   for (const c of candidatos) {
@@ -386,14 +401,18 @@ function mcpDoBrain(env) {
 
 /** Os argumentos do `claude -p` do papel (a spec: `### F1` › Executor Claude). */
 export function argumentosClaude({ papel, arquivoSettings, arquivoMcp, modelo }) {
-  const tools = papel.tools_claude || TOOLS_BASE;
-  const permitidas = papel.tools_claude ? papel.tools_claude : PERMITIDAS;
+  // `tools_claude` já foi conferido na carga: é subconjunto de PERMITIDAS. `--tools` leva os nomes base.
+  const permitidas = papel.tools_claude ? papel.tools_claude.filter((t) => TOOLS_PAPEL_PERMITIDAS.has(t)) : PERMITIDAS;
+  const tools = [...new Set(permitidas.map((t) => t.replace(/\(.*$/, "")))];
   const brain = TOOLS_BRAIN.map((t) => `mcp__brain__${t}`);
   const args = [
     "-p",
     "--output-format", "json",
     "--no-session-persistence",
     "--permission-mode", "dontAsk",
+    // Ignora as settings do usuário e do projeto (as regras `allow` delas valeriam no dontAsk) e confina
+    // as tools de arquivo aos diretórios de trabalho; vale só o `--settings` gerado.
+    "--restricted",
     "--settings", arquivoSettings,
     "--strict-mcp-config",
     "--mcp-config", arquivoMcp,
@@ -420,15 +439,27 @@ export function lerSaidaClaude(stdout) {
   return { texto: stdout, modelo: null, erroDoClaude: false };
 }
 
-async function executarClaude({ papel, entrada, prompt, cwd, env, timeoutMs, falso }) {
+/** Variáveis de credencial que o papel não precisa (gh, nuvem, CI). O login do Claude fica. */
+const CREDENCIAL_DE_TERCEIRO = /^(?:GH_|GITHUB_|GITLAB_|AWS_|AZURE_|GOOGLE_|GCLOUD_|CLOUDSDK_|OPENAI_|NPM_TOKEN$|NODE_AUTH_TOKEN$|DOCKER_|SSH_AUTH_SOCK$)|(?:TOKEN|SECRET|PASSWORD|PASSWD)/i;
+const LOGIN_DO_CLAUDE = /^(?:ANTHROPIC_|CLAUDE_)/;
+export function ambienteClaude(env) {
+  const novo = {};
+  for (const [k, v] of Object.entries(env)) if (LOGIN_DO_CLAUDE.test(k) || !CREDENCIAL_DE_TERCEIRO.test(k)) novo[k] = v;
+  return novo;
+}
+
+async function executarClaude({ papel, entrada, prompt, cwd, env, timeoutMs, falso, contextoBrain }) {
   const tmp = mkdtempSync(join(tmpdir(), "painel-claude-"));
   try {
     const arquivoSettings = join(tmp, "settings.json");
     const arquivoMcp = join(tmp, "mcp.json");
+    const mcp = mcpDoBrain(env);
+    // Papel que precisa do brain sem o brain e sem o contexto já calculado: o parecer não finge que consultou.
+    if (papel.precisa_brain && !contextoBrain && !mcp.mcpServers.brain) return { falha: "sem-brain", detalhe: "o papel precisa do brain e não há mcpServers.brain nesta máquina" };
     writeFileSync(arquivoSettings, JSON.stringify({ hooks: {}, disableAllHooks: true }));
-    writeFileSync(arquivoMcp, JSON.stringify(mcpDoBrain(env)), { mode: 0o600 });
+    writeFileSync(arquivoMcp, JSON.stringify(mcp), { mode: 0o600 });
     const args = argumentosClaude({ papel, arquivoSettings, arquivoMcp, modelo: env.BRAIN_PAINEL_MODELO });
-    const r = await rodar({ binario: "claude", args, cwd, env, entrada: prompt, timeoutMs, falso });
+    const r = await rodar({ binario: "claude", args, cwd, env: ambienteClaude(env), entrada: prompt, timeoutMs, falso });
     if (r.timeout) return { falha: "timeout" };
     if (r.codigo !== 0) return { falha: `codigo-${r.codigo}`, detalhe: r.stderr.slice(0, 300) };
     const { texto, modelo, erroDoClaude } = lerSaidaClaude(r.stdout);
@@ -453,7 +484,7 @@ async function executarClaude({ papel, entrada, prompt, cwd, env, timeoutMs, fal
  *    bloqueiam;
  *  - papel com `precisa_brain` só vai ao GPT com o `contexto_brain` já calculado no envelope.
  */
-export function escolherExecutor({ papel, card, repo, config, contextoBrain }) {
+export function escolherExecutor({ papel, card, repo, repoGpt, config, contextoBrain }) {
   const painel = config.painel;
   const dist = (painel.distribuicao || {})[papel.id] || "claude";
   const querGpt = dist === "gpt" || (dist === "alternar" && card.numero % 2 === 1);
@@ -461,7 +492,9 @@ export function escolherExecutor({ papel, card, repo, config, contextoBrain }) {
   if (papel.precisa_brain && !contextoBrain) return { pedido: "claude", bloqueio: null };
   const origem = config.origem || {};
   const daMaquina = origem["painel.gpt"] === "workspace" && origem["painel.gpt_repos"] === "workspace";
-  const naLista = Array.isArray(painel.gpt_repos) && painel.gpt_repos.includes(repo);
+  // O repo da allowlist é o do `origin` do cwd (`repoGpt`), não o que o chamador escreveu em `--card`.
+  const alvo = repoGpt !== undefined ? repoGpt : repo;
+  const naLista = !!alvo && Array.isArray(painel.gpt_repos) && painel.gpt_repos.includes(alvo);
   return { pedido: "gpt", bloqueio: daMaquina && naLista ? null : "bloqueado-por-politica" };
 }
 
@@ -478,7 +511,9 @@ export const REGRAS_SEGREDO = [
   ["chave-google", /\bAIza[0-9A-Za-z_-]{35}\b/],
   ["jwt", /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
   ["url-com-senha", /:\/\/[^\s:@/]+:[^\s@/]{3,}@/],
-  ["atribuicao-de-segredo", /(?:password|passwd|secret|token|api[_-]?key|senha)["']?\s*[:=]\s*["']?[A-Za-z0-9/+=_-]{20,}/i],
+  ["chave-secreta-aws", /secret_?(?:access_?)?key["']?\s*[:=]\s*["']?[A-Za-z0-9/+=]{40}/i],
+  // Limiar baixo de propósito: um falso positivo só faz o papel rodar com Claude; um falso negativo vaza.
+  ["atribuicao-de-segredo", /(?:password|passwd|secret|token|api[_-]?key|senha)["']?\s*[:=]\s*["']?[A-Za-z0-9/+=_!@#$%^&*.-]{6,}/i],
 ];
 
 /** Regex do repo. Devolve os NOMES das regras que casaram — nunca o valor. */
@@ -559,7 +594,8 @@ function ambienteCodex(env, codexHome, comFalso) {
 async function executarGpt({ entrada, textoArtefato, env, timeoutMs, falso }) {
   const tmp = mkdtempSync(join(tmpdir(), "painel-codex-"));
   try {
-    // cwd numa cópia mínima do artefato: o Codex só enxerga isto.
+    // cwd numa cópia mínima do artefato. Não é confinamento de leitura: o `--sandbox read-only` do Codex
+    // barra escrita e rede, não a leitura de outros caminhos da máquina (limite registrado na emenda da F1).
     const area = join(tmp, "area");
     mkdirSync(area);
     const nomeCopia = `artefato${extname(entrada.artefato.caminho) || ".txt"}`;
@@ -567,8 +603,9 @@ async function executarGpt({ entrada, textoArtefato, env, timeoutMs, falso }) {
     const entradaGpt = { ...entrada, artefato: { caminho: nomeCopia, sha256: entrada.artefato.sha256 } };
     const prompt = montarPrompt({ entrada: entradaGpt, textoArtefato });
 
-    // O scanner roda sobre tudo o que vai sair, antes de existir um CODEX_HOME.
-    const segredos = escanearEnvelope(prompt, env);
+    // O scanner roda sobre tudo o que vai sair, antes de existir um CODEX_HOME: o prompt e o artefato
+    // inteiro (acima de LIMITE_ARTEFATO o prompt é truncado, mas a cópia em `area/` não, e o Codex a lê).
+    const segredos = [...new Set([...escanearEnvelope(prompt, env), ...escanearEnvelope(textoArtefato, env)])];
     if (segredos.length) return { falha: "segredo-no-envelope", detalhe: `regras: ${segredos.join(", ")}` };
 
     // CODEX_HOME isolado: config gerada e o login por link (o Codex renova o token no próprio arquivo).
@@ -608,9 +645,13 @@ async function executarGpt({ entrada, textoArtefato, env, timeoutMs, falso }) {
 /**
  * Roda o papel e devolve o parecer (sem `divergencias` e sem gravar). Qualquer falha vira `estado:
  * "falhou"` com o motivo — nunca um parecer "ok" vazio.
+ *
+ * `motivo` é sempre um código curto (`timeout`, `invalido`, `codigo-<n>`, `segredo-no-envelope`,
+ * `segredo-no-parecer`, `sem-brain`, `bloqueado-por-politica`, `declarado-pelo-papel`; num fallback que
+ * também falha, os dois unidos por ` → `); o texto livre vai em `detalhe`.
  */
 export async function rodarPapel(ctx) {
-  const { papel, rodada, etapa, headRevisado, contextoBrain } = ctx;
+  const { papel, rodada, etapa, headRevisado, contextoBrain, card, repo, range, artefato } = ctx;
   const inicio = Date.now();
   const escolha = escolherExecutor(ctx);
   const entrada = montarEntrada({ ...ctx, contextoBrain: contextoBrain || null });
@@ -620,27 +661,35 @@ export async function rodarPapel(ctx) {
     id_parecer: `${rodada}/${papel.id}`,
     papel: papel.id,
     etapa,
+    card: card.texto,
+    repo,
+    range: range || null,
+    artefato,
     executor: "claude",
     executor_pedido: escolha.pedido,
     modelo: null,
     head_revisado: headRevisado,
     estado: "falhou",
     motivo: null,
+    detalhe: null,
     envio_sha256: null,
     achados: [],
     divergencias: [],
     resumo: "",
   };
-  const falhou = (motivo, extra = {}) => ({ ...base, ...extra, estado: "falhou", motivo, ms: Date.now() - inicio });
   const validar = (r) => {
-    if (r.falha) return { erro: r.detalhe ? `${r.falha}: ${r.detalhe}` : r.falha, motivo: r.falha };
+    if (r.falha) return { erro: true, motivo: r.falha, detalhe: r.detalhe || null };
     const obj = extrairJson(r.texto);
     const { erros, achados } = validarResposta(obj, papel);
-    if (erros.length) return { erro: `invalido: ${erros.slice(0, 3).join("; ")}`, motivo: "invalido" };
+    if (erros.length) return { erro: true, motivo: "invalido", detalhe: erros.slice(0, 3).join("; ") };
+    // O parecer vira comentário de PR (repo público): segredo que o papel leu e citou não sai daqui.
+    const segredos = escanearComRegex(JSON.stringify({ resumo: obj.resumo, motivo: obj.motivo, achados }));
+    if (segredos.length) return { erro: true, motivo: "segredo-no-parecer", detalhe: `regras: ${segredos.join(", ")}` };
     return { obj, achados };
   };
 
-  // 1) O GPT, quando a config o pede e a política deixa. Qualquer falha cai no passo 2, do zero.
+  // 1) O GPT, quando a config o pede e a política deixa. Qualquer falha cai no passo 2, do zero — inclusive
+  //    o GPT que devolve `estado: "falhou"`: nenhum papel fica sem uma tentativa com Claude (R7).
   let motivoFallback = null;
   let envio = null;
   if (escolha.pedido === "gpt") {
@@ -648,8 +697,8 @@ export async function rodarPapel(ctx) {
     else {
       const r = await executarGpt({ ...ctx, entrada });
       const v = validar(r);
-      if (!v.erro) return montarOk({ base, rodada, papel, r, v, executor: "gpt", inicio });
-      motivoFallback = ["timeout", "segredo-no-envelope"].includes(v.motivo) ? v.motivo : "invalido";
+      if (!v.erro && v.obj.estado === "ok") return montarOk({ base, rodada, papel, r, v, executor: "gpt", inicio });
+      motivoFallback = v.erro ? (["timeout", "segredo-no-envelope", "segredo-no-parecer"].includes(v.motivo) ? v.motivo : "invalido") : "invalido";
       envio = r.envio_sha256 || null;
     }
   }
@@ -658,21 +707,23 @@ export async function rodarPapel(ctx) {
   const prompt = montarPrompt({ entrada, textoArtefato: ctx.textoArtefato });
   const r = await executarClaude({ ...ctx, entrada, prompt });
   const v = validar(r);
-  const extra = { envio_sha256: envio, ...(motivoFallback ? { motivo: motivoFallback } : {}) };
-  if (v.erro) return falhou(motivoFallback ? `${motivoFallback} → ${v.erro}` : v.erro, { modelo: r.modelo || null, envio_sha256: envio });
+  if (v.erro)
+    return { ...base, modelo: r.modelo || null, envio_sha256: envio, estado: "falhou", motivo: motivoFallback ? `${motivoFallback} → ${v.motivo}` : v.motivo, detalhe: v.detalhe, ms: Date.now() - inicio };
   const ok = montarOk({ base, rodada, papel, r, v, executor: "claude", inicio });
-  return { ...ok, ...extra, motivo: v.obj.estado === "falhou" ? ok.motivo : extra.motivo ?? null };
+  return { ...ok, envio_sha256: envio, motivo: ok.estado === "falhou" ? ok.motivo : motivoFallback };
 }
 
 function montarOk({ base, rodada, papel, r, v, executor, inicio }) {
   const { obj, achados } = v;
+  const declarouFalha = obj.estado === "falhou";
   return {
     ...base,
     executor,
     modelo: r.modelo,
     envio_sha256: r.envio_sha256 ?? null,
     estado: obj.estado,
-    motivo: obj.estado === "falhou" ? (typeof obj.motivo === "string" && obj.motivo ? obj.motivo : "o papel declarou falha") : null,
+    motivo: declarouFalha ? "declarado-pelo-papel" : null,
+    detalhe: declarouFalha ? (typeof obj.motivo === "string" && obj.motivo ? obj.motivo : "o papel declarou falha") : null,
     achados: achados.map((a, i) => ({ id: `${rodada}/${papel.id}-${i + 1}`, ...a })),
     resumo: obj.resumo,
     ms: Date.now() - inicio,
@@ -728,12 +779,71 @@ async function emParalelo(tarefas, limite) {
   return saida;
 }
 
+/** Grava sem sobrescrever e sem deixar JSON pela metade: escreve em `.<papel>.json.tmp` e liga no nome final. */
 function gravarParecer(dir, parecer) {
-  writeFileSync(join(dir, `${parecer.papel}.json`), JSON.stringify(parecer, null, 2) + "\n", { flag: "wx" });
+  const final = join(dir, `${parecer.papel}.json`);
+  const tmp = join(dir, `.${parecer.papel}.json.tmp`);
+  writeFileSync(tmp, JSON.stringify(parecer, null, 2) + "\n", { flag: "wx" });
+  try {
+    linkSync(tmp, final); // falha com EEXIST se o parecer já existe: a rodada é imutável
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }
 
-/** A execução inteira do painel. Devolve {saida, codigo}; lança ErroDeUso/ErroDeConfig. */
-export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, sensivel, contextoBrain: arquivoContexto, env = process.env }) {
+/** Confere um parecer gravado contra o contrato (`### Rodada e parecer`). Devolve a lista de erros. */
+export function validarParecer(p) {
+  const erros = [];
+  if (!p || typeof p !== "object") return ["o parecer não é um objeto"];
+  if (p.versao !== 1) erros.push("versao deve ser 1");
+  for (const k of ["rodada", "id_parecer", "papel", "etapa", "executor", "executor_pedido", "resumo"]) if (typeof p[k] !== "string") erros.push(`${k} deve ser texto`);
+  if (p.id_parecer !== `${p.rodada}/${p.papel}`) erros.push("id_parecer deve ser <rodada>/<papel>");
+  if (!ETAPAS.includes(p.etapa)) erros.push("etapa desconhecida");
+  if (p.estado !== "ok" && p.estado !== "falhou") erros.push('estado deve ser "ok" ou "falhou"');
+  if (p.estado === "falhou" && !p.motivo) erros.push("parecer falhou sem motivo");
+  if (p.head_revisado !== null && !/^[0-9a-f]{40,64}$/.test(String(p.head_revisado))) erros.push("head_revisado deve ser sha ou null");
+  if (!Array.isArray(p.achados)) erros.push("achados deve ser uma lista");
+  else
+    p.achados.forEach((a, i) => {
+      if (!a || a.id !== `${p.id_parecer}-${i + 1}`) erros.push(`achados[${i}].id fora do formato`);
+      if (a && !SEVERIDADES.includes(a.severidade)) erros.push(`achados[${i}].severidade inválida`);
+    });
+  if (!Array.isArray(p.divergencias)) erros.push("divergencias deve ser uma lista");
+  return erros;
+}
+
+/** Os pareceres de uma rodada gravada (`<papel>.json`; o temporário de gravação fica de fora). */
+export function lerRodada(dir) {
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(".json") && !f.startsWith("."))
+    .sort()
+    .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
+}
+
+/** `owner/repo` do `origin` do cwd, ou null (a mesma leitura do resolvedor). */
+export function repoDoOrigin(cwd) {
+  const url = git(cwd, ["remote", "get-url", "origin"]);
+  const m = url && url.match(/[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/** `<base>..<head>` ou `<base>...<head>`, com as duas pontas resolvidas pelo git. */
+export function lerRange(cwd, range) {
+  const m = /^(\S+?)(\.\.\.?)(\S+)$/.exec(range || "");
+  if (!m || m[1].endsWith(".") || m[3].startsWith(".")) throw new ErroDeUso(`--range deve ser <base>..<head> ou <base>...<head>, veio "${range}"`);
+  const baseSha = git(cwd, ["rev-parse", "--verify", "--end-of-options", `${m[1]}^{commit}`]);
+  if (!baseSha) throw new ErroDeUso(`não consegui resolver a base do range: ${m[1]}`);
+  const headSha = git(cwd, ["rev-parse", "--verify", "--end-of-options", `${m[3]}^{commit}`]);
+  if (!headSha) throw new ErroDeUso(`não consegui resolver o head do range: ${m[3]}`);
+  return { range: { base: m[1], head: m[3] }, headRevisado: headSha };
+}
+
+/**
+ * A execução inteira do painel. Devolve {saida, codigo}; lança ErroDeUso/ErroDeConfig.
+ * `reservar` (opcional): o semáforo global da F4a — `await reservar(papel)` antes de cada papel, e a função
+ * que ele devolve é chamada no fim do papel. Sem ele, vale o limite local (`teto_sessoes` ou `Paralelo`).
+ */
+export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, sensivel, contextoBrain: arquivoContexto, env = process.env, reservar = null }) {
   if (!ETAPAS.includes(etapa)) throw new ErroDeUso(`etapa desconhecida: "${etapa}" (${ETAPAS.join(", ")})`);
   const card = lerCard(cardTexto);
   const caminhoArtefato = resolve(cwd, artefato);
@@ -755,13 +865,9 @@ export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, s
   }
   let rangeObj = null;
   let headRevisado = null;
-  if (range) {
-    const m = /^([^.\s]+)\.\.([^.\s]+)$/.exec(range);
-    if (!m) throw new ErroDeUso(`--range deve ser <base>..<head>, veio "${range}"`);
-    headRevisado = git(cwd, ["rev-parse", "--verify", `${m[2]}^{commit}`]);
-    if (!headRevisado) throw new ErroDeUso(`não consegui resolver o head do range: ${m[2]}`);
-    rangeObj = { base: m[1], head: m[2] };
-  }
+  // Sem range, o parecer de código sai com head_revisado null e nunca vale para o portão: erro já aqui.
+  if (etapa === "codigo" && !range) throw new ErroDeUso("a etapa codigo exige --range <base>..<head>");
+  if (range) ({ range: rangeObj, headRevisado } = lerRange(cwd, range));
 
   const config = lerConfig({ cwd, card, resolvedor: env.BRAIN_PAINEL_RESOLVEDOR || CAMINHO_RESOLVEDOR });
   const papeis = carregarPapeis([PASTA_PAPEIS, config.pastaPack].filter(Boolean));
@@ -776,14 +882,26 @@ export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, s
 
   const timeoutMs = env.BRAIN_PAINEL_TIMEOUT_MS ? Number(env.BRAIN_PAINEL_TIMEOUT_MS) : TIMEOUT_MS;
   const limite = config.painel.teto_sessoes || PARALELO_PADRAO;
-  const repo = card.dono ? `${card.dono}/${card.repo}` : config.repo || card.repo;
+  const repoDoCard = card.dono ? `${card.dono}/${card.repo}` : null;
+  const repo = repoDoCard || config.repo || card.repo;
+  // O GPT só sai com o repo confirmado pelo `origin` do cwd e igual ao do card, quando o card o nomeia.
+  const origin = repoDoOrigin(cwd);
+  const repoGpt = origin && (!repoDoCard || repoDoCard === origin) ? origin : null;
   const ctx = (papel) => ({
-    papel, rodada, etapa, card, repo, range: rangeObj, headRevisado, cwd, env, timeoutMs, config, contextoBrain,
+    papel, rodada, etapa, card, repo, repoGpt, range: rangeObj, headRevisado, cwd, env, timeoutMs, config, contextoBrain,
     falso: env.BRAIN_PAINEL_FALSO || null,
     artefato: { caminho: artefato, sha256: shaArtefato },
     textoArtefato: bytes.toString("utf8"),
   });
-  const pareceres = await emParalelo(escolhidos.map((p) => () => rodarPapel(ctx(p))), limite);
+  const umPapel = async (p) => {
+    const liberar = reservar ? await reservar(p) : null;
+    try {
+      return await rodarPapel(ctx(p));
+    } finally {
+      if (typeof liberar === "function") liberar();
+    }
+  };
+  const pareceres = await emParalelo(escolhidos.map((p) => () => umPapel(p)), reservar ? escolhidos.length : limite);
 
   const divergencias = acharDivergencias(pareceres);
   for (const p of pareceres) p.divergencias = divergencias.filter((d) => [...d.papeis_a_favor, ...d.papeis_contra].includes(p.papel));
@@ -797,7 +915,7 @@ export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, s
     dir,
     ok: falhos.length === 0,
     pareceres: pareceres.map((p) => ({
-      id_parecer: p.id_parecer, papel: p.papel, estado: p.estado, motivo: p.motivo,
+      id_parecer: p.id_parecer, papel: p.papel, estado: p.estado, motivo: p.motivo, detalhe: p.detalhe,
       executor: p.executor, executor_pedido: p.executor_pedido, modelo: p.modelo,
       achados: p.achados.length, arquivo: join(dir, `${p.papel}.json`),
     })),
