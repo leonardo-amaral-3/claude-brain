@@ -15,8 +15,10 @@
 // nome da branch (`gh pr merge feat/x` avalia a PR da branch atual) e `gh pr create --head outra` (avalia o
 // HEAD do cwd). Nesses casos o hook nao avisa; o check `portao` e o `merge-dev.mjs` continuam valendo.
 //
-// Antes da PR (`create`): roda `portao-pr.mjs --local`. O condutor deixa, em <git-common-dir>/esteira/,
-// `tratamento.md` e `criterios.json` quando existem; o hook os repassa.
+// Antes da PR (`create`): roda `portao-pr.mjs --local`. O passo `entregar` deixa, em
+// <git-common-dir>/esteira/<card>/, `tratamento.md` e `criterios.json`; o hook repassa os do card da PR que
+// vai nascer (os mesmos bytes que o `entregar` julgou). Sem card, nada e repassado; o antigo
+// <git-common-dir>/esteira/tratamento.md (compartilhado entre cards) nao e mais lido.
 // No merge: roda `portao-pr.mjs --so-comentarios --pr <n>` (o que o CI tambem confere).
 // O portao: BRAIN_PORTAO_PR (para teste) ou ../skills/_esteira/portao-pr.mjs (o mesmo caminho relativo no
 // repo e em <CLAUDE_HOME>/hooks/ -> <CLAUDE_HOME>/skills/_esteira/).
@@ -185,10 +187,12 @@ function montarArgumentos(inv, cwdBase) {
     const argumentos = ['--local', '--repo', repo, '--base', base];
     const card = cardDoCreate(inv.args, cwd);
     // So numero de card valido: um `--card 0` faria o portao sair 2 (uso), e o 2 nao bloqueia.
-    if (card && /^[1-9][0-9]*$/.test(card)) argumentos.push('--card', card);
-    if (comum) {
+    const cardValido = !!card && /^[1-9][0-9]*$/.test(card);
+    if (cardValido) argumentos.push('--card', card);
+    // Tratamento e criterios so do card da PR: nunca o de outro card nem o arquivo antigo compartilhado.
+    if (comum && cardValido) {
       for (const [flag, arquivo] of [['--tratamento', 'tratamento.md'], ['--criterios', 'criterios.json']]) {
-        const f = path.join(comum, 'esteira', arquivo);
+        const f = path.join(comum, 'esteira', card, arquivo);
         if (fs.existsSync(f)) argumentos.push(flag, f);
       }
     }
