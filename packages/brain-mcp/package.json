@@ -1,9 +1,31 @@
 {
-  "name": "brain-mcp",
+  "name": "brain-for-work",
   "version": "0.1.0",
-  "description": "Servidor MCP local: RAG do contexto e evolucao do produto (planning, docs, diario, memoria)",
+  "description": "Brain for Work: indice hibrido do contexto do produto (specs, codigo, cards, PRs, commits, decisoes) como servidor MCP local, com a CLI `brain`",
   "type": "module",
-  "private": true,
+  "license": "MIT",
+  "author": "Leonardo Amaral",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leonardo-amaral-3/claude-brain.git",
+    "directory": "packages/brain-mcp"
+  },
+  "bin": {
+    "brain": "dist/brain.js"
+  },
+  "files": [
+    "dist/",
+    "scripts/eval.mjs",
+    "scripts/artefato.mjs",
+    "scripts/sem-jev.mjs",
+    "brain.config.example.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "private": false,
   "scripts": {
     "build": "tsc",
     "index": "node dist/cli.js",
@@ -23,7 +45,8 @@
     "telemetria": "node scripts/telemetria.mjs",
     "roteador": "node scripts/roteador.mjs",
     "embed": "node dist/cli.js --embed",
-    "grafo": "node dist/cli.js --grafo"
+    "grafo": "node dist/cli.js --grafo",
+    "brain": "node dist/brain.js"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",
