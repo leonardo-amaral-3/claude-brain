@@ -94,6 +94,16 @@ export function dataDir(cfg?: BrainConfig): string {
 /** Caminho do config: $BRAIN_CONFIG, ou brain.config.json ao lado do pacote. */
 export const configPath = process.env.BRAIN_CONFIG || join(packageRoot, "brain.config.json");
 
+/** Os campos que uma config mínima pode omitir (mesmos valores do brain.config.example.json). */
+const PADROES_DA_CONFIG = {
+  codeExtensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".sql", ".prisma", ".zmodel", ".sh", ".ps1", ".yml", ".yaml", ".toml"],
+  excludeDirs: ["node_modules", ".git", "cdk.out", "dist", "coverage", ".obsidian", ".pytest_cache", "__pycache__", ".venv", "build", ".next", ".serverless", ".turbo", "out", ".worktrees", ".agents", ".claude"],
+  excludeFiles: [] as string[],
+  maxCodeFileBytes: 400000,
+  github: { repos: [] as string[], syncIntervalMin: 30, commentsSinceDays: 180, maxItems: 2000 },
+  git: { repos: [] as { path: string; repo: string }[], desde: "24 months ago", maximo: 4000 },
+};
+
 let emCache: BrainConfig | null = null;
 
 /**
@@ -112,7 +122,16 @@ export function loadConfig(): BrainConfig {
         BRAIN_ROOT: barras(packageRoot),
       },
     });
-    emCache = { ...bruto, produto: efetiva.produto, sinonimos: efetiva.sinonimos, efetiva };
+    // Uma config mínima (produto + roots) basta: o que faltar entra com o padrão do brain.config.example.json.
+    emCache = {
+      ...PADROES_DA_CONFIG,
+      ...bruto,
+      github: { ...PADROES_DA_CONFIG.github, ...(bruto.github ?? {}) },
+      git: { ...PADROES_DA_CONFIG.git, ...(bruto.git ?? {}) },
+      produto: efetiva.produto,
+      sinonimos: efetiva.sinonimos,
+      efetiva,
+    };
     return emCache;
   } catch (e) {
     if (e instanceof resolvedor.ErroConfig) throw new Error(`brain.config.json: ${e.message}`);
