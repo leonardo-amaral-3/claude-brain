@@ -65,6 +65,8 @@ any front: it merges on `dev` when `merge-dev.mjs` returns `pode: true` and stop
 refuses (sensitive spec, a check, G4). The accepted risk is that everything a session publishes comes
 out as OWNER, and no author filter tells a card a human read from one an induced session created; the
 brakes are the two ceilings, `sem-despacho` and the sensitive spec, which `merge-dev.mjs` refuses.
+`sem-despacho` only prevents new fronts: one already launched goes on to `dev`, and its brake is
+killing its conductor's `pid` (in the front's `estado.json`).
 Each finding is handled once (restarting the
 conductor neither relaunches nor re-comments), and a failure handling it goes to the log and never
 stops the origin front. `condutor.mjs estado` shows the front's `cadeia` and its `achados`, each with

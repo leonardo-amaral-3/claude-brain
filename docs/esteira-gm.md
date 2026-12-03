@@ -184,7 +184,8 @@ máquina na varredura seguinte, sem matar nada (os achados ficam em 📥 Triagem
 na `dev` quando o `merge-dev.mjs` devolve `pode: true` e para com `caso=c` quando ele recusa (spec
 sensível, check, G4). O risco aceito é que tudo o que a sessão publica sai como OWNER, e nenhum filtro
 de autor separa um card lido por um humano de um criado por uma sessão induzida; os freios são os dois
-tetos, o `sem-despacho` e a spec sensível, que o `merge-dev.mjs` recusa. Cada achado é tratado uma vez (retomar o condutor não relança nem recomenta), e
+tetos, o `sem-despacho` e a spec sensível, que o `merge-dev.mjs` recusa. O `sem-despacho` só impede
+frente nova: a que já foi lançada segue até a `dev`, e o freio dela é o `kill` do `pid` do condutor dela (no `estado.json` da frente). Cada achado é tratado uma vez (retomar o condutor não relança nem recomenta), e
 falha ao tratá-lo vai ao log e nunca para a frente de origem. `condutor.mjs estado` mostra a `cadeia`
 da frente e os `achados`, cada um com `card`, `resultado`, `caso`, `cadeia` e o `orcamento` da
 despachada.
