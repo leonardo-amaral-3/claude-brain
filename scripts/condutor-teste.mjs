@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Testa skills/gm-frente/ (ondas.mjs e o shim frente.mjs) e o condutor skills/_esteira/condutor.mjs, sem
+// Testa o condutor skills/_esteira/condutor.mjs e o `ondas.mjs` dele (skills/_esteira/lib/), chamados direto, sem
 // rede, sem cota e sem framework (padrão de gm-spec-sensivel-teste.mjs). Tudo em diretório temporário,
 // com CLAUDE_CONFIG_DIR temporário (o semáforo global de vagas mora lá). Roda também os testes dos módulos
 // da F4a (vagas, despacho, frente-estado), para o comando que o CLAUDE.md manda cobrir a fase inteira (E1).
-// Uso: node scripts/gm-frente-teste.mjs
+// Uso: node scripts/condutor-teste.mjs
 // Sai 0 se todos os cenários passam, 1 se algum falha.
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -226,7 +226,6 @@ console.log("ondas.mjs: --conferir");
 // CLAUDE_CONFIG_DIR temporário. Nada fora de diretório temporário, nada de rede, nada de cota.
 const CLAUDE_FALSO = join(aqui, "claude-falso.mjs");
 const GH_FALSO = join(aqui, "gh-falso.mjs");
-const FRENTE = join(raiz, "skills", "gm-frente", "frente.mjs"); // o shim: os cenários de hoje passam por ele
 const CONDUTOR = join(raiz, "skills", "_esteira", "condutor.mjs");
 const OWNER = "own";
 const REPO = "repo";
@@ -298,7 +297,7 @@ import { join } from "node:path";
 const dir = process.env.FALSO_DIR;
 const a = process.argv.slice(2);
 const prompt = a[a.indexOf("-p") + 1] || "";
-const ship = /^\\/gm-ship |^\\[esteira passo=entregar /.test(prompt) && !/--merge/.test(prompt.split("\\n")[0] + (/^Argumento: (.*)$/m.exec(prompt)?.[1] || ""));
+const ship = /^\\[esteira passo=entregar /.test(prompt) && !/--merge/.test(prompt.split("\\n")[0] + (/^Argumento: (.*)$/m.exec(prompt)?.[1] || ""));
 if (ship && existsSync(join(dir, "corrigir"))) {
   const g = (...x) => spawnSync("git", ["-c", "user.name=falso", "-c", "user.email=falso@falso", "-c", "commit.gpgsign=false", ...x], { encoding: "utf8" });
   writeFileSync("correcao.txt", "achado corrigido\\n");
@@ -366,10 +365,11 @@ function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd
   for (const [n, corpos] of Object.entries(comentarios)) {
     escreverJson(join(falso, "comentarios", `${n}.json`), corpos.map((body) => ({ id: ++id, body, author_association: "OWNER" })));
   }
-  // Pasta de passos vazia: todo passo cai no `/gm-<skill>` (E3), seja qual for o que a F4b já escreveu
-  // em skills/esteira/passos/. O cenário do formato novo põe ali o arquivo do passo que quer.
+  // Pasta de passos de teste, no lugar de skills/esteira/passos/: um arquivo mínimo por passo (o condutor
+  // monta o prompt pelo marcador `[esteira passo=…]` e o arquivo do passo). Um cenário pode trocar um deles.
   const passos = join(w, "passos");
   mkdirSync(passos, { recursive: true });
+  for (const p of ["especificar", "planejar", "implementar", "entregar", "qa"]) writeFileSync(join(passos, `${p}.md`), `# Passo ${p}\n\nRoteiro de teste.\n`);
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
@@ -402,6 +402,8 @@ const claudeFalso = (mu, prompt, cwd) => {
   } catch {}
   return { status: r.status, json, linha: json ? json.result.trim().split("\n").pop() : null };
 };
+// Prompt no protocolo novo: marcador na primeira linha e o argumento na linha `Argumento:`.
+const promptDoPasso = (passo, n, arg) => `[esteira passo=${passo} card=${OWNER}/${REPO}#${n} fase=1]\n\n# Passo ${passo}\n\nArgumento: ${arg}\n`;
 const ghFalso = (mu, ...a) => rodar("gh", a, { env: mu.env });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -427,36 +429,36 @@ console.log("falsos: claude e gh resolvem para os falsos pelo PATH do teste");
   // claude falso: spec
   const wt = join(mu.w, "wt");
   git(mu.checkout, "worktree", "add", "-q", "--detach", wt, "origin/dev");
-  let r = claudeFalso(mu, "/gm-spec #78\n\nArgumento do despacho: …", wt);
+  let r = claudeFalso(mu, promptDoPasso("especificar", 78, "#78"), wt);
   afirmar(r.status === 0 && r.json.is_error === false && r.json.subtype === "success", "claude falso devolve o JSON de resultado (is_error falso)");
-  afirmar(/^PROXIMO: \/gm-plan-tasks /.test(r.linha), "a última linha do result é PROXIMO: …");
-  afirmar(existsSync(join(wt, "planning", "78-falso", "spec.md")), "/gm-spec escreve planning/<pasta>/spec.md");
+  afirmar(/^PROXIMO: passo:planejar /.test(r.linha), "a última linha do result é PROXIMO: passo:…");
+  afirmar(existsSync(join(wt, "planning", "78-falso", "spec.md")), "o passo especificar escreve planning/<pasta>/spec.md");
 
   // plan-tasks
-  r = claudeFalso(mu, "/gm-plan-tasks 78-epico --card 79", wt);
+  r = claudeFalso(mu, promptDoPasso("planejar", 79, "78-epico --card 79"), wt);
   const tasksDir = join(wt, "planning", "78-epico", "tasks", "f1");
-  afirmar(igual(readdirSync(tasksDir).sort(), ["1-a.md", "2-b.md"]), "/gm-plan-tasks escreve as tasks da fase em tasks/<fase>/");
+  afirmar(igual(readdirSync(tasksDir).sort(), ["1-a.md", "2-b.md"]), "o passo planejar escreve as tasks da fase em tasks/<fase>/");
   afirmar(lerTask(readFileSync(join(tasksDir, "1-a.md"), "utf8"), "1-a.md").onda === 1 && lerTask(readFileSync(join(tasksDir, "2-b.md"), "utf8"), "2-b.md").onda === null, "task com campos sai no formato novo; sem campos, no antigo");
   git(wt, "checkout", "-q", "-b", "feat/79-x");
 
   // implement
-  r = claudeFalso(mu, "/gm-implement 78-epico --card 79 --branch feat/79-x --task planning/78-epico/tasks/f1/1-a.md", wt);
-  afirmar(/^PROXIMO:/.test(r.linha) && existsSync(join(wt, "src", "a.txt")), "/gm-implement --task cria o arquivo do Toca:");
+  r = claudeFalso(mu, promptDoPasso("implementar", 79, "78-epico --card 79 --branch feat/79-x --task planning/78-epico/tasks/f1/1-a.md"), wt);
+  afirmar(/^PROXIMO:/.test(r.linha) && existsSync(join(wt, "src", "a.txt")), "o passo implementar --task cria o arquivo do Toca:");
   afirmar(readFileSync(join(tasksDir, "1-a.md"), "utf8").startsWith("✅ Status: Complete"), "a task vira ✅ e o ✅ entra no commit");
   afirmar(git(wt, "log", "-1", "--format=%B").includes("Card: #79") && git(wt, "status", "--porcelain").trim() === "", "o commit leva Card: #79 e a árvore fica limpa");
-  r = claudeFalso(mu, "/gm-implement 78-epico --card 79 --branch outra --task planning/78-epico/tasks/f1/1-a.md", wt);
-  afirmar(/^PARADA: a worktree está em feat\/79-x/.test(r.linha), "branch diferente da pedida → PARADA");
-  r = claudeFalso(mu, "/gm-implement 78-epico --card 79 --branch feat/79-x --task planning/78-epico/tasks/f1/2-b.md", wt);
-  afirmar(r.linha === "PARADA: não deu", "comportamento por task: parada com o motivo pedido");
+  r = claudeFalso(mu, promptDoPasso("implementar", 79, "78-epico --card 79 --branch outra --task planning/78-epico/tasks/f1/1-a.md"), wt);
+  afirmar(/^PARADA caso=b: a worktree está em feat\/79-x/.test(r.linha), "branch diferente da pedida → PARADA");
+  r = claudeFalso(mu, promptDoPasso("implementar", 79, "78-epico --card 79 --branch feat/79-x --task planning/78-epico/tasks/f1/2-b.md"), wt);
+  afirmar(r.linha === "PARADA caso=b: não deu", "comportamento por task: parada com o motivo pedido");
 
   // ship / ship-merge / sem linha
-  r = claudeFalso(mu, "/gm-ship 78-epico --card 79", wt);
+  r = claudeFalso(mu, promptDoPasso("entregar", 79, "78-epico --card 79"), wt);
   afirmar(r.json.result.includes("esqueci") && !/^(PROXIMO|PARADA):/.test(r.linha), "comportamento semlinha: result sem linha de despacho");
   fsPrs(mu);
-  r = claudeFalso(mu, "/gm-ship 78-epico --card 80", wt);
-  afirmar(mu.prs().length === 1 && mu.prs()[0].state === "OPEN" && mu.prs()[0].headRefName === "feat/79-x", "/gm-ship abre a PR da branch da worktree");
-  r = claudeFalso(mu, "/gm-ship 78-epico --card 80 --merge", wt);
-  afirmar(mu.prs()[0].state === "MERGED" && /^PARADA: PR #101 na dev/.test(r.linha), "/gm-ship --merge mergeia e fecha em PARADA, como o ship real");
+  r = claudeFalso(mu, promptDoPasso("entregar", 80, "78-epico --card 80"), wt);
+  afirmar(mu.prs().length === 1 && mu.prs()[0].state === "OPEN" && mu.prs()[0].headRefName === "feat/79-x", "o passo entregar abre a PR da branch da worktree");
+  r = claudeFalso(mu, promptDoPasso("entregar", 80, "78-epico --card 80 --merge"), wt);
+  afirmar(mu.prs()[0].state === "MERGED" && /^FIM: PR #101 na dev/.test(r.linha), "o passo entregar --merge mergeia e fecha em FIM");
   const reg = mu.sessoes();
   afirmar(reg.length > 0 && reg.every((x) => typeof x.t === "number") && reg.some((x) => x.evento === "inicio") && reg.some((x) => x.evento === "fim"), "toda sessão registra início e fim com horário");
 
@@ -491,7 +493,7 @@ console.log("falsos: claude e gh resolvem para os falsos pelo PATH do teste");
   g = ghFalso(mu, "pr", "checks", "101", "--repo", `${OWNER}/${REPO}`, "--json", "bucket");
   afirmar(igual(JSON.parse(g.stdout), [{ bucket: "pass" }, { bucket: "pending" }]), "gh pr checks devolve os buckets configurados");
   g = ghFalso(mu, "repo", "delete", "x");
-  afirmar(g.status === 3, "comando fora da superfície do frente.mjs é recusado (código 3)");
+  afirmar(g.status === 3, "comando fora da superfície do condutor.mjs é recusado (código 3)");
 }
 function fsPrs(mu) {
   rmSync(join(mu.falso, "prs"), { recursive: true, force: true });
@@ -500,7 +502,7 @@ function fsPrs(mu) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Ferramentas do condutor
 const ENTREGA = "O humano entregou a frente nesta sessão: as sessões filhas decidem pelo ## Modo despachado das skills.";
-function iniciarFrente(mu, n, extras = [], { entrega = ENTREGA, script = FRENTE, checkout = mu.checkout } = {}) {
+function iniciarFrente(mu, n, extras = [], { entrega = ENTREGA, script = CONDUTOR, checkout = mu.checkout } = {}) {
   const arq = join(mu.w, `entrega-${n}.txt`);
   if (entrega !== null) writeFileSync(arq, entrega);
   const args = [script, "iniciar", "--card", `${OWNER}/${REPO}#${n}`, "--workspace", mu.ws, "--checkout", checkout, "--base", "dev", "--entrega-arquivo", arq, ...extras];
@@ -563,18 +565,18 @@ function mundoEpico(extra = {}) {
 console.log("iniciar: argumentos, condutor vivo, versão");
 {
   const mu = mundoEpico();
-  const semCard = rodar("node", [FRENTE, "iniciar", "--workspace", mu.ws, "--checkout", mu.checkout, "--base", "dev", "--entrega-arquivo", join(mu.w, "x")], { env: mu.env });
+  const semCard = rodar("node", [CONDUTOR, "iniciar", "--workspace", mu.ws, "--checkout", mu.checkout, "--base", "dev", "--entrega-arquivo", join(mu.w, "x")], { env: mu.env });
   afirmar(semCard.status === 2 && /--card/.test(semCard.stderr), "sem --card → código 2, dizendo qual");
   for (const f of ["workspace", "checkout", "base", "entrega-arquivo"]) {
     const todos = { workspace: mu.ws, checkout: mu.checkout, base: "dev", "entrega-arquivo": join(mu.w, "e.txt") };
     writeFileSync(join(mu.w, "e.txt"), "entrega");
-    const args = [FRENTE, "iniciar", "--card", `${OWNER}/${REPO}#78`];
+    const args = [CONDUTOR, "iniciar", "--card", `${OWNER}/${REPO}#78`];
     for (const [k, v] of Object.entries(todos)) if (k !== f) args.push(`--${k}`, v);
     const r = rodar("node", args, { env: mu.env });
     afirmar(r.status === 2 && r.stderr.includes(`--${f}`), `sem --${f} → código 2`);
   }
   afirmar(iniciarFrente(mu, 78, [], { entrega: "  \n" }).status === 2, "arquivo de entrega vazio → código 2");
-  afirmar(rodar("node", [FRENTE, "iniciar", "--card", "isso-nao-e-card", "--workspace", mu.ws, "--checkout", mu.checkout, "--base", "dev", "--entrega-arquivo", join(mu.w, "e.txt")], { env: mu.env }).status === 2, "--card fora do formato <owner>/<repo>#<n> → 2");
+  afirmar(rodar("node", [CONDUTOR, "iniciar", "--card", "isso-nao-e-card", "--workspace", mu.ws, "--checkout", mu.checkout, "--base", "dev", "--entrega-arquivo", join(mu.w, "e.txt")], { env: mu.env }).status === 2, "--card fora do formato <owner>/<repo>#<n> → 2");
   afirmar(!existsSync(mu.estadoDir(78)), "nenhum dos erros deixou pasta de estado");
 
   // condutor vivo: batimento recente → não lança outro, retomada: true
@@ -589,7 +591,7 @@ console.log("iniciar: argumentos, condutor vivo, versão");
   escreverJson(join(dir, "estado.json"), { versao: 99, card: `${OWNER}/${REPO}#78`, pid: 1, batimento: 0, unidades: [] });
   const v = iniciarFrente(mu, 78);
   afirmar(v.status === 2 && /versão/.test(v.stderr), "versao desconhecida no estado.json → código 2");
-  const e = rodar("node", [FRENTE, "estado", "--dir", dir], { env: mu.env });
+  const e = rodar("node", [CONDUTOR, "estado", "--dir", dir], { env: mu.env });
   afirmar(e.status === 2, "estado de versão desconhecida → código 2 também");
 }
 
@@ -599,18 +601,18 @@ console.log("estado: --esperar");
   const dir = mu.estadoDir(78);
   const base = { versao: 1, card: `${OWNER}/${REPO}#78`, pid: 1, batimento: Date.now(), terminal: false, unidades: [{ card: 79, estacao: "ship", pr: null, resultado: null, motivo: null }] };
   escreverJson(join(dir, "estado.json"), base);
-  let r = rodar("node", [FRENTE, "estado", "--dir", dir], { env: mu.env });
+  let r = rodar("node", [CONDUTOR, "estado", "--dir", dir], { env: mu.env });
   let j = JSON.parse(r.stdout);
   afirmar(r.status === 0 && j.terminal === false && j.condutor === "vivo" && j.unidades[0].estacao === "ship", "estado: terminal, condutor vivo e as unidades (card, estação, pr, resultado, motivo)");
   escreverJson(join(dir, "estado.json"), { ...base, batimento: 0 });
-  j = JSON.parse(rodar("node", [FRENTE, "estado", "--dir", dir], { env: mu.env }).stdout);
+  j = JSON.parse(rodar("node", [CONDUTOR, "estado", "--dir", dir], { env: mu.env }).stdout);
   afirmar(j.condutor === "morto", "batimento velho → condutor morto");
   escreverJson(join(dir, "estado.json"), { ...base, terminal: true });
   const t0 = Date.now();
-  j = JSON.parse(rodar("node", [FRENTE, "estado", "--dir", dir, "--esperar", "30"], { env: mu.env }).stdout);
+  j = JSON.parse(rodar("node", [CONDUTOR, "estado", "--dir", dir, "--esperar", "30"], { env: mu.env }).stdout);
   afirmar(j.terminal === true && Date.now() - t0 < 5000, "--esperar volta na hora quando já é terminal");
   escreverJson(join(dir, "estado.json"), base);
-  const filho = spawn("node", [FRENTE, "estado", "--dir", dir, "--esperar", "30"], { env: mu.env });
+  const filho = spawn("node", [CONDUTOR, "estado", "--dir", dir, "--esperar", "30"], { env: mu.env });
   let saida = "";
   filho.stdout.on("data", (d) => (saida += d));
   await dormir(600);
@@ -619,7 +621,7 @@ console.log("estado: --esperar");
   afirmar(JSON.parse(saida).unidades[0].estacao === "concluida" && Date.now() - t0 < 25000, "--esperar acorda quando o estado.json muda, sem esperar os 30 s");
   const t1 = Date.now();
   escreverJson(join(dir, "estado.json"), base);
-  j = JSON.parse(rodar("node", [FRENTE, "estado", "--dir", dir, "--esperar", "1"], { env: mu.env }).stdout);
+  j = JSON.parse(rodar("node", [CONDUTOR, "estado", "--dir", dir, "--esperar", "1"], { env: mu.env }).stdout);
   afirmar(j.terminal === false && Date.now() - t1 >= 900 && Date.now() - t1 < 8000, "--esperar sem mudança volta no fim do prazo");
 }
 
@@ -782,24 +784,28 @@ console.log("épico: duas cadeias andam ao mesmo tempo, cada uma até a sua PR (
   const prompts = readdirSync(mu.estadoDir(78)).filter((f) => f.startsWith("prompt-")).sort();
   afirmar(prompts.length === 2 * (1 + 2 + 1 + 1), `um prompt por sessão aberta (${prompts.length})`);
   const todos = prompts.map((f) => readFileSync(join(mu.estadoDir(78), f), "utf8"));
-  const molde = (t, esperado) => {
+  // O prompt é: marcador, corpo do passo, `Argumento: <arg>` e, depois, o bloco do despacho (o molde fixo).
+  const molde = (t) => {
     const l = t.split("\n");
-    return /^\/gm-[a-z-]+ /.test(l[0]) && l[1] === "" &&
-      l[2] === "Argumento do despacho (gerado pelo /gm-frente; o card é o da primeira linha):" &&
-      /^- Card own\/repo#\d+, fase do épico #78\. Spec: \/\S+\/planning\/78-epico\/spec\.md\.$/.test(l[3]) &&
-      /^- Onde trabalhar: \/\S+, branch feat\/\d+-\S+, base dev\.( Task: \S+ — só ela\.)?$/.test(l[4]) &&
-      l[5] === "- Outras sessões desta frente correm ao mesmo tempo em worktrees irmãs: não toque nelas nem no checkout principal." &&
-      l[6] === `- Não há humano nesta sessão. ${ENTREGA}` && l.length === 8 && l[7] === "" && esperado(l);
+    const i = l.indexOf("Argumento do despacho (gerado pelo condutor; o card é o da primeira linha):");
+    return /^\[esteira passo=[a-z]+ card=own\/repo#\d+ fase=\d+\]$/.test(l[0]) && l[1] === "" && /^# Passo [a-z]+$/.test(l[2]) &&
+      i > 0 && /^Argumento: /.test(l[i - 2]) && l[i - 1] === "" &&
+      /^- Card own\/repo#\d+, fase do épico #78\. Spec: \/\S+\/planning\/78-epico\/spec\.md\.$/.test(l[i + 1]) &&
+      /^- Onde trabalhar: \/\S+, branch feat\/\d+-\S+, base dev\.( Task: \S+ — só ela\.)?$/.test(l[i + 2]) &&
+      l[i + 3] === "- Outras sessões desta frente correm ao mesmo tempo em worktrees irmãs: não toque nelas nem no checkout principal." &&
+      l[i + 4] === `- Não há humano nesta sessão. ${ENTREGA}` && l.length === i + 6 && l[i + 5] === "";
   };
-  afirmar(todos.every((t) => molde(t, () => true)), "cada prompt segue o molde, linha a linha");
+  afirmar(todos.every((t) => molde(t)), "cada prompt segue o molde, linha a linha");
   afirmar(todos.every((t) => !t.includes("Card: #") && !/yarn|npm run|node scripts|lint|typecheck|Co-Authored/i.test(t)), "nenhum prompt repete trailer, freio nem nome de suíte");
-  afirmar(todos.filter((t) => t.includes(" Task: ")).length === 4 && todos.filter((t) => /^\/gm-implement /.test(t)).length === 4, "só as sessões de /gm-implement trazem a Task:");
-  const primeiras = (re) => todos.map((t) => t.split("\n")[0]).filter((l) => re.test(l)).length;
-  afirmar(primeiras(/^\/gm-plan-tasks 78-epico --card (79|80)$/) === 2, "gramática: /gm-plan-tasks <pasta> --card <n>");
-  afirmar(primeiras(/^\/gm-implement 78-epico --card 79 --branch feat\/79-fase-um --task planning\/78-epico\/tasks\/f1\/[12]-[a-z]+\.md$/) === 2, "gramática: /gm-implement <pasta> --card <n> --branch <b> --task <arquivo relativo à raiz>");
+  const passoDe = (t) => /^\[esteira passo=([a-z]+) /.exec(t)[1];
+  afirmar(todos.filter((t) => t.includes(" Task: ")).length === 4 && todos.filter((t) => passoDe(t) === "implementar").length === 4, "só as sessões do passo implementar trazem a Task:");
+  const argumentos = (passo) => todos.filter((t) => passoDe(t) === passo).map((t) => /^Argumento: (.*)$/m.exec(t)[1]);
+  const quantos = (passo, re) => argumentos(passo).filter((a) => re.test(a)).length;
+  afirmar(quantos("planejar", /^78-epico --card (79|80)$/) === 2, "gramática: planejar <pasta> --card <n>");
+  afirmar(quantos("implementar", /^78-epico --card 79 --branch feat\/79-fase-um --task planning\/78-epico\/tasks\/f1\/[12]-[a-z]+\.md$/) === 2, "gramática: implementar <pasta> --card <n> --branch <b> --task <arquivo relativo à raiz>");
   afirmar(
-    primeiras(/^\/gm-ship 78-epico --card (79|80) rodada=codigo-[0-9a-f]{12}-\d{8}T\d{6}$/) === 2 && primeiras(/^\/gm-ship 78-epico --card (79|80) --merge rodada=codigo-[0-9a-f]{12}-\d{8}T\d{6}$/) === 2,
-    "gramática: /gm-ship <pasta> --card <n> [--merge] rodada=<rodada do painel codigo no head> (E4)",
+    quantos("entregar", /^78-epico --card (79|80) rodada=codigo-[0-9a-f]{12}-\d{8}T\d{6}$/) === 2 && quantos("entregar", /^78-epico --card (79|80) --merge rodada=codigo-[0-9a-f]{12}-\d{8}T\d{6}$/) === 2,
+    "gramática: entregar <pasta> --card <n> [--merge] rodada=<rodada do painel codigo no head> (E4)",
   );
   const extras = readdirSync(mu.estadoDir(78)).filter((f) => /\.sh$|^base|^cadeia|^comum/.test(f));
   afirmar(extras.length === 0, "nenhum arquivo de despacho escrito à mão: a pasta de estado só tem o que o condutor gerou (R1.3)");
@@ -892,7 +898,7 @@ console.log("estação 3: spec ausente → /gm-spec numa worktree destacada, a p
   afirmar(existsSync(join(mu.estadoDir(6), "spec", "6-novo", "spec.md")) && est.spec === join(mu.estadoDir(6), "spec", "6-novo", "spec.md"), "a pasta planning/<n>-*/ foi movida para <estado>/spec/ e vira a spec da frente");
   afirmar(!existsSync(join(mu.ws, `${REPO}-6-spec`)) && git(mu.checkout, "worktree", "list").split("\n").length >= antes.split("\n").length, "a worktree -spec foi removida, limpa (sem --force)");
   const prompt = readFileSync(join(mu.estadoDir(6), "prompt-6-spec-1.txt"), "utf8");
-  afirmar(prompt.startsWith("/gm-spec #6\n") && /Spec: ainda não escrita/.test(prompt), "o prompt do /gm-spec avisa que a spec ainda não existe");
+  afirmar(prompt.startsWith("[esteira passo=especificar card=own/repo#6 fase=1]\n") && /^Argumento: #6$/m.test(prompt) && /Spec: ainda não escrita/.test(prompt), "o prompt do passo especificar avisa que a spec ainda não existe");
   const u = unidade(est, 6);
   afirmar(u.resultado === "parada" && /branch da unidade não declarada/.test(u.motivo), `sem Feature branch na spec nem branch remota, a unidade para depois da spec (${u.motivo})`);
 }
@@ -1022,7 +1028,7 @@ console.log("G4: planning no workspace (fora do repo), da spec à PR");
   afirmar(u.resultado === "concluida", `planning no workspace: a unidade chega a concluida (${u.motivo || "concluida"})`);
   afirmar(["1-a.md", "2-b.md"].every((f) => readFileSync(join(pl, "9-ws", "tasks", f), "utf8").startsWith("✅")), "as tasks ✅ ficam no planning do workspace, lidas do disco");
   const impl = readdirSync(mu.estadoDir(9)).filter((f) => f.startsWith("prompt-9-implement"));
-  afirmar(impl.length === 2 && impl.every((f) => readFileSync(join(mu.estadoDir(9), f), "utf8").split("\n")[0].includes(`--task ${join(pl, "9-ws", "tasks")}`)), "o --task vai com o caminho absoluto do workspace");
+  afirmar(impl.length === 2 && impl.every((f) => /^Argumento: (.*)$/m.exec(readFileSync(join(mu.estadoDir(9), f), "utf8"))[1].includes(`--task ${join(pl, "9-ws", "tasks")}`)), "o --task vai com o caminho absoluto do workspace");
 }
 {
   const mu = mundo({ issues: { "6": {} }, claude: { duracaoMs: 200, cards: { "6": { pasta: "6-novo" } } } });
@@ -1099,18 +1105,6 @@ for (const nome of ["vagas", "despacho", "frente-estado"]) {
   afirmar(r.status === 0, `scripts/${nome}-teste.mjs sai 0${r.status === 0 ? "" : `: ${(r.stdout + r.stderr).trim().split("\n").slice(-5).join(" | ")}`}`);
 }
 
-console.log("F4a: o shim do gm-frente delega ao condutor");
-{
-  const shim = await import(pathToFileURL(FRENTE).href);
-  const cond = await import(pathToFileURL(CONDUTOR).href);
-  afirmar(typeof shim.principal === "function" && shim.principal === cond.principal, "o shim reexporta o `principal` do condutor");
-  const viaShim = rodar("node", [FRENTE, "nada"]);
-  const direto = rodar("node", [CONDUTOR, "nada"]);
-  afirmar(viaShim.status === 2 && direto.status === 2 && viaShim.stderr === direto.stderr, "mesma CLI pelos dois caminhos (uso errado → 2, mesma mensagem)");
-  const linhas = readFileSync(FRENTE, "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("//") && !l.startsWith("#!"));
-  afirmar(linhas.length <= 6, `o shim é fino (${linhas.length} linhas de código)`);
-}
-
 console.log("F4a: o condutor chamado direto leva um card solo até a PR mergeada");
 {
   const mu = mundoSolo();
@@ -1174,7 +1168,7 @@ console.log("F4a: orçamento da frente (E5, R9 d)");
   const u = unidade(est, 5);
   afirmar(u.resultado === "parada" && u.caso === "d" && /orçamento da frente esgotado: 2 de 2/.test(u.motivo), `a terceira sessão estoura o orçamento → parada caso=d (${u.caso} ${u.motivo})`);
   afirmar(est.orcamento.reservado === 2 && u.sessoes.length === 2 && mu.sessoes().filter((x) => x.evento === "inicio").length === 2, "o estado guarda 2 reservadas e só 2 sessões nasceram");
-  const viaEstado = JSON.parse(rodar("node", [FRENTE, "estado", "--dir", mu.estadoDir(5)], { env: mu.env }).stdout);
+  const viaEstado = JSON.parse(rodar("node", [CONDUTOR, "estado", "--dir", mu.estadoDir(5)], { env: mu.env }).stdout);
   afirmar(viaEstado.orcamento.reservado === 2 && viaEstado.unidades[0].caso === "d", "o comando estado mostra o orçamento e o caso");
   // Reiniciar não zera: reabrir com o mesmo teto para de novo, sem abrir sessão.
   mu.iniciar(["--reabrir"]);
@@ -1186,7 +1180,7 @@ console.log("F4a: orçamento da frente (E5, R9 d)");
   afirmar(unidade(est3, 5).resultado === "concluida" && est3.orcamento.reservado === 7, `com teto 10 a frente conclui, e a conta continua (${est3.orcamento.reservado})`);
 }
 
-console.log("F4a: protocolo de despacho — passo com arquivo no formato novo, sem arquivo no /gm-<skill> (E3)");
+console.log("F4a/F4c: protocolo de despacho — o passo vai com marcador e arquivo; passo sem arquivo para a unidade");
 {
   const mu = mundoSolo();
   writeFileSync(join(mu.passos, "implementar.md"), "# Passo implementar\n\nImplemente a task do argumento.\n");
@@ -1198,7 +1192,8 @@ console.log("F4a: protocolo de despacho — passo com arquivo no formato novo, s
   const impl = ler("prompt-5-implement-t1-1.txt").split("\n");
   afirmar(impl[0] === "[esteira passo=implementar card=own/repo#5 fase=1]" && impl.includes("# Passo implementar"), "implementar sai com o marcador e o conteúdo do passo");
   afirmar(impl.includes("Argumento: 5-solo --card 5 --branch feat/5-solo --task planning/5-solo/tasks/1-a.md"), "o argumento vai na linha Argumento:");
-  afirmar(/^\/gm-plan-tasks 5-solo --card 5$/.test(ler("prompt-5-plan-tasks-1.txt").split("\n")[0]) && /^\/gm-ship 5-solo --card 5 rodada=codigo-\S+$/.test(ler("prompt-5-ship-1.txt").split("\n")[0]), "planejar e entregar, sem arquivo, caem no /gm-<skill>");
+  afirmar(ler("prompt-5-plan-tasks-1.txt").split("\n")[0] === "[esteira passo=planejar card=own/repo#5 fase=1]" && ler("prompt-5-ship-1.txt").split("\n")[0] === "[esteira passo=entregar card=own/repo#5 fase=1]", "planejar e entregar também saem com o marcador do passo");
+  afirmar(!/^\/gm-/m.test(ler("prompt-5-plan-tasks-1.txt")) && !/^\/gm-/m.test(ler("prompt-5-ship-1.txt")), "nenhum prompt abre com /gm-<skill>");
   afirmar(/^PROXIMO: passo:implementar /.test(JSON.parse(ler("saida-5-implement-t1-1.json")).result.trim().split("\n").pop()), "a sessão do passo novo fechou em PROXIMO: passo:… e o condutor seguiu");
 }
 {
@@ -1208,6 +1203,14 @@ console.log("F4a: protocolo de despacho — passo com arquivo no formato novo, s
   mu.iniciar();
   const u = unidade(await esperarCondutor(mu, 5), 5);
   afirmar(u.resultado === "parada" && u.caso === "b" && u.motivo === "escolha de produto", `PARADA caso=b: a unidade para com o caso (${u.caso} ${u.motivo})`);
+}
+{
+  // Fim da transição (F4c): passo sem arquivo não cai mais no /gm-<skill>; a unidade para com o motivo claro.
+  const mu = mundoSolo();
+  rmSync(join(mu.passos, "implementar.md"));
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "parada" && /passo sem arquivo/.test(u.motivo || "") && mu.sessoes().every((x) => x.estacao !== "implement"), `passo sem arquivo: a unidade para sem abrir a sessão (${u.motivo})`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1329,7 +1332,8 @@ console.log("F4a reta final: painel com achado → entregar corrige → rodada n
   const rodadas = rodadasCodigo(u);
   afirmar(rodadas.length === 2 && rodadas[0].head !== rodadas[1].head, `duas rodadas codigo, uma por head (${rodadas.length})`);
   const dir = mu.estadoDir(5);
-  const primeira = (f) => readFileSync(join(dir, f), "utf8").split("\n")[0];
+  // No protocolo novo o argumento é a linha `Argumento:` (a primeira linha é o marcador do passo).
+  const primeira = (f) => /^Argumento: (.*)$/m.exec(readFileSync(join(dir, f), "utf8"))[1];
   afirmar(primeira("prompt-5-ship-1.txt").endsWith(` rodada=${rodadas[0]?.rodada}`), "o entregar recebe a rodada do head em que o painel achou");
   afirmar(primeira("prompt-5-ship-merge-1.txt").endsWith(` --merge rodada=${rodadas[1]?.rodada}`), "o entregar --merge recebe a rodada nova, do head corrigido");
   afirmar(git(u.worktree, "log", "-1", "--format=%s %H").trim() === `fix: achado do painel ${rodadas[1]?.head}`, "a rodada nova é a do head com a correção do entregar");
