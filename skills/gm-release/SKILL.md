@@ -151,7 +151,7 @@ The migration paths and the schema file come from the workspace `CLAUDE.md` (`##
 
 **Trivial** = none of the above. Trivial promotes straight through.
 
-For a sensitive train, list every migration by name and say what each does — a train carrying accumulated migrations against a 10 GB table is the difference between a Tuesday and an outage.
+For a sensitive train, list every migration by name and say what each does — a train carrying accumulated migrations against a very large table is the difference between a Tuesday and an outage.
 
 ## Política do workspace
 
@@ -312,7 +312,7 @@ Dual notes, both generated from the cards — one document, two audiences:
 
 ```markdown
 ## O que muda para você
-- <em linguagem de hospital: o que o faturista vai notar na tela, sem jargão técnico>
+- <na linguagem de quem usa o produto: o que essa pessoa vai notar na tela, sem jargão técnico>
 
 ## Técnico
 - #<n> — <título> — <PR>
@@ -322,7 +322,7 @@ Dual notes, both generated from the cards — one document, two audiences:
 ```
 
 1. **The notes are the artifact, and the only one on this rail that reaches outside the team** —
-   the "o que muda para você" half is what the hospital reads. They go **whole** in the message,
+   the "o que muda para você" half is what the product's users read. They go **whole** in the message,
    both halves as they will be published, and the decision comes back through the *artefato* set
    from `## Como perguntar e como aprovar`. *Ajustar* → rewrite what the human named (a card
    described in jargon, a migration called harmless, a carona missing from the list) and show them
@@ -336,7 +336,7 @@ Dual notes, both generated from the cards — one document, two audiences:
    >   pública com estas notas. É ela que responde "o que subiu quando" daqui em diante, e quem
    >   pediu cada card vai ser avisado citando este nome. Apagar depois exige mexer em tag pública.
    > - **Revisar antes de publicar** — nada é empurrado; volto com o que você apontar (a lista de
-   >   cards, o texto de hospital, o calver do dia) e pergunto de novo.
+   >   cards, o texto para quem usa o produto, o calver do dia) e pergunto de novo.
    > - **Cancelar** — nada é publicado. O código já está em produção sem nome: os cards ficam em
    >   🚂 Release, ninguém é avisado, e a próxima release herda este payload sem registro de que
    >   ele subiu hoje.
@@ -375,7 +375,7 @@ gh issue close <n> --repo <owner>/<repo> --reason completed \
 An **epic** whose sub-issues are now all closed is closed too and goes to ✅ Produção, with the same
 `Release`; one with a sub-issue still open stays where it is.
 
-Cards held back leave the train, stay in 🚂 Release, and get a comment saying why and what they are waiting for. A card parked without a stated reason is exactly the metadata rot that made 39 cards unreadable. A held card does not count against the check below.
+Cards held back leave the train, stay in 🚂 Release, and get a comment saying why and what they are waiting for. A card parked without a stated reason is exactly the metadata rot that made dozens of cards unreadable. A held card does not count against the check below.
 
 **The check, recorded.** After closing, measure what the train actually carried and write it in the closing
 comment of the train PR:
@@ -414,7 +414,7 @@ Hard rules of this mode (on top of `## Hard rules`):
 - **S1 or nothing.** No S1 → say so and route back to the normal path: the `esteira` for a fix, `gm-triage` for a demand. "É urgente" is not S1; the criterion below is.
 - **Branch from `main`, PR to `main`.** `dev` is ahead of production by whatever has not been validated; fixing an emergency through `dev` ships all of it alongside the fix.
 - **Maximum 1 S1 in the system.** Two simultaneous emergencies mean one of them is not S1, or production needs a rollback and not a fix.
-- **Who reviews the PR comes from the workspace, not from this file.** Read the `CLAUDE.md` (`## Convenções da esteira`, item *Segundo humano*). A second human declared → the PR waits for that human's approval on GitHub; the AI review comments on its own and does not replace it. None declared → the gate is the AI review of the PR (painel, stage `codigo`, from `skills/_esteira/painel.mjs`, every finding treated) **plus** the blocking verification below, and the report says that no human reviewed the diff.
+- **Who reviews the PR comes from the workspace, not from this file.** Read the `CLAUDE.md` (`## Convenções da esteira`, item *Segundo humano*). A second human declared → the PR waits for that human's approval on GitHub; the AI review comments on its own and does not replace it. Declared **não** (explicitly) → the gate is the AI review of the PR (painel, stage `codigo`, from `skills/_esteira/painel.mjs`, every finding treated) **plus** the blocking verification below, and the report says that no human reviewed the diff. The item **not declared at all** → no fallback to the AI-only path: stop and ask the human who reviews this hotfix (no human: `PARADA: o CLAUDE.md do workspace não declara Segundo humano`); a missing line never lowers the bar of a change going straight to production.
 - **How the merge deploys and what runs on boot** (migrations included) is the `## Hard rules` item on deploy: read from the workspace `CLAUDE.md`. A migration or data-repair script inside the fix is a decision, never a detail (Phase S3).
 - Nothing is committed, merged or tagged unless the human chose it (the mechanics of `## Como perguntar e como aprovar`), least of all here, where whoever is reading is in a hurry.
 

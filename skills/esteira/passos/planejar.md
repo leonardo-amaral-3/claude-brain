@@ -3,7 +3,7 @@
 Read by a dispatched session (`[esteira passo=planejar card=<repo>#<n> fase=<k>]`), in the card's worktree. The step
 is not a skill: the conductor pastes this file into the prompt. You are a senior engineer breaking a planned
 implementation into discrete tasks, each executed later by an independent agent in a fresh context window, several at
-a time. Everything the human reads is pt-BR. Script paths are relative to this file: `../../_esteira/…`.
+a time. Everything the human reads is pt-BR. `<skills>` below is the **absolute** path of the folder that holds `esteira/` (installed: `~/.claude/skills`; in the `claude-brain` checkout: `skills/`), so every script path works from the worktree as written; never run a path relative to this file.
 
 ## Como perguntar e como aprovar
 
@@ -184,11 +184,11 @@ Epic: the comment goes on the **child** card, never the parent.
    dependencies · each file works as a standalone prompt · no duplication of spec content · every task names its
    verification command · an e2e task simulates a slow external system at the edge, and a premise inherited from a
    catalog is checked against the environment, not assumed.
-2. **Validate the waves.** `node "../../_esteira/lib/ondas.mjs" --validar <pasta de tasks>` exits `0`; `1` → fix the plan
+2. **Validate the waves.** `node "<skills>/_esteira/lib/ondas.mjs" --validar <pasta de tasks>` exits `0`; `1` → fix the plan
    before anything else. Always this path, in `_esteira/lib/` — never a shim under another skill's folder. The script
    does not exist (installation without it) → say so in one line and check the *Regra das ondas* by hand.
 3. **The panel over the plan.** Concatenate the task files (or the breakdown summary) into one artifact file outside the
-   tree and run `node "../../_esteira/painel.mjs" plano --card <repo>#<n> --artefato <arquivo>`. The `plano` stage runs
+   tree and run `node "<skills>/_esteira/painel.mjs" plano --card <repo>#<n> --artefato <arquivo>`. The `plano` stage runs
    `arquiteto` and `dev-dominio`; it exits `0` only when every opinion is `ok` (a `falhou` is never "no findings": run it
    again, or `PARADA caso=c` with the output). Every `alta` finding changes the plan (and the plan is validated again) or
    is refuted with evidence in the report; a divergence between roles goes to the report as it is. The opinions are

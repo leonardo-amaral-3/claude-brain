@@ -4,7 +4,7 @@ Read by a dispatched session (`[esteira passo=implementar card=<repo>#<n> fase=<
 is not a skill: it is a script for one session, and it does exactly **one** task of the card's task folder
 (`planning/<n>-<slug>/tasks/`, or `tasks/<fase>/` in an epic). Everything the human reads is pt-BR. In the stamped
 blocks below, `<Base directory for this skill>` means `skills/esteira/` (so `../../hooks/` is the repo's `hooks/`);
-scripts of this step are cited relative to `skills/esteira/passos/`.
+`<skills>` below is the **absolute** path of the folder that holds `esteira/` (installed: `~/.claude/skills`; in the `claude-brain` checkout: `skills/`), so every script path works from the worktree as written; never run a path relative to this file.
 
 The argument names the task file (relative to the repo root) and, when the dispatcher gives them, `--card <n>` and
 `--branch <b>`. No human is in the session: the dispatch hands the front over, so `## Modo despachado` decides the
@@ -90,14 +90,13 @@ never saw. Do not fix it, not even "já que estou aqui". Sort it:
 
 ## Fim da fila
 
-Every task `✅` and no spec decision fell → the work is done: close with `PROXIMO: passo:entregar <pasta>`. A decision
+Every task `✅` and no spec decision fell → the work is done: close with `PROXIMO: passo:entregar <pasta> --card <n>`. A decision
 fell after the last task → it is a deviation: `PARADA caso=b: decisão caiu depois da última task — <qual · evidência ·
 nota proposta>`. The dispatched session never writes the amendment by itself.
 
 ## Conferir o Toca: antes do commit
 
-When the task has a `Toca:` line, run `node "../../_esteira/lib/ondas.mjs" --conferir <task file>` (path relative to this
-step; from the worktree root it is `skills/_esteira/lib/ondas.mjs`) before the commit. Exit `1` with `fora` listing files →
+When the task has a `Toca:` line, run `node "<skills>/_esteira/lib/ondas.mjs" --conferir <task file>` before the commit. Exit `1` with `fora` listing files →
 `PARADA caso=c: a task tocou fora do Toca: <lista>` (never widen `Toca:` to fit). Exit `2` is not a pass →
 `PARADA caso=c: ondas.mjs --conferir não leu <arquivo>`. A task without `Toca:` has nothing to check.
 
@@ -119,7 +118,7 @@ This section prevails over item 1 of `## Convenções de saída` below, which st
 dispatch protocol replaces it. The last line of the final answer is exactly one of:
 
 - `PROXIMO: passo:implementar <próxima task>` — tasks remain (one task per session; the next one gets its own);
-- `PROXIMO: passo:entregar <pasta>` — every task is `✅`: the next step opens the PR;
+- `PROXIMO: passo:entregar <pasta> --card <n>` — every task is `✅`: the next step opens the PR;
 - `PARADA caso=<a-e>: <motivo em uma frase>` — with the `<!-- gm:parada caso=<a-e> -->` marker in the card comment;
 - `FIM: <resumo>` — only when there is nothing left to deliver.
 
