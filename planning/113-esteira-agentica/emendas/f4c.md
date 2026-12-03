@@ -47,6 +47,8 @@ cada task declara no `Toca:`:
   existe numa worktree de repo consumidor (achado do G4 da F4b, comentário no #121);
 - `CLAUDE.md`, `workspaces/pessoal/CLAUDE.md`, `templates/**` e `README.md`, que o despacho desta fase
   nomeia;
+- `scripts/config-efetiva-teste.mjs`: conferia a lista `HOOKS_VERSIONADOS` dentro do `sync.sh`/`sync.ps1`, que
+  passou a morar no `manifesto.json` (task 4); a conferência agora lê o manifesto;
 - os arquivos novos `manifesto.json`, `scripts/sync-teste.mjs` e `scripts/brain-contexto-teste.mjs`.
 
 ## Emenda F4c-5: a pasta de estado do condutor mantém o nome `gm-frente/`
