@@ -1826,7 +1826,7 @@ class Condutor {
         let doAchado = [];
         try {
           this.salvar();
-          const lista = ghVJson("api", `repos/${R}/issues/${alvo.n}/comments`);
+          const lista = ghVJson("api", `repos/${R}/issues/${alvo.n}/comments`, "--paginate");
           doAchado = (Array.isArray(lista) ? lista : []).filter((c) => AUTORES_DE_ESCRITA.has(c?.author_association) && typeof c.body === "string");
         } catch (e) {
           log(`#${alvo.n}: não li os comentários do card do achado (${e.message}); comento assim mesmo`);
