@@ -267,6 +267,65 @@ writeFileSync(criteriosK, JSON.stringify({ criterios: [{ k: "../..", texto: "x",
 p = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repo, "--card", "5", "--criterios", criteriosK, "--workspace", ws, "--config", cfgQa], { encoding: "utf8" });
 afirmar(p.status === 2 && /k inválido/.test(p.stderr), "critério com k que não é inteiro positivo: código 2");
 
+console.log("\nitem Validação local");
+const conv = (corpo) => `# Workspace\n\n## Board\n\n- x\n\n## Convenções da esteira\n\n- **Portão de teste**: \`local\`\n${corpo}\n## Onde ficam as coisas\n\n- y\n`;
+afirmar(N.itemValidacaoLocal(conv("- **Validação local**: `./install.sh --skip-build` — na casa temporária\n")) === "./install.sh --skip-build", "com a seção e o item: o primeiro trecho entre crases");
+afirmar(N.itemValidacaoLocal(conv("")) === null, "seção sem o item → null");
+afirmar(N.itemValidacaoLocal("# W\n\n## Board\n\n- **Validação local**: `rm -rf x`\n") === null, "sem a seção → null");
+afirmar(
+  N.itemValidacaoLocal(conv("") + "\n## Outra\n\n- **Validação local**: `rm -rf x`\n") === null,
+  "o item fora da seção (noutra seção depois dela) não conta"
+);
+afirmar(N.itemValidacaoLocal("## Convenções da esteira\r\n\r\n- **Validação local**: `make prep`\r\n") === "make prep", "fim de linha CRLF");
+afirmar(N.itemValidacaoLocal(null) === null && N.itemValidacaoLocal("") === null, "texto vazio ou nulo → null");
+
+console.log("\nimpressão da instalação viva");
+const viva = join(tmp, "viva");
+const cdir = join(viva, ".claude");
+const cjson = join(viva, ".claude.json");
+mkdirSync(join(cdir, "skills", "esteira"), { recursive: true });
+mkdirSync(join(cdir, "hooks"), { recursive: true });
+mkdirSync(join(cdir, "plugins"), { recursive: true });
+writeFileSync(join(cdir, "skills", "esteira", "SKILL.md"), "skill\n");
+writeFileSync(join(cdir, "hooks", "h.js"), "hook\n");
+writeFileSync(join(cdir, "settings.json"), "{}\n");
+writeFileSync(join(cdir, "plugins", "p.json"), "{}\n");
+writeFileSync(cjson, JSON.stringify({ mcpServers: { brain: { command: "node" } }, numStartups: 1 }));
+const imp = () => N.impressaoDaInstalacao({ claudeDir: cdir, claudeJson: cjson });
+const i0 = imp();
+afirmar(
+  JSON.stringify(i0.arquivos.map((a) => a.caminho)) === JSON.stringify(["hooks/h.js", "settings.json", "skills/esteira/SKILL.md"]),
+  "arquivos regulares das entradas, caminho relativo, em ordem, sem plugins/"
+);
+afirmar(i0.arquivos.every((a) => /^[0-9a-f]{64}$/.test(a.sha256) && typeof a.mtime === "string"), "cada arquivo com sha256 e mtime");
+let dif = N.diferencasDaImpressao(i0, imp());
+afirmar(!dif.mudou && dif.caminhos.length === 0, "sem mudança: impressão estável");
+writeFileSync(join(cdir, "plugins", "p.json"), '{"outro":1}\n');
+writeFileSync(cjson, JSON.stringify({ mcpServers: { brain: { command: "node" } }, numStartups: 2, projects: {} }));
+dif = N.diferencasDaImpressao(i0, imp());
+afirmar(!dif.mudou, "mudar só plugins/ ou outra chave do .claude.json não conta");
+writeFileSync(join(cdir, "skills", "esteira", "novo.md"), "x\n");
+dif = N.diferencasDaImpressao(i0, imp());
+afirmar(dif.mudou && dif.caminhos.some((c) => c.caminho === "skills/esteira/novo.md" && c.mtime), "arquivo escrito em skills/: muda, com o caminho e o mtime");
+rmSync(join(cdir, "skills", "esteira", "novo.md"));
+writeFileSync(join(cdir, "settings.json"), '{"hooks":{}}\n');
+dif = N.diferencasDaImpressao(i0, imp());
+afirmar(dif.mudou && dif.caminhos.length === 1 && dif.caminhos[0].caminho === "settings.json", "settings.json reescrito: muda");
+writeFileSync(join(cdir, "settings.json"), "{}\n");
+writeFileSync(cjson, JSON.stringify({ mcpServers: { brain: { command: "node", args: ["outro"] } }, numStartups: 2 }));
+dif = N.diferencasDaImpressao(i0, imp());
+afirmar(dif.mudou && dif.caminhos.length === 1 && dif.caminhos[0].caminho.endsWith("#mcpServers"), "mcpServers mudado: muda");
+writeFileSync(cjson, JSON.stringify({ mcpServers: { brain: { command: "node" } } }));
+afirmar(!N.diferencasDaImpressao(i0, imp()).mudou, "de volta ao original: igual de novo");
+for (let i = 0; i < 7; i++) writeFileSync(join(cdir, "hooks", `n${i}.js`), String(i));
+dif = N.diferencasDaImpressao(i0, imp());
+afirmar(dif.total === 7 && dif.caminhos.length === 5, "mais de 5 mudanças: total certo, só 5 caminhos");
+const vazia = N.impressaoDaInstalacao({ claudeDir: join(tmp, "nao-existe"), claudeJson: join(tmp, "nao-existe.json") });
+afirmar(vazia.arquivos.length === 0 && vazia.mcpServers.sha256 === N.sha256(""), "ausente conta como vazio");
+writeFileSync(join(tmp, "torto.json"), "{ nao é json");
+const torta = N.impressaoDaInstalacao({ claudeDir: join(tmp, "nao-existe"), claudeJson: join(tmp, "torto.json") });
+afirmar(torta.mcpServers.sha256 === N.sha256(""), ".claude.json ilegível conta como vazio");
+
 rmSync(tmp, { recursive: true, force: true });
 console.log(falhas === 0 ? "\nOK" : `\n${falhas} falha(s)`);
 process.exit(falhas === 0 ? 0 : 1);
