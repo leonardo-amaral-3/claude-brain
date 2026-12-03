@@ -3,8 +3,8 @@
 Read by a dispatched session (`[esteira passo=implementar card=<repo>#<n> fase=<k>]`), in the card's worktree. The step
 is not a skill: it is a script for one session, and it does exactly **one** task of the card's task folder
 (`planning/<n>-<slug>/tasks/`, or `tasks/<fase>/` in an epic). Everything the human reads is pt-BR. In the stamped
-blocks below, `<Base directory for this skill>` means `skills/esteira/` (so `../../hooks/` is the repo's `hooks/`);
-`<skills>` below is the **absolute** path of the folder that holds `esteira/` (installed: `~/.claude/skills`; in the `claude-brain` checkout: `skills/`), so every script path works from the worktree as written; never run a path relative to this file.
+blocks below, `<Base directory for this skill>` means `<skills>/esteira` (absolute; so `../../hooks/` is the `hooks/` beside `<skills>`);
+`<skills>` below is the **absolute, already expanded** path of the folder that holds `esteira/` (installed: the expansion of `$HOME/.claude/skills`, e.g. `/home/<user>/.claude/skills`; in a `claude-brain` checkout: `<repo>/skills` as an absolute path). Never write `~` inside the quoted commands (the shell does not expand it there), and never run a path relative to this file.
 
 The argument names the task file (relative to the repo root) and, when the dispatcher gives them, `--card <n>` and
 `--branch <b>`. No human is in the session: the dispatch hands the front over, so `## Modo despachado` decides the
