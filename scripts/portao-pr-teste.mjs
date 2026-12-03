@@ -434,6 +434,9 @@ try {
     writeFileSync(tratamentoArq, `${linhaNova}mais uma linha\n`);
     const t6 = pub();
     afirmar(t6.r.status === 1 && t6.saida.falhas.includes("tratamento: o arquivo mudou depois do --local (rode --local de novo)") && lerEstado().pr.comments.length === 0, "arquivo trocado depois do --local → 1, nenhuma escrita (nem gm:parecer)");
+    rmSync(tratamentoArq);
+    const t6b = pub();
+    afirmar(t6b.r.status === 1 && t6b.saida.falhas.includes("tratamento: o arquivo julgado pelo --local não existe mais (rode --local de novo)") && lerEstado().pr.comments.length === 0, "arquivo apagado depois do --local → 1, nenhuma escrita (nem gm:parecer)");
     writeFileSync(tratamentoArq, linhaNova);
     const t7 = rodar(["--publicar", ...base, "--pr", "7"]);
     afirmar(t7.r.status === 1 && t7.saida.falhas.includes("tratamento: o --local julgou um tratamento; passe o mesmo arquivo em --tratamento") && lerEstado().pr.comments.length === 0, "veredito com tratamento e --publicar sem --tratamento → 1, nenhuma escrita");

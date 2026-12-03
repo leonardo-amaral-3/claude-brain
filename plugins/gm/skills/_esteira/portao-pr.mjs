@@ -447,8 +447,11 @@ function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, comen
     if (a.tratamento === null) {
       if (julgado !== null) falhas.push("tratamento: o --local julgou um tratamento; passe o mesmo arquivo em --tratamento");
     } else {
-      corpoTratamento = corpoDoTratamento(lerArquivo(a.tratamento, "--tratamento"), rodada.rodada);
-      if (sha256(corpoTratamento) !== julgado) falhas.push("tratamento: o arquivo mudou depois do --local (rode --local de novo)");
+      // Arquivo que sumiu depois do --local é recusa (1), como o arquivo trocado: nada é escrito.
+      const texto = existsSync(resolve(a.tratamento)) ? lerArquivo(a.tratamento, "--tratamento") : null;
+      corpoTratamento = texto === null ? null : corpoDoTratamento(texto, rodada.rodada);
+      if (texto === null) falhas.push("tratamento: o arquivo julgado pelo --local não existe mais (rode --local de novo)");
+      else if (sha256(corpoTratamento) !== julgado) falhas.push("tratamento: o arquivo mudou depois do --local (rode --local de novo)");
       else if (corpoTratamento.length > LIMITE_COMENTARIO) throw new ErroDeUso(`tratamento grande demais para um comentário (${corpoTratamento.length} caracteres)`);
     }
   }
