@@ -1887,21 +1887,15 @@ class Condutor {
     return res("despachada", `frente própria despachada (cadeia ${k + 1} de ${tetoCadeia}, despacho ${d + 1} de ${tetoAchados}): #${c.n}`);
   }
 
-  // Move o card para Especificação (com as coordenadas do `## Board`), escreve a entrega herdada e lança o
-  // `iniciar` da frente nova com a cadeia, a origem e os tetos; sem `--orcamento` (R4). Falha do `iniciar` → erro.
+  // Escreve a entrega herdada, lança o `iniciar` da frente nova com a cadeia, a origem e os tetos (sem
+  // `--orcamento`, R4) e, com ela de pé, move o card para Especificação (coordenadas do `## Board`). Falha do
+  // `iniciar` → erro, e o card fica onde estava.
   despacharAchado(chave, item, k, o, b) {
     const est = this.est;
     const R = this.card.repoCompleto;
     const c = parseCard(chave);
     const tetoCadeia = est.tetoCadeia ?? TETO_CADEIA_PADRAO;
     const tetoAchados = est.tetoAchados ?? TETO_ACHADOS_PADRAO;
-    if (b.projectId && b.statusField && b.opcaoEspecificacao && item?.id) {
-      this.salvar();
-      const r = ghV("project", "item-edit", "--project-id", b.projectId, "--id", item.id, "--field-id", b.statusField, "--single-select-option-id", b.opcaoEspecificacao);
-      if (r.status !== 0) log(`#${c.n}: não movi para Especificação (${r.error?.code || (r.stderr || "").trim().split("\n")[0]}); o passo especificar move o card`);
-    } else {
-      log(`#${c.n}: o ## Board não dá as coordenadas do Status; o passo especificar move o card`);
-    }
     const SEP = "--- entrega herdada ---";
     const i = this.entrega.lastIndexOf(SEP);
     const herdada = (i >= 0 ? this.entrega.slice(i + SEP.length) : this.entrega).trim();
@@ -1933,6 +1927,14 @@ class Condutor {
       throw new Error(`iniciar da frente de #${c.n} falhou (${r.error ? r.error.code || r.error.message : `código ${r.status}`}: ${(r.stderr || r.stdout || "").trim().split("\n")[0]})`);
     }
     log(`#${o}: achado #${c.n} despachado como frente própria (cadeia ${k + 1}, pid ${json.pid})`);
+    // O Status só muda com a frente de pé: um `iniciar` que falha não deixa o card em Especificação sem frente.
+    if (b.projectId && b.statusField && b.opcaoEspecificacao && item?.id) {
+      this.salvar();
+      const m = ghV("project", "item-edit", "--project-id", b.projectId, "--id", item.id, "--field-id", b.statusField, "--single-select-option-id", b.opcaoEspecificacao);
+      if (m.status !== 0) log(`#${c.n}: não movi para Especificação (${m.error?.code || (m.stderr || "").trim().split("\n")[0]}); o passo especificar move o card`);
+    } else {
+      log(`#${c.n}: o ## Board não dá as coordenadas do Status; o passo especificar move o card`);
+    }
   }
 
   // Um comentário da varredura, sempre no repo da frente; corpo em arquivo na pasta de estado (molde de `resumir`).

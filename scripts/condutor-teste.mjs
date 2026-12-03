@@ -1691,6 +1691,19 @@ try {
     afirmar(doCondutor(mu, 310).length === 1, "o card de origem recebe a linha do teto");
   }
 
+  // R6 com o `iniciar` falhando: o achado vira erro e o card não muda de Status (sem frente, não vai para
+  // Especificação). A pasta de estado do #381 é um arquivo, então o `iniciar` dele não consegue nascer.
+  {
+    const mu = mundoAchado({ issues: { "380": {}, "381": {} }, comentarios: { "380": [anuncio(381)] } });
+    mkdirSync(dirname(mu.estadoDir(381)), { recursive: true });
+    writeFileSync(mu.estadoDir(381), "não é pasta\n");
+    iniciarFrente(mu, 380);
+    const e = await esperarCondutor(mu, 380);
+    afirmar(e.achados[`${OWNER}/${REPO}#381`]?.resultado === "erro", `iniciar que falha: o achado fica em erro (${JSON.stringify(e.achados)})`);
+    afirmar(!statusDe(mu).some((s) => s.item === "PVTI_381"), `iniciar que falha: o #381 não vai para Especificação (${JSON.stringify(statusDe(mu))})`);
+    afirmar(doCondutor(mu, 380).length === 0 && doCondutor(mu, 381).length === 0, "iniciar que falha: nenhum comentário (erro tenta de novo)");
+  }
+
   // Critério 3: teto de achados por frente.
   {
     const mu = mundoAchado({ issues: { "330": {}, "331": {}, "332": {} }, comentarios: { "330": [anuncio(331), anuncio(332)] } });
