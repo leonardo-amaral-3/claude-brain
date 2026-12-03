@@ -195,6 +195,14 @@ Object.assign(ambiente, FORCADAS);
 const claudeDirReal = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 const claudeJsonReal = join(homedir(), ".claude.json");
 const impressaoViva = () => impressaoDaInstalacao({ claudeDir: claudeDirReal, claudeJson: claudeJsonReal });
+// `null` se a instalação viva é a mesma de `antes`; senão, a frase com até 5 caminhos e o mtime.
+const mudancaNaViva = (antes) => {
+  const dif = diferencasDaImpressao(antes, impressaoViva());
+  if (!dif.mudou) return null;
+  const mudados = dif.caminhos.map((c) => `${c.caminho} (mtime ${c.mtime ?? "?"})`).join(", ");
+  const resto = dif.total > dif.caminhos.length ? ` e mais ${dif.total - dif.caminhos.length}` : "";
+  return `a instalação viva mudou durante o QA: ${mudados}${resto}`;
+};
 
 // ---------------------------------------------------------------- preparo, lido da base
 const lerItemDaBase = () => {
@@ -258,6 +266,9 @@ try {
         const cauda = String(r.stderr ?? "").split("\n").filter(Boolean).slice(-20).join("\n");
         const codigo = r.status ?? r.signal ?? r.error?.code ?? "?";
         motivoDaParada = `o preparo da validação local falhou (código ${codigo}): ${cauda || r.error?.message || "(sem stderr)"}`;
+        // Um preparo que escreveu na instalação viva e depois falhou não pode esconder a escrita.
+        const viva = mudancaNaViva(antes);
+        if (viva) motivoDaParada += `. E ${viva}`;
         return;
       }
     }
@@ -296,18 +307,16 @@ try {
       resultados.push({ k: criterio.k, estado, motivo, evidencia });
     }
 
-    const sujouNoCaminho = foraDoHeadDe(repoDir, head, pastaDaEvidenciaNoRepo);
-    if (sujouNoCaminho) {
-      motivoDaParada = `um critério alterou a worktree durante o QA: ${sujouNoCaminho}. O registro do head não é gravado`;
+    // A instalação viva não pode ter mudado: se mudou, para (D9), sem registro.
+    const viva = mudancaNaViva(antes);
+    if (viva) {
+      motivoDaParada = `${viva}. Se foi um sync.sh push ou outra sessão, rode o qa de novo`;
       return;
     }
 
-    // A instalação viva não pode ter mudado: se mudou, para (D9), sem registro.
-    const dif = diferencasDaImpressao(antes, impressaoViva());
-    if (dif.mudou) {
-      const mudados = dif.caminhos.map((c) => `${c.caminho} (mtime ${c.mtime ?? "?"})`).join(", ");
-      const resto = dif.total > dif.caminhos.length ? ` e mais ${dif.total - dif.caminhos.length}` : "";
-      motivoDaParada = `a instalação viva mudou durante o QA: ${mudados}${resto}. Se foi um sync.sh push ou outra sessão, rode o qa de novo`;
+    const sujouNoCaminho = foraDoHeadDe(repoDir, head, pastaDaEvidenciaNoRepo);
+    if (sujouNoCaminho) {
+      motivoDaParada = `um critério alterou a worktree durante o QA: ${sujouNoCaminho}. O registro do head não é gravado`;
       return;
     }
 
