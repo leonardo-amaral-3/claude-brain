@@ -154,8 +154,8 @@ pass has no `pulado`: a file left by an earlier pass or phase of the same card m
 
 One line per finding `id` (`<rodada>/<papel>-<n>`). The `Portão local:` line names the head where the local gate ran
 green; `merge-dev.mjs` reads it when the workspace declares no CI (`--ci nao`), and a head different from the PR's
-makes it stop. After the PR exists, **the same text** is posted as one comment
-on the PR (create-or-update by the marker); the gate reads only comments of an allowed author. A push after a fix
+makes it stop. After the PR exists, `--publicar` posts **the same bytes** the local gate judged as one comment on
+the PR (create-or-update by the marker, step 5 of `## Abrir a PR`); the gate reads only comments of an allowed author. A push after a fix
 makes the earlier verdict stale: run `## Painel codigo` again over the new head (a new round) and handle what it adds.
 
 Record every refuted finding and every deviation on the spot with `mcp__brain__lembrar`: why it did not hold, or what
@@ -263,10 +263,16 @@ If one fell: **do not open the PR.** A PR against a spec known to be wrong is bo
    approves it after re-reading it against the criteria; it does not ask. Title: short, imperative, close to the card
    title.
 4. `gh pr create --repo <owner>/<repo> --base <base> --title "..." --body-file <file>`.
-5. Post the handling file as the `<!-- gm:g4 rodada=<rodada> -->` comment of the PR (create-or-update).
-6. **Publish the opinions:** `node "<skills>/_esteira/portao-pr.mjs" --publicar --repo <owner>/<repo> --pr <n> --base <dev> --card <n>`.
-   It requires the green local verdict of the PR head and posts the stored opinions as `gm:parecer` comments
-   (idempotent). Exit `1` → handle what `falhas` names. This is the only write of the script.
+5. **Publish the opinions and the handling:** `node "<skills>/_esteira/portao-pr.mjs" --publicar --repo <owner>/<repo> --pr <n> --base <dev> --card <n> --tratamento <git-common-dir>/esteira/card/<n>/tratamento.md`
+   (the same file the local gate judged). It requires the green local verdict of the PR head, posts the stored
+   opinions as `gm:parecer` comments and the handling file as the `<!-- gm:g4 rodada=<rodada> -->` comment
+   (create-or-update, only the exact bytes the `--local` judged), and ends by re-running the `portao` check of the
+   head (`gh run rerun`) when its run started before those comments; `check.acao` says what it did. Idempotent.
+   Exit `1` with a failure that starts with `check:` → run the same command again; never `gh run rerun` nor the
+   `gm:g4` by hand. Exit `2` whose message says `rodar de novo é seguro` (a `gh` that failed after some comments
+   were already posted) → the same: run the same command again. Any other exit `1` → handle what `falhas` names. Output with `condicoes.transicao: true` → the
+   PR has no `codigo` panel round, which this step never produces:
+   `PARADA caso=c: a PR caiu na regra antiga (sem gm:parecer); falta a rodada codigo do painel`.
 
 ## PR já aberta — parecer que chega depois
 
@@ -287,9 +293,9 @@ did, without its ceremony.
    enter the handling file, which holds only panel findings.
 4. **Every push to an open PR redoes the review of what it added:** the local gate; a panel `codigo` round over the
    **new** range only (`--range <head_revisado of the previous round>..HEAD`, read from that round's JSON); its
-   findings handled; the handling file of the new round, with the `Portão local:` line of the new head, posted as its
-   `<!-- gm:g4 rodada=<nova> -->` comment (step 5 of `## Abrir a PR`); `## O portão local` again; and step 6 of
-   `## Abrir a PR`. Without that comment `merge-dev.mjs` finds no handling for the round and stops. Do not toggle
+   findings handled; the handling file of the new round, with the `Portão local:` line of the new head, written over
+   `<git-common-dir>/esteira/card/<n>/tratamento.md`; `## O portão local` again; and step 5 of `## Abrir a PR` (the
+   `--publicar` with `--tratamento`, which posts it as the `<!-- gm:g4 rodada=<nova> -->` comment). Without that comment `merge-dev.mjs` finds no handling for the round and stops. Do not toggle
    draft→ready and do not ask for a re-review: that re-fires the whole review and burns quota.
 5. Then `## Board` (idempotent: a card already in 👀 Revisão stays), then `## Merge na dev`. Nothing pending and no new
    head → straight to them. `## Abrir a PR` never runs `gh pr create` for a branch whose PR already exists.
@@ -315,8 +321,9 @@ goes to production — `main` only moves through `gm-release`. The row `Merge na
    Otherwise (code `0`) act on `acao`:
    - `atualizar` → `git merge origin/<base>` in the worktree (a conflict stops here, naming the files), the local gate
      again, `git push`, then **always** a new panel round, as in `## PR já aberta` step 4 (the push of the join is a push to
-     an open PR): `--range <head_revisado of the previous round>..HEAD`, its findings handled, its
-     `gm:g4 rodada=<nova>` comment with `Portão local: verde em <novo head>`, the local verdict again. The gate only
+     an open PR): `--range <head_revisado of the previous round>..HEAD`, its findings handled, its handling file
+     with `Portão local: verde em <novo head>`, the local verdict again, and step 5 of `## Abrir a PR` (the
+     `--publicar` with `--tratamento`, which posts its `gm:g4 rodada=<nova>` comment). The gate only
      accepts a round whose `head_revisado` is the head or an ancestor with an empty diff since
      (`escolherRodada`), and a join brings the `dev` diff, so the old round never covers it. Then `merge-dev.mjs` again. At most **two** updates; after that,
      `PARADA caso=c: a PR não acompanha a dev depois de duas atualizações`.

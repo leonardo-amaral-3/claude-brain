@@ -120,7 +120,12 @@ The last line of the final answer is the protocol line of `## Convenções de sa
 - `PROXIMO: passo:implementar <próxima task>` — tasks remain (one task per session; the next one gets its own);
 - `PROXIMO: passo:entregar <pasta> --card <n>` — every task is `✅`: the next step opens the PR;
 - `PARADA caso=<a-e>: <motivo em uma frase>` — with the `<!-- gm:parada caso=<a-e> -->` marker in the card comment;
-- `FIM: <resumo>` — only when there is nothing left to deliver.
+- `FIM: <resumo>` — only when there is nothing left to deliver, and never in task mode.
+
+In **task mode** (`--task`) the task is one piece of a wave, never the whole delivery: close with a `PROXIMO` —
+`PROXIMO: passo:implementar <pasta> --card <n>` while tasks remain, `PROXIMO: passo:entregar <pasta> --card <n>` when every task
+is `✅` (`## Fim da fila`). Either way the dispatcher joins the task and decides what comes next. The dispatcher accepts
+`FIM` only when the task is `✅` in the last commit, and stops the front with `caso=c` otherwise.
 
 Before it, one short summary in the card (prefix the dispatch gives): the verification result first, then a risk-ranked
 reading order — what deserves a careful look and why, not a changelog.
