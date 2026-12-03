@@ -5,6 +5,8 @@
 //
 //   --local            antes da PR. Valida pareceres em <git-common-dir>, o tratamento (arquivo) e o QA, e
 //                      grava o veredito, preso ao sha, em <git-common-dir>/esteira/vereditos/<head>.json.
+//                      Com --card e sinal de esteira (--exigir-qa, ou <git-common-dir>/esteira/pareceres/ ou qa/),
+//                      exige o registro verde do head (esteira/qa/<card>/<head>.json) em todos os caminhos (#154).
 //   --publicar         depois de abrir. Exige o veredito local verde do head da PR e publica os pareceres
 //                      locais como comentários `gm:parecer` (idempotente). É a única escrita do script (`gh`).
 //   --so-comentarios   o check do CI (E4): só comentários e git. Não lê <CLAUDE_HOME>, não roda suíte, não
@@ -13,7 +15,7 @@
 // Uso:
 //   node portao-pr.mjs --local|--publicar|--so-comentarios --repo <owner>/<repo> [--pr <n>] [--base dev]
 //        [--spec <spec.md>] [--tratamento <arquivo>] [--criterios <arquivo.json>] [--config <arquivo.json>]
-//        [--autores a,b] [--papeis a,b,c] [--head <sha>] [--card <n>] [--cwd <pasta>]
+//        [--autores a,b] [--papeis a,b,c] [--head <sha>] [--card <n>] [--exigir-qa] [--cwd <pasta>]
 // `--card` é o card da própria PR no `--local` (depois de aberta, vem do `Card: #n` do corpo): um achado
 // tratado como `card #<esse>` é recusado, porque não adia nada.
 // Saída: uma linha JSON {modo, ok, head, rodada, condicoes, falhas[], notas[]}. Código 0 verde, 1 recusa com
@@ -22,17 +24,18 @@
 // Transição (até a F4c): uma PR sem nenhum `gm:parecer` segue a regra antiga, o `gm:g4` de hoje.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lerG4 } from "./lib/merge-dev.mjs";
 import { escolherRodada, gitPadrao, lerPareceresDeComentarios, lerPareceresLocais } from "./lib/pareceres.mjs";
 import { autoresDaConfig, consultarSensivel, lerConfig, papeisDaEtapa, qaDaConfig } from "./lib/portao-config.mjs";
-import { avaliarQa, caminhoDoLogDeFalas, lerFalas } from "./lib/qa-evidencia.mjs";
+import { avaliarQa, caminhoDoLogDeFalas, caminhoDoRegistro, criteriosDoPortao, lerFalas, lerRegistro } from "./lib/qa-evidencia.mjs";
 import { autoresPermitidos, cardDaIssue, cardDaPrConferido, lerTratamento, validarTratamento } from "./lib/tratamento.mjs";
 
 const MODOS = ["--local", "--publicar", "--so-comentarios"];
 const COM_VALOR = ["--repo", "--pr", "--base", "--spec", "--tratamento", "--criterios", "--config", "--autores", "--papeis", "--head", "--card", "--cwd"];
+const SEM_VALOR = ["--exigir-qa"];
 const LIMITE_COMENTARIO = 60000;
 
 class ErroDeUso extends Error {}
@@ -44,6 +47,9 @@ export function lerArgumentos(argv) {
     if (MODOS.includes(nome)) {
       if (v.modo) throw new ErroDeUso(`só um modo por vez (${v.modo} e ${nome})`);
       v.modo = nome.slice(2);
+    } else if (SEM_VALOR.includes(nome)) {
+      if (nome in v) throw new ErroDeUso(`${nome} repetido`);
+      v[nome] = true;
     } else if (COM_VALOR.includes(nome)) {
       const valor = argv[++i];
       if (valor === undefined || valor.startsWith("--")) throw new ErroDeUso(`${nome} precisa de um valor`);
@@ -56,13 +62,14 @@ export function lerArgumentos(argv) {
   if (v["--pr"] !== undefined && !/^[1-9][0-9]*$/.test(v["--pr"])) throw new ErroDeUso("--pr deve ser um número de PR");
   if (v["--head"] !== undefined && !/^[0-9a-f]{7,40}$/i.test(v["--head"])) throw new ErroDeUso("--head deve ser um sha em hex");
   if (v["--card"] !== undefined && !/^[1-9][0-9]*$/.test(v["--card"])) throw new ErroDeUso("--card deve ser um número de card");
+  if (v["--exigir-qa"] && v["--card"] === undefined) throw new ErroDeUso("--exigir-qa precisa de --card (o registro do QA é por card)");
   if (v.modo !== "local" && v["--pr"] === undefined) throw new ErroDeUso(`${v.modo} precisa de --pr`);
   return {
     modo: v.modo, repo: v["--repo"], pr: v["--pr"] ?? null, base: v["--base"] ?? "dev", spec: v["--spec"] ?? null,
     tratamento: v["--tratamento"] ?? null, criterios: v["--criterios"] ?? null, config: v["--config"] ?? null,
     autores: v["--autores"] ? v["--autores"].split(",").map((s) => s.trim()).filter(Boolean) : null,
     papeis: v["--papeis"] ? v["--papeis"].split(",").map((s) => s.trim()).filter(Boolean) : null,
-    head: v["--head"] ?? null, card: v["--card"] ? Number(v["--card"]) : null, cwd: resolve(v["--cwd"] ?? process.cwd()),
+    head: v["--head"] ?? null, card: v["--card"] ? Number(v["--card"]) : null, exigirQa: v["--exigir-qa"] === true, cwd: resolve(v["--cwd"] ?? process.cwd()),
   };
 }
 
@@ -216,7 +223,9 @@ function rodar(a) {
   }
   if (semParecer && a.modo === "local") {
     notas.push("transição: nenhum parecer local; vale a regra antiga (gm:g4) até a F4c");
-    const saida = { ok: true, head, rodada: null, condicoes: { transicao: true }, falhas, notas };
+    condicoes.transicao = true;
+    qaLocal({ a, configLida, head, git, falhas, notas, condicoes, transicao: true });
+    const saida = { ok: falhas.length === 0, head, rodada: null, condicoes, falhas, notas };
     gravarVeredito(git, head, { ...saida, pareceres_sha256: null });
     return resultado(a, saida);
   }
@@ -263,14 +272,7 @@ function rodar(a) {
   if (a.modo === "publicar") {
     /* idem */
   } else if (a.modo === "so-comentarios") notas.push("QA e falas ficam fora do check do CI (moram na máquina): conferidos no --local e no merge");
-  else {
-    const qa = qaDaConfig(configLida.config);
-    const criterios = a.criterios ? jsonDe(lerArquivo(a.criterios, "--criterios"), "--criterios") : null;
-    const r = avaliarQa({ criterios, head, qa, falas: lerFalas({ caminho: caminhoDoLogDeFalas() }), base: a.cwd });
-    condicoes.qa = r.ok;
-    if (r.nota) notas.push(r.nota);
-    falhas.push(...r.motivos.map((m) => `qa: ${m}`));
-  }
+  else qaLocal({ a, configLida, head, git, falhas, notas, condicoes, transicao: false });
 
   const ok = falhas.length === 0;
   const saida = { ok, head, rodada: rodada.rodada, condicoes, falhas, notas };
@@ -285,6 +287,58 @@ function rodar(a) {
 }
 
 const resultado = (a, saida) => ({ modo: a.modo, ...saida });
+
+/**
+ * O QA do `--local`, nos dois caminhos (#154). EXIGE com `--card` e sinal de esteira: `--exigir-qa`, ou
+ * `<git-common-dir>/esteira/pareceres/` ou `qa/` existentes (gravadas só pelo painel e pelo passo qa, nunca
+ * pelo portão, que cria `vereditos/`). Exigindo, os critérios vêm do registro do head, e o `--criterios` só
+ * soma `pulado` do mesmo card. Sem exigir: o de hoje (na transição, nada), com nota.
+ */
+function qaLocal({ a, configLida, head, git, falhas, notas, condicoes, transicao }) {
+  const dirComum = dirname(dirname(git.dirDePareceres()));
+  const comEsteira = ["pareceres", "qa"].some((p) => existsSync(join(dirComum, "esteira", p)));
+  // Lido só quando avaliado: na transição sem exigência, o de hoje não lê o --criterios.
+  const extras = () => (a.criterios ? jsonDe(lerArquivo(a.criterios, "--criterios"), "--criterios") : null);
+  const falas = () => lerFalas({ caminho: caminhoDoLogDeFalas() });
+  if (a.card === null || !(a.exigirQa || comEsteira)) {
+    notas.push(`validação local não exigida: ${a.card === null ? "sem card" : "repo sem esteira"}`);
+    if (transicao) return;
+    const r = avaliarQa({ criterios: extras(), head, qa: qaDaConfig(configLida.config), falas: falas(), base: a.cwd });
+    condicoes.qa = r.ok;
+    if (r.nota) notas.push(r.nota);
+    falhas.push(...r.motivos.map((m) => `qa: ${m}`));
+    return;
+  }
+  let registro;
+  try {
+    registro = lerRegistro({ caminho: caminhoDoRegistro({ dirComum, card: a.card, head }), card: a.card, head });
+  } catch (erro) {
+    condicoes.qa = false;
+    falhas.push(`qa: ${erro.message}`);
+    return;
+  }
+  if (registro === null) {
+    condicoes.qa = false;
+    falhas.push(`qa: nenhuma validação local registrada para o head ${head.slice(0, 9)} (rode o passo qa)`);
+    return;
+  }
+  const c = criteriosDoPortao({ registro, extras: extras(), card: `${a.repo}#${a.card}` });
+  notas.push(...c.notas);
+  const naEspera = registro.viva_mudou_na_espera;
+  if (naEspera !== undefined && naEspera !== null) {
+    // O registro é autodeclarado: a forma do aviso é conferida, e o texto vai cortado.
+    const forma = Number.isInteger(naEspera?.total) && naEspera.total > 0 && Array.isArray(naEspera.caminhos) && naEspera.caminhos.every((c) => typeof c === "string");
+    notas.push(
+      forma
+        ? `qa: a instalação viva mudou enquanto o QA esperava a trava (${naEspera.total} arquivo(s): ${naEspera.caminhos.slice(0, 5).map((c) => c.slice(0, 200)).join(", ")}); a rodada não parou (D9), confira se foi outra sessão`
+        : "qa: o aviso viva_mudou_na_espera do registro está ilegível (forma inesperada); ignorado"
+    );
+  }
+  const r = avaliarQa({ criterios: c.criterios, head, qa: qaDaConfig(configLida.config), falas: falas(), base: registro.base ?? a.cwd, exigir: true });
+  condicoes.qa = r.ok;
+  if (r.nota) notas.push(r.nota);
+  falhas.push(...r.motivos.map((m) => `qa: ${m}`));
+}
 
 function headDoCwd(cwd) {
   const r = executar("git", ["rev-parse", "HEAD"], cwd);

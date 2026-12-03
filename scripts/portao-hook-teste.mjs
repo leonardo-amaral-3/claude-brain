@@ -139,6 +139,42 @@ try {
     }
   }
 
+  console.log("com o portão de verdade: validação local só com card e sinal de esteira (#154)");
+  {
+    const real = join(aqui, "..", "plugins", "gm", "skills", "_esteira", "portao-pr.mjs");
+    const r2 = join(raiz, "repo2");
+    mkdirSync(r2);
+    const amb = { PATH: process.env.PATH, HOME: raiz, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+    const g2 = (...a) => { const r = spawnSync("git", a, { cwd: r2, encoding: "utf8", env: amb }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+    g2("init", "-q", "-b", "feat/154-x");
+    g2("remote", "add", "origin", "https://github.com/o/r.git");
+    writeFileSync(join(r2, "a.txt"), "a\n");
+    g2("add", "-A");
+    g2("commit", "-q", "-m", "a");
+    // HOME e CLAUDE_CONFIG_DIR temporários: o portão lê as falas de lá. Nenhum `gh` é chamado sem pareceres.
+    const viaReal = (comando) => {
+      const r = spawnSync(process.execPath, [hook], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: comando }, cwd: r2 }), encoding: "utf8",
+        env: { ...amb, CLAUDE_CONFIG_DIR: join(raiz, "claude-home"), BRAIN_PORTAO_PR: real },
+      });
+      let saida = null;
+      try { saida = JSON.parse(r.stdout); } catch { /* sem decisão */ }
+      return { r, negou: saida?.hookSpecificOutput?.permissionDecision === "deny", motivo: saida?.hookSpecificOutput?.permissionDecisionReason ?? "" };
+    };
+    const semCard = viaReal("gh pr create --head topico --fill");
+    afirmar(semCard.r.status === 0 && !semCard.negou, "create sem card (branch sem número, corpo sem Card:) → não nega");
+    const primeira = viaReal("gh pr create --fill");
+    afirmar(!primeira.negou, "create numa branch feat/<n>- de repo sem esteira → não nega");
+    afirmar(existsSync(join(r2, ".git", "esteira", "vereditos")) && !viaReal("gh pr create --fill").negou, "duas execuções seguidas do portão num repo sem esteira (a pasta vereditos/ é dele) → não nega");
+    for (const pasta of ["pareceres", "qa"]) {
+      mkdirSync(join(r2, ".git", "esteira", pasta), { recursive: true });
+      const x = viaReal("gh pr create --fill");
+      afirmar(x.negou && /qa: nenhuma validação local registrada/.test(x.motivo), `create numa branch feat/<n>- de repo com <git-common-dir>/esteira/${pasta}/ e sem registro → nega, com o motivo qa:`);
+      afirmar(!viaReal("gh pr create --head topico --fill").negou, `no mesmo repo (${pasta}/), create sem card → não nega`);
+      rmSync(join(r2, ".git", "esteira", pasta), { recursive: true, force: true });
+    }
+  }
+
   console.log("lista de proibidos dos despachos");
   {
     afirmar(PROIBIDOS.length === 7, "são as sete entradas da spec");

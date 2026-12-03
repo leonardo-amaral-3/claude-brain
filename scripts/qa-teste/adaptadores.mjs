@@ -63,6 +63,7 @@ function driverFalso(cfg) {
     chromium: {
       launchPersistentContext: async (dir, op) => {
         reg.perfis.push(dir);
+        reg.opcoesWeb = [...(reg.opcoesWeb ?? []), op];
         reg.existiaAntes.push(existsSync(dir) ? readdirSync(dir).length : -1);
         reg.existiaDurante.push(existsSync(dir));
         const p = novaPagina();
@@ -79,7 +80,8 @@ function driverFalso(cfg) {
   };
 }
 
-const ctx = { repoDir: tmp, head: "abc", executor: "claude", hostsEnsaio: [] };
+// O ctx.env é o que o qa.mjs monta: a casa temporária, sem token.
+const ctx = { repoDir: tmp, head: "abc", executor: "claude", hostsEnsaio: [], env: { PATH: "/casa/bin:/usr/bin", HOME: "/casa", CLAUDE_CONFIG_DIR: "/casa/.claude", QA_CASA: "/casa" } };
 const critWeb = (url = "http://127.0.0.1:4173/") => ({
   k: 2,
   web: { url, passos: [{ acao: "clicar", seletor: "#add" }], asercao: { nome: "total de dois itens", seletor: "#total", texto: "R$ 22,40" } },
@@ -95,6 +97,14 @@ afirmar(t.print.nome === "print-total-de-dois-itens.png" && Buffer.isBuffer(t.pr
 afirmar(t.passos[0].startsWith("abrir http://127.0.0.1:4173/") && t.passos.includes("clicar #add") && t.passos.at(-1).startsWith("asserir #total"), "passos na ordem: abrir, clicar, asserir");
 afirmar(t.console.length === 2 && t.console[0].tipo === "error" && t.console[1].tipo === "pageerror", "console e erros de página capturados");
 afirmar(d.reg.paginas[0].leituras === 1, "a asserção lê o estado uma vez (sem retry)");
+afirmar(d.reg.opcoesWeb[0].env?.HOME === "/casa" && d.reg.opcoesWeb[0].env.QA_CASA === "/casa" && !("GH_TOKEN" in d.reg.opcoesWeb[0].env), "o navegador recebe o ctx.env (a casa), não o process.env");
+let semEnv = null;
+try {
+  await a.executar(critWeb(), { ...ctx, env: undefined });
+} catch (err) {
+  semEnv = err.message;
+}
+afirmar(/não recebeu ctx\.env/.test(semEnv ?? ""), "web-url sem ctx.env: recusa (falha fechada)");
 await a.executar(critWeb(), ctx);
 afirmar(d.reg.perfis.length === 2 && d.reg.perfis[0] !== d.reg.perfis[1], "cada execução abre um perfil novo");
 afirmar(d.reg.existiaAntes.every((n) => n === 0) && d.reg.perfis.every((p) => !existsSync(p)) && d.reg.fechados === 2, "o perfil nasce vazio, é apagado e o contexto fechado no fim");
@@ -136,11 +146,15 @@ afirmar(quebrado.ok === false && /binário faltando/.test(quebrado.motivo), "pac
 const repoQa = join(tmp, "repo-qa");
 mkdirSync(repoQa);
 spawnSync("git", ["init", "-q"], { cwd: repoQa });
+spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: repoQa });
 const critArq = join(tmp, "c.json");
 writeFileSync(critArq, JSON.stringify({ criterios: [critWeb()] }));
 const cfgArq = join(tmp, "qa.json");
 writeFileSync(cfgArq, JSON.stringify({ qa: { superficie: "web-url" } }));
-const qa = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repoQa, "--card", "5", "--criterios", critArq, "--config", cfgArq, "--head", "abc", "--workspace", join(tmp, "ws")], { encoding: "utf8" });
+const qa = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repoQa, "--card", "5", "--criterios", critArq, "--config", cfgArq, "--workspace", join(tmp, "ws")], {
+  encoding: "utf8",
+  env: { ...process.env, HOME: join(tmp, "home-qa"), CLAUDE_CONFIG_DIR: join(tmp, "home-qa", ".claude") },
+});
 afirmar(qa.status === 3 && JSON.parse(qa.stdout).parada.caso === "c" && /Playwright não resolve/.test(qa.stderr), "qa.mjs sem Playwright: saída 3 com PARADA caso=c e o motivo");
 afirmar(!existsSync(join(tmp, "ws")), "e nada é gravado como evidência");
 
@@ -148,12 +162,20 @@ console.log("electron");
 const critEl = { k: 3, electron: { app: ".", passos: [{ acao: "clicar", seletor: "#abrir" }], asercao: { nome: "janela aberta", seletor: "h1", texto: "Painel" } } };
 const cfgEl = { textos: { h1: "Painel de controle" }, cliques: {} };
 d = driverFalso(cfgEl);
-a = await E.criar({ repoDir: tmp, driver: d, plataforma: "linux", env: { DISPLAY: ":0" } });
+a = await E.criar({ repoDir: tmp, driver: d, plataforma: "linux", env: { DISPLAY: ":0", XDG_RUNTIME_DIR: "/run/user/1" } });
 afirmar((await a.preparar()).ok, "com display, preparar passa");
 t = await a.executar(critEl, ctx);
 afirmar(t.passou && t.print.nome === "print-janela-aberta.png" && t.asercao === "janela aberta", "passa, com print e asserção nomeada");
 const op = d.reg.lancamentos[0];
 afirmar(op.args[0] === tmp && op.args.some((x) => x.startsWith("--user-data-dir=")) && !op.executablePath, "lança o app com perfil limpo (--user-data-dir) e sem ponte quando há display");
+afirmar(op.env.HOME === "/casa" && op.env.CLAUDE_CONFIG_DIR === "/casa/.claude" && op.env.DISPLAY === ":0" && !("GH_TOKEN" in op.env) && !("XDG_RUNTIME_DIR" in op.env), "o app Electron recebe o ctx.env (a casa) mais o DISPLAY, sem token e, no X11, sem XDG_RUNTIME_DIR");
+{
+  const dw = driverFalso(cfgEl);
+  const aw = await E.criar({ repoDir: tmp, driver: dw, plataforma: "linux", env: { WAYLAND_DISPLAY: "wayland-1", XDG_RUNTIME_DIR: "/run/user/1" } });
+  await aw.executar(critEl, ctx);
+  afirmar(dw.reg.lancamentos[0].env.XDG_RUNTIME_DIR === "/run/user/1", "com Wayland, o XDG_RUNTIME_DIR passa (o socket mora nele)");
+  afirmar(dw.reg.lancamentos[0].env.DBUS_SESSION_BUS_ADDRESS === "disabled:", "mas o D-Bus de sessão vem desligado (o chaveiro fica fora)");
+}
 const perfilEl = op.args.find((x) => x.startsWith("--user-data-dir=")).split("=")[1];
 afirmar(!existsSync(perfilEl) && d.reg.fechados === 1, "o perfil é apagado e o app fechado no fim");
 d = driverFalso(cfgEl);

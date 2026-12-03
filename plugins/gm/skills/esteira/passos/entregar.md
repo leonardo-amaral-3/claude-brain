@@ -158,29 +158,45 @@ makes the earlier verdict stale: run `## Painel codigo` again over the new head 
 Record every refuted finding and every deviation on the spot with `mcp__brain__lembrar`: why it did not hold, or what
 the spec now says. A refuted finding with no record comes back in the next review.
 
-## QA — só com superfície de usuário
+## QA — a validação local
 
-When the change has a user surface (the `qa.superficie` of the repo's effective config is set, or the criteria are
-about what a user sees), the criteria are run as a user by the `qa` step, **not here**.
+Every card's criteria are run by the `qa` step, **not here**, on every unit, with or without a user surface (without
+`qa.superficie` the `cli` adapter runs them). The run lives in the **head record**,
+`<git-common-dir>/esteira/qa/<card>/<head>.json`, written by `qa.mjs` in a temporary home it imposes, with the branch
+installed by the `Validação local` item of the base's `CLAUDE.md`. **The decision is the gate's, read from that
+record:** run the command of `## O portão local` below (it carries `--exigir-qa`) and read `falhas`.
 
-1. `mcp__brain__criterio`, `acao: "listar"`, `alvo: "<owner>/<repo>#<n>"`. Every criterion `verificado` **at the
-   current head** → continue.
-2. Otherwise close this pass with `PROXIMO: passo:qa <repo>#<n> --fase <k>`; the conductor dispatches the `qa` step
-   (`passo:qa`) and comes back to `passo:entregar` after it. Any criterion `reprovado` or `inconclusivo` at the
-   current head → it is not green: `PROXIMO: passo:implementar <pasta> --card <n>` with the criterion in the
-   argument, the conductor decides the routing.
-3. No user surface → say so in one line in the PR body and go on. A QA that cannot run is `PARADA caso=c` of the
-   `qa` step, never a skip made here.
+1. A failure that starts with `qa:` and says there is no record for the head, or a criterion `aberto` → close this
+   pass with `PROXIMO: passo:qa <repo>#<n> --fase <k>`; the conductor dispatches the `qa` step (`passo:qa`) and comes
+   back to `passo:entregar` after it.
+2. A criterion `reprovado` or `inconclusivo` in the record → it is not green: `PROXIMO: passo:implementar <pasta> --card <n>`
+   with the criterion in the argument, the conductor decides the routing.
+3. **After committing a fix for a finding** the head moved, and the new head has no record: the gate fails with `qa:`
+   and this pass closes in `PROXIMO: passo:qa <repo>#<n> --fase <k>` (rule 1). The conductor runs the QA and the
+   `codigo` panel again on that head and dispatches `entregar` once more. This step **never runs `qa.mjs` itself**:
+   the session that opens the PR does not produce its own evidence.
+
+The `criterio` tool (`acao: "listar"`) stays as a mirror and as the card comment; it is not the decision. A criterion
+`pulado` in the tool (a human's request, with its `fala_id`) is never run by the `qa` step and stays `aberto` in the
+record: write it to the `--criterios` file of the gate **before** reading `falhas`, or the gate sends it back to the
+`qa` step, which has nothing to run. A QA that cannot run is `PARADA caso=c` of the `qa` step, never a skip made here.
 
 ## O portão local
 
 With the tests green, every finding handled and the QA settled, run from the worktree:
 
-`node "<skills>/_esteira/portao-pr.mjs" --local --repo <owner>/<repo> --base <dev> --spec planning/<pasta>/spec.md --tratamento <arquivo> --card <n>`
+`node "<skills>/_esteira/portao-pr.mjs" --local --repo <owner>/<repo> --base <dev> --spec planning/<pasta>/spec.md --tratamento <arquivo> --card <n> --exigir-qa`
+
+With `--card` and `--exigir-qa` the gate **requires** the green local validation of the head, on every path (also on
+a PR with no opinion at all): it reads the head record of the card (`<git-common-dir>/esteira/qa/<card>/<head>.json`)
+and refuses, with a failure that starts with `qa:`, when there is no record, when a criterion is not `verificado`,
+when the evidence is of another head or when an evidence file changed. The `verificado` come only from the record. A
+`pulado` enters only through `--criterios <arquivo.json>` (a JSON with `card`, `k`, `estado: "pulado"` and the
+`fala_id` of the human's request); a `verificado` passed that way is ignored, with a note.
 
 Exit `0` → the verdict, tied to the head, is recorded in `<git-common-dir>/esteira/vereditos/<head>.json`. Exit `1` →
-a refusal with the reason in `falhas`: handle what it names (a finding without handling, a stale opinion, a
-criterion not `verificado`) and run it again; it is never bypassed and never edited around. Exit `2` → usage or
+a refusal with the reason in `falhas`: handle what it names (a finding without handling, a stale opinion, a `qa:`
+failure as `## QA` says) and run it again; it is never bypassed and never edited around. Exit `2` → usage or
 reading error: fix the argument. **A PR never opens without the green local verdict.**
 
 ## Antes de escrever o corpo: alguma decisão da spec caiu?
@@ -211,12 +227,19 @@ If one fell: **do not open the PR.** A PR against a spec known to be wrong is bo
    - [x] <critério 1 — como foi atendido, em meia linha>
    - [x] <critério 2 …>
 
+   ## Validação local
+   [um item por critério do registro do head, com o estado e o head em que rodou]
+   - [x] <k>. <critério> — <estado> no head `<sha12>` (evidência local, sha256 `<12>`)
+   Instalação: item Validação local do CLAUDE.md da base
+   <!-- ou "Instalação: worktree" quando a base não declara o item; nunca copie o comando -->
+
    ## Validação em dev
-   [checklist derivado dos critérios. Cada item começa por `[comando]` ou `[humano]`:
-    `[comando]` leva o comando em crase e o resultado esperado e roda pela sessão, sem pessoa;
-    `[humano]` diz o passo e quem valida — só esses vão ao humano]
-   - [ ] [comando] `node scripts/x.mjs` → código 0
+   [o que sobra depois do merge. Cada item começa por `[comando]` ou `[humano]`:
+    `[humano]` diz o passo e quem valida — é o que resta para validar depois do merge;
+    `[comando]` leva o comando em crase e o resultado esperado: é a rechecagem de integração que o trem do
+    `gm-release` roda no sha do corte, e já rodou verde no local]
    - [ ] [humano] <o passo, e quem valida>
+   - [ ] [comando] `node scripts/x.mjs` → código 0 (já verde no local em `<sha12>`)
 
    ## Contexto para revisão
    A especificação está no card #<n> (comentário `gm:spec`).
@@ -327,7 +350,7 @@ session closes it on a "validado" outside the train.
 
 The step closes with the protocol line of `## Convenções de saída` below. The last line of the answer is exactly one of:
 
-- `PROXIMO: passo:qa <repo>#<n> --fase <k>` — user surface and the criteria are not `verificado` at the head.
+- `PROXIMO: passo:qa <repo>#<n> --fase <k>` — the local gate failed with `qa:`: no green head record (also after a fix commit moved the head).
 - `PROXIMO: passo:implementar <arquivo da task pendente> --card <n>` — a task is pending.
 - `PROXIMO: passo:implementar <pasta> --card <n>` with the criterion — a criterion came back `reprovado` (the conductor routes it).
 - `PROXIMO: passo:entregar <pasta> --card <n> --merge` — the PR is open and waits for CI.

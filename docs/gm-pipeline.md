@@ -41,11 +41,37 @@ dropped as "out of scope" without a card is a defect, and the gate refuses it. T
 (`plugins/gm/skills/_esteira/portao-pr.mjs`) called by a hook (`plugins/gm/hooks/portao-pr.js`) on
 `gh pr create` and `gh pr merge`.
 
+**No green local validation on the head, no PR for the card.** With `--card` and a pipeline signal
+(`--exigir-qa`, which the `entregar` step always passes, or the `<git-common-dir>/esteira/pareceres/` or
+`esteira/qa/` folders, written only by the panel and the `qa` step), `portao-pr.mjs --local` reads the head
+record and refuses, with a failure starting with `qa:`, when there is no record, when a criterion is not
+`verificado` (or `pulado` with a proven human request), when the evidence belongs to another head or when an
+evidence file changed — also on a PR with no review opinion at all. A `pulado` only enters through
+`--criterios`, for the same card; a `verificado` passed that way is ignored. A fix commit moves the head, so
+`entregar` goes back through the `qa` step. A PR without a card, or in a repo that never went through the
+pipeline, is not affected: it behaves as before, with a note in the verdict.
+
 ## QA
 
-The `qa` step exercises each acceptance criterion through an adapter (`web-url`, `electron` or `cli`,
-chosen by the repo's `qa.superficie`), and a criterion cannot be skipped without a proven human origin.
+The `qa` step **always runs**, on every unit, before the `codigo` panel. It exercises each acceptance
+criterion through an adapter (`web-url`, `electron` or `cli`, chosen by the repo's `qa.superficie`; `cli`
+when none is declared), and a criterion cannot be skipped without a proven human origin. Every criterion
+becomes a command that checks it; one only a human can validate is a `PARADA caso=c`, never a skip.
 Evidence is stored where the repo policy says: in the repo, or outside it with only hashes in the PR.
+
+`qa.mjs` runs in a **temporary home** it imposes: `HOME`, `CLAUDE_CONFIG_DIR` and `QA_CASA` point to it, the
+environment is minimal (no token) and `claude`, `codex` and `gh` are blocked in the `PATH`. There it installs
+the branch with the `Validação local` item of `## Convenções da esteira`, read from the **base** branch's
+`CLAUDE.md` (never from the branch under test); without the item, the criteria run against the worktree. The
+live installation is hashed before and after, and the run stops if it changed. The home isolates the
+environment and detects changes to the live installation; it is not a sandbox. Each run merges its results
+into the **head record**, `<git-common-dir>/esteira/qa/<card>/<head>.json`, which is what the findings gate
+reads. The proof is still self-declared by the local machine: the record guards against forgetting or
+skipping the validation and against stale evidence, not against a session that lies on purpose.
+
+After the merge, the card's PR body carries `## Validação local`; what is left for Validação em Dev is the
+`[humano]` items, while the `[comando]` items stay as an integration recheck that the `gm-release` train runs
+on the cut sha.
 
 ## When it stops for you: cases a to e
 

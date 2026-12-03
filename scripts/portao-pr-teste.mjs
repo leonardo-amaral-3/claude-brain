@@ -104,6 +104,13 @@ try {
   writeFileSync(cfgPath, JSON.stringify({ autores: ["dono"] }));
   const base = ["--repo", "o/r", "--base", "dev", "--config", cfgPath];
   const local = (extra = []) => rodar(["--local", ...base, ...extra]);
+  // O registro do head (#154), montado à mão: o que o `qa.mjs` grava em <git-common-dir>/esteira/qa/<card>/<head>.json.
+  const gravarRegistro = (dirGit, { card, head: h, base: b, criterios, extra = {} }) => {
+    const dir = join(dirGit, "esteira", "qa", String(card));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${h}.json`), JSON.stringify({ versao: 1, card, head: h, base: b, criterios_sha256: null, atualizado: "2026-12-03T00:00:00.000Z", criterios, ...extra }));
+  };
+  const verificado = (k, h, arquivo, conteudo) => ({ k, texto: `critério ${k}`, estado: "verificado", motivo: null, evidencia: { head: h, arquivos: [arquivo], sha256: [sha(conteudo)], executor: "cli" } });
 
   console.log("--local");
   {
@@ -163,7 +170,11 @@ try {
     afirmar(semCard.r.status === 1 && semCard.saida.falhas.some((f) => f.includes("não é conhecido")), "card #n sem o card da PR conhecido (sem --card) → recusa");
     const proprio = local(["--tratamento", tratamentoArq, "--card", "10"]);
     afirmar(proprio.r.status === 1 && proprio.saida.falhas.some((f) => f.includes("própria PR")), "card #n igual ao --card → recusa");
+    // Repo com esteira e --card: o QA local é exigido (#154); com o registro verde do head, só o tratamento decide.
+    writeFileSync(join(raiz, "ev-117.txt"), "ok");
+    gravarRegistro(join(clone, ".git"), { card: 117, head, base: raiz, criterios: [verificado(1, head, "ev-117.txt", "ok")] });
     afirmar(local(["--tratamento", tratamentoArq, "--card", "117"]).r.status === 0, "card #n aberto, outro que não o da PR → vale");
+    rmSync(join(comum, "qa"), { recursive: true, force: true });
     novoEstado();
     rmSync(join(comum, "pareceres"), { recursive: true, force: true });
     const nada = local();
@@ -182,6 +193,104 @@ try {
     afirmar(comQa.r.status === 0 && comQa.saida.condicoes.qa === true, "critério verificado no head, com o arquivo conferindo → qa verde");
     writeFileSync(crit, JSON.stringify([{ id: "c#1/1", estado: "pulado", fala_id: "20260101T000000-000000000000" }]));
     afirmar(rodar(["--local", "--repo", "o/r", "--base", "dev", "--config", cfgQa, "--criterios", crit]).r.status === 1, "pulo sem fala no log → recusa");
+  }
+
+  console.log("--local: validação local exigida (#154)");
+  {
+    // Clone próprio, para controlar o sinal de esteira (<git-common-dir>/esteira/pareceres/ ou qa/).
+    const c2 = join(raiz, "clone2");
+    git(raiz, "clone", "-q", "-b", "dev", origin, c2);
+    git(c2, "checkout", "-q", "-b", "feat/154-y");
+    writeFileSync(join(c2, "y.txt"), "y\n");
+    git(c2, "add", "-A");
+    git(c2, "commit", "-q", "-m", "y");
+    const h2 = git(c2, "rev-parse", "HEAD");
+    const dirGit2 = join(c2, ".git");
+    const l2 = (extra = []) => rodar(["--local", ...base, "--cwd", c2, ...extra]);
+    const exige = (extra = []) => l2(["--card", "154", "--exigir-qa", ...extra]);
+    const recusaQa = (x) => x.r.status === 1 && x.saida?.condicoes?.qa === false && x.saida.falhas.length > 0 && x.saida.falhas.every((f) => f.startsWith("qa:"));
+
+    const semCard = l2();
+    afirmar(semCard.r.status === 0 && semCard.saida.notas.includes("validação local não exigida: sem card"), "sem --card → 0 como hoje, com a nota");
+    const semEsteira = l2(["--card", "154"]);
+    afirmar(semEsteira.r.status === 0 && semEsteira.saida.notas.includes("validação local não exigida: repo sem esteira") && semEsteira.saida.condicoes.qa === undefined, "--card sem --exigir-qa num repo sem esteira → 0 com a nota");
+    afirmar(existsSync(join(dirGit2, "esteira", "vereditos")) && l2(["--card", "154"]).r.status === 0, "a pasta vereditos/ que o próprio portão grava não é sinal de esteira: a segunda execução segue 0");
+
+    const nenhum = exige();
+    afirmar(recusaQa(nenhum) && nenhum.saida.condicoes.transicao === true && nenhum.saida.falhas[0] === `qa: nenhuma validação local registrada para o head ${h2.slice(0, 9)} (rode o passo qa)`, "sem parecer e sem registro → 1 com qa:, também na transição");
+    afirmar(JSON.parse(readFileSync(join(dirGit2, "esteira", "vereditos", `${h2}.json`), "utf8")).ok === false, "o veredito de transição grava a recusa (o --publicar não aceita)");
+
+    // Evidência num workspace FORA do --cwd: o registro traz a base, e é por ela que o portão resolve.
+    const ws = join(raiz, "ws");
+    mkdirSync(join(ws, "ev"), { recursive: true });
+    writeFileSync(join(ws, "ev", "k1.txt"), "um");
+    writeFileSync(join(ws, "ev", "k2.txt"), "dois");
+    const v1 = verificado(1, h2, "ev/k1.txt", "um");
+    const v2 = verificado(2, h2, "ev/k2.txt", "dois");
+    const aberto2 = { k: 2, texto: "critério 2", estado: "aberto", motivo: "não rodou neste head", evidencia: null };
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, aberto2] });
+    afirmar(recusaQa(exige()), "registro com um critério aberto → 1");
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, { ...aberto2, estado: "inconclusivo" }] });
+    afirmar(recusaQa(exige()), "registro com um critério inconclusivo → 1");
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, v2] });
+    const verde = exige();
+    afirmar(verde.r.status === 0 && verde.saida.condicoes.qa === true && verde.saida.condicoes.transicao === true, "todos verificado, evidência no workspace fora do --cwd e intacta → 0");
+    afirmar(!(verde.saida.notas ?? []).some((n) => /esperava a trava/.test(n)), "sem aviso de espera no registro, nenhuma nota dele");
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, v2], extra: { viva_mudou_na_espera: { total: 7, caminhos: ["skills/a.md (mtime x)"] } } });
+    const comAviso = exige();
+    afirmar(comAviso.r.status === 0 && comAviso.saida.notas.some((n) => /instalação viva mudou enquanto o QA esperava a trava \(7 arquivo/.test(n)), "aviso de mudança na espera: o portão segue 0 e mostra a nota com o total");
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, v2], extra: { viva_mudou_na_espera: { total: 1, caminhos: "não é lista" } } });
+    const torto = exige();
+    afirmar(torto.r.status === 0 && torto.saida.notas.some((n) => /viva_mudou_na_espera do registro está ilegível/.test(n)), "aviso com forma torta: nota de ilegível, sem erro e sem mudar o veredito");
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, v2] });
+    writeFileSync(join(ws, "ev", "k2.txt"), "trocado");
+    afirmar(recusaQa(exige()), "arquivo de evidência alterado depois → 1");
+    writeFileSync(join(ws, "ev", "k2.txt"), "dois");
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, { ...v2, evidencia: { ...v2.evidencia, head: git(c2, "rev-parse", "dev") } }] });
+    afirmar(recusaQa(exige()), "evidência de outro head → 1");
+
+    // --criterios: só soma pulado do mesmo card; verificado forjado não troca nada.
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, aberto2] });
+    const extra = join(raiz, "criterios-154.json");
+    writeFileSync(extra, JSON.stringify([{ card: "o/r#154", k: 2, estado: "verificado", evidencia: v2.evidencia }]));
+    const forjado = exige(["--criterios", extra]);
+    afirmar(recusaQa(forjado) && forjado.saida.notas.some((n) => n.includes("só soma pulado")), "--criterios com verificado forjado sobre registro aberto → 1");
+    const prompt = "pode pular o critério 2";
+    mkdirSync(join(casa, "esteira"), { recursive: true });
+    const FALA = "20261203T000000-aaaaaaaaaaaa";
+    writeFileSync(join(casa, "esteira", "falas.jsonl"), JSON.stringify({ id: FALA, origem: "humano", prompt, prompt_sha256: sha(prompt) }) + "\n");
+    writeFileSync(extra, JSON.stringify([{ card: "o/r#154", k: 2, estado: "pulado", fala_id: FALA }]));
+    afirmar(exige(["--criterios", extra]).r.status === 0, "--criterios com pulado de fala humana válida do mesmo card → 0");
+    writeFileSync(extra, JSON.stringify([{ card: "o/r#70", k: 2, estado: "pulado", fala_id: FALA }]));
+    afirmar(recusaQa(exige(["--criterios", extra])), "pulado de outro card no --criterios é ignorado → 1");
+
+    // Registro de outro card, ou ilegível: falha qa:, código 1 (não 2).
+    const dirRegistro = join(dirGit2, "esteira", "qa", "154");
+    writeFileSync(join(dirRegistro, `${h2}.json`), JSON.stringify({ versao: 1, card: 70, head: h2, base: ws, criterios: [v1] }));
+    const outroCard = exige();
+    afirmar(recusaQa(outroCard) && outroCard.saida.falhas[0].includes("outro card"), "registro de outro card → 1 com qa:");
+    writeFileSync(join(dirRegistro, `${h2}.json`), "{ quebrado");
+    afirmar(recusaQa(exige()), "registro ilegível → 1 com qa: (não 2)");
+
+    // Sinal de esteira sem --exigir-qa: num head novo sem registro, a PR de card é recusada.
+    writeFileSync(join(c2, "z.txt"), "z\n");
+    git(c2, "add", "-A");
+    git(c2, "commit", "-q", "-m", "z");
+    const h3 = git(c2, "rev-parse", "HEAD");
+    const comSinal = l2(["--card", "154"]);
+    afirmar(recusaQa(comSinal) && comSinal.saida.falhas[0].includes(h3.slice(0, 9)), "--card sem --exigir-qa num repo com esteira/ e sem registro → 1");
+
+    // O caminho normal (com pareceres no head) também exige.
+    const R2 = "codigo-cccccccccccc-20261203T100000";
+    for (const papel of ["revisor", "arquiteto"]) {
+      mkdirSync(join(dirGit2, "esteira", "pareceres", R2), { recursive: true });
+      writeFileSync(join(dirGit2, "esteira", "pareceres", R2, `${papel}.json`), JSON.stringify({ ...parecer(papel, h3), rodada: R2, id_parecer: `${R2}/${papel}` }));
+    }
+    const normal = l2(["--card", "154", "--exigir-qa"]);
+    afirmar(normal.r.status === 1 && normal.saida.rodada === R2 && normal.saida.condicoes.pareceres === true && normal.saida.condicoes.qa === false && normal.saida.falhas.every((f) => f.startsWith("qa:")), "com pareceres no head e sem registro → 1 com qa: (caminho normal)");
+    writeFileSync(join(ws, "ev", "k3.txt"), "tres");
+    gravarRegistro(dirGit2, { card: 154, head: h3, base: ws, criterios: [verificado(1, h3, "ev/k3.txt", "tres")] });
+    afirmar(l2(["--card", "154", "--exigir-qa"]).r.status === 0, "com pareceres e o registro verde do head → 0 (caminho normal)");
   }
 
   console.log("--publicar");
@@ -257,6 +366,8 @@ try {
     afirmar(rodar(["--so-comentarios", "--repo", "o/r", "--pr", "x"]).r.status === 2, "--pr que não é número → código 2");
     afirmar(rodar(["--local", "--repo", "o/r", "--head", "../x"]).r.status === 2, "--head que não é sha → código 2 (vira nome de arquivo do veredito)");
     afirmar(rodar(["--local", "--repo", "o/r", "--card", "x"]).r.status === 2, "--card que não é número → código 2");
+    const semCard = rodar(["--local", "--repo", "o/r", "--exigir-qa"]);
+    afirmar(semCard.r.status === 2 && /--exigir-qa precisa de --card/.test(semCard.r.stderr), "--exigir-qa sem --card → código 2");
   }
 } finally {
   rmSync(raiz, { recursive: true, force: true });

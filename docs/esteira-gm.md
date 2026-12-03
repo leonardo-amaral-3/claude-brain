@@ -183,6 +183,10 @@ Passo sem arquivo é erro do condutor, não uma sessão vazia. A forma `PROXIMO:
 **Onde a frente termina.** Na `dev`, com a PR mergeada e o card em 🧪 Validação em Dev. Ela não faz
 merge na `main`, tag nem release: isso é o `gm-release`. Spec sensível também termina em `PARADA
 caso=c` (o merge na `dev` espera o humano), porque o merge sozinho só vale para spec não sensível.
+A `dev` recebe o que já rodou no local: os critérios passaram pelo passo `qa` no head da PR, e o corpo
+traz `## Validação local`. Na 🧪 Validação em Dev fica só o que um humano valida (`[humano]`); os itens
+`[comando]` de `## Validação em dev` continuam lá como rechecagem de integração, que o trem do
+`gm-release` roda no sha do corte, marcados como já verdes no local.
 
 **Resumo por etapa (R10).** A cada mudança de etapa o card recebe **um** comentário
 `<!-- gm:resumo card=<n> etapa=<e> chave=<k> -->`: o que foi decidido sem o humano, as divergências, o
@@ -228,13 +232,37 @@ Achado largado como “fora do escopo” sem card é defeito, e o portão recusa
 de quem não está na lista de `autores` da política não conta. Em um repo com a `dev` protegida, o mesmo
 script pode ser o status check.
 
+**Sem validação local verde no head, a PR do card não abre.** Com `--card` e sinal de esteira (o
+`--exigir-qa`, que o passo `entregar` sempre passa, ou as pastas `<git-common-dir>/esteira/pareceres/` ou
+`esteira/qa/`, que só o painel e o passo `qa` gravam), o `portao-pr.mjs --local` lê o registro do head e
+recusa, com uma falha que começa por `qa:`, quando não há registro, quando um critério não está
+`verificado` (ou `pulado` com fala humana provada), quando a evidência é de outro head ou quando um
+arquivo de evidência mudou — também na PR sem nenhum parecer. Um `pulado` só entra por `--criterios`, do
+mesmo card; um `verificado` vindo dali é ignorado. Um commit de correção move o head, e o `entregar` volta
+pelo passo `qa`. PR sem card, ou num repo que nunca passou pela esteira, não é afetada: segue como antes,
+com uma nota no veredito.
+
 ## Critério de aceite e QA
 
 Os critérios de cada card ficam no cérebro como entidades `criterio:<repo>#<card>/<k>`, com uma máquina
 de estados e o histórico de cada transição; a tool `criterio` do MCP faz `registrar`, `transicionar` e
-`listar`, e **recusa** uma transição sem os campos que o estado exige. O passo `qa` exercita cada
-critério como usuário, por um adaptador (`web-url`, `electron` ou `cli`, escolhido por `qa.superficie`
-na config do repo), e grava **evidência verificável**: arquivos, hashes, o `head` testado e o executor.
+`listar`, e **recusa** uma transição sem os campos que o estado exige. O passo `qa` **roda sempre**, em
+toda unidade, antes do painel `codigo`: exercita cada critério como usuário, por um adaptador (`web-url`,
+`electron` ou `cli`, escolhido por `qa.superficie` na config do repo; sem ela, `cli`), e grava
+**evidência verificável**: arquivos, hashes, o `head` testado e o executor. Todo critério vira um comando
+que o confere — critério sobre texto, por `grep` no arquivo; sobre o que só existe depois da PR, pela fonte
+que o gera —, e o que só um humano valida é `PARADA caso=c`, nunca pulo.
+
+O `qa.mjs` roda numa **casa temporária** que ele mesmo impõe: `HOME`, `CLAUDE_CONFIG_DIR` e `QA_CASA`
+apontados para ela, ambiente mínimo (sem token) e `claude`, `codex` e `gh` bloqueados no `PATH`. Ali ele
+instala a branch pelo item `Validação local` do `## Convenções da esteira`, lido do `CLAUDE.md` da **base**
+(nunca da branch sob teste); sem o item, os critérios rodam contra a worktree. A instalação viva é conferida
+por hash antes e depois, e se mudou o QA para. A casa isola o ambiente e detecta mudança na instalação viva;
+não é sandbox e não impede uma escrita por caminho absoluto. Cada execução funde o resultado no **registro do
+head**, `<git-common-dir>/esteira/qa/<card>/<head>.json`, que é o que o portão lê (`## O portão de achados`);
+a tool `criterio` fica como espelho e comentário no card. A prova continua autodeclarada pela máquina local:
+o registro protege contra esquecer ou pular a validação e contra evidência velha, não contra uma sessão que
+mente de propósito.
 
 A evidência mora onde a política do repo disser: `repo` (em `planning/<n>-<slug>/qa/`, só para repo
 privado) ou `local` (em `<WS>/claude/qa/<repo>/<card>/`, fora do repo, com só os hashes na PR — o padrão
