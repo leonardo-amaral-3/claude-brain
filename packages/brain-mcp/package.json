@@ -1,0 +1,61 @@
+{
+  "name": "brain-for-work",
+  "version": "0.1.0",
+  "description": "Brain for Work: indice hibrido do contexto do produto (specs, codigo, cards, PRs, commits, decisoes) como servidor MCP local, com a CLI `brain`",
+  "type": "module",
+  "license": "MIT",
+  "author": "Leonardo Amaral",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leonardo-amaral-3/brain-for-work.git",
+    "directory": "packages/brain-mcp"
+  },
+  "bin": {
+    "brain": "dist/brain.js"
+  },
+  "files": [
+    "dist/",
+    "scripts/eval.mjs",
+    "scripts/artefato.mjs",
+    "scripts/sem-jev.mjs",
+    "brain.config.example.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "private": false,
+  "scripts": {
+    "build": "tsc",
+    "index": "node dist/cli.js",
+    "index:full": "node dist/cli.js --full",
+    "start": "node dist/index.js",
+    "smoke": "node scripts/smoke.mjs",
+    "concorrencia": "node scripts/concorrencia.mjs",
+    "eval": "node scripts/eval.mjs",
+    "artefato": "node scripts/artefato.mjs",
+    "eval:exemplo": "node scripts/eval-exemplo.mjs",
+    "contradicao": "node scripts/contradicao.mjs",
+    "colher": "node scripts/colher-golden.mjs",
+    "uso": "node scripts/uso.mjs",
+    "injecao": "node scripts/injecao.mjs",
+    "jev": "node scripts/jev.mjs",
+    "painel": "node scripts/painel.mjs",
+    "telemetria": "node scripts/telemetria.mjs",
+    "roteador": "node scripts/roteador.mjs",
+    "embed": "node dist/cli.js --embed",
+    "grafo": "node dist/cli.js --grafo",
+    "brain": "node dist/brain.js"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.2.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "gray-matter": "^4.0.3",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.6.0"
+  }
+}

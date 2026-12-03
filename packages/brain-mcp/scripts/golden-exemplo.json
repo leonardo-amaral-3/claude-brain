@@ -1,0 +1,391 @@
+[
+  {
+    "q": "por que o cancelamento de um pedido exige revisão?",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "decisoes/2026-11-05-cancelamento-de-pedido-exige-revisao"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico",
+    "demo": true
+  },
+  {
+    "q": "cancelamento pedido enviado revisao",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "decisoes/2026-11-05-cancelamento-de-pedido-exige-revisao",
+      "cards/201",
+      "prs/301"
+    ],
+    "tipo": "positivo",
+    "estilo": "keywords",
+    "origem": "sintetico"
+  },
+  {
+    "q": "por que o frete é calculado por faixa de CEP e não por distância?",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "decisoes/2026-11-08-frete-por-faixa-de-cep"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "frete faixa cep",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "decisoes/2026-11-08-frete-por-faixa-de-cep",
+      "planning/202-frete-por-faixa-de-cep",
+      "cards/202",
+      "prs/302",
+      "src/frete/faixas.ts"
+    ],
+    "tipo": "positivo",
+    "estilo": "keywords",
+    "origem": "sintetico"
+  },
+  {
+    "q": "quanto tempo dura a reserva de estoque sem pagamento?",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "decisoes/2026-11-12-reserva-de-estoque-expira-em-30-minutos"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "RESERVA_TTL_MINUTOS",
+    "filtros": {
+      "source": "code",
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "src/estoque/reserva.ts",
+      "src/estoque/expiracao.ts"
+    ],
+    "tipo": "positivo",
+    "estilo": "keywords",
+    "origem": "sintetico"
+  },
+  {
+    "q": "o que acontece se o cliente usar dois cupons no mesmo pedido?",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "decisoes/2026-11-15-cupons-nao-acumulam",
+      "src/cupom/cupom.ts"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "cupom acumula",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "decisoes/2026-11-15-cupons-nao-acumulam",
+      "cards/204",
+      "prs/304"
+    ],
+    "tipo": "positivo",
+    "estilo": "keywords",
+    "origem": "sintetico"
+  },
+  {
+    "q": "quando avisamos o cliente que a entrega atrasou?",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "decisoes/2026-11-19-aviso-de-atraso-com-tolerancia-de-2-dias"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "TOLERANCIA_ATRASO_DIAS",
+    "filtros": {
+      "source": "code",
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "src/entregas/atraso.ts"
+    ],
+    "tipo": "positivo",
+    "estilo": "keywords",
+    "origem": "sintetico"
+  },
+  {
+    "q": "por que as funções de expiração recebem o relógio por parâmetro?",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "decisoes/2026-11-22-relogio-injetado-nos-testes-de-expiracao"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "o pedido aparece duplicado no relatório diário",
+    "filtros": {
+      "source": "github",
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "cards/206"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "relatorio diario pedidos duplicados",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "cards/206"
+    ],
+    "tipo": "positivo",
+    "estilo": "keywords",
+    "origem": "sintetico"
+  },
+  {
+    "q": "onde fica a fila de revisão dos cancelamentos?",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "src/pedidos/revisao.ts",
+      "mapas/loja-api"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "enfileirarRevisao",
+    "filtros": {
+      "source": "code",
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "src/pedidos/revisao.ts",
+      "src/pedidos/cancelamento.ts"
+    ],
+    "tipo": "positivo",
+    "estilo": "keywords",
+    "origem": "sintetico"
+  },
+  {
+    "q": "como a loja calcula o valor do frete?",
+    "filtros": {
+      "source": "code",
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "src/frete/faixas.ts"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "quais são as áreas do código da loja?",
+    "filtros": {
+      "source": "mapa",
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "mapas/loja-api"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "pegadinhas relogio do servidor reserva",
+    "filtros": {
+      "source": "mapa",
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "mapas/loja-api"
+    ],
+    "tipo": "positivo",
+    "estilo": "keywords",
+    "origem": "sintetico"
+  },
+  {
+    "q": "qual o plano de testes do cancelamento com revisão?",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": "201-cancelamento-com-revisao",
+      "doc_type": null
+    },
+    "esperado": [
+      "planning/201-cancelamento-com-revisao/spec.md"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "tabela de faixas",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": "task"
+    },
+    "esperado": [
+      "planning/202-frete-por-faixa-de-cep/tasks/1-tabela-de-faixas"
+    ],
+    "tipo": "positivo",
+    "estilo": "keywords",
+    "origem": "sintetico"
+  },
+  {
+    "q": "o que o PR do frete mudou?",
+    "filtros": {
+      "source": "github",
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "prs/302"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "qual o limite para cancelar um pedido sem revisão?",
+    "filtros": {
+      "source": null,
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "src/pedidos/cancelamento.ts",
+      "decisoes/2026-11-05-cancelamento-de-pedido-exige-revisao"
+    ],
+    "tipo": "positivo",
+    "estilo": "natural",
+    "origem": "sintetico"
+  },
+  {
+    "q": "LIMITE_CANCELAMENTO_DIRETO_CENTAVOS",
+    "filtros": {
+      "source": "code",
+      "repo": null,
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [
+      "src/pedidos/cancelamento.ts"
+    ],
+    "tipo": "positivo",
+    "estilo": "keywords",
+    "origem": "sintetico"
+  },
+  {
+    "q": "arquitetura da loja mapa de pedidos",
+    "filtros": {
+      "source": "mapa",
+      "repo": "loja-api",
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [],
+    "tipo": "negativo",
+    "estilo": "natural",
+    "volatil": false,
+    "origem": "sintetico",
+    "nota": "negativo ESTRUTURAL: a raiz mapa do exemplo tem repo null, entao a combinacao source mapa + repo loja-api nunca casa."
+  },
+  {
+    "q": "carrinho de compras checkout",
+    "filtros": {
+      "source": null,
+      "repo": "outra-loja",
+      "feature": null,
+      "doc_type": null
+    },
+    "esperado": [],
+    "tipo": "negativo",
+    "estilo": "keywords",
+    "volatil": true,
+    "origem": "sintetico",
+    "nota": "negativo de ASSUNTO AUSENTE: o repo outra-loja nao esta no exemplo. Se um dia for indexado, o eval sai com 2, nunca com 1."
+  }
+]

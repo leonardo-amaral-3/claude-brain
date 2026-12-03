@@ -1,0 +1,9 @@
+{
+  "versao": 1,
+  "descricao": "Mensagens de console que não contam como erro do app. Cada padrão é uma regex (sem barras) testada contra o texto; `tipo` é opcional e restringe a error, warning, stderr etc.",
+  "padroes": [
+    { "tipo": "error", "regex": "favicon\\.ico.*(404|Not Found)|Failed to load resource.*favicon" },
+    { "tipo": "warning", "regex": "^\\[vite\\] " },
+    { "regex": "Download the React DevTools" }
+  ]
+}

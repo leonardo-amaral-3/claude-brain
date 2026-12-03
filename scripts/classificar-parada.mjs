@@ -12,7 +12,7 @@
 //
 // Por que a lista fica neste script, com guarda contra a tabela, e não é lida da tabela a cada
 // chamada: a orquestradora casa a política dela pelo id da categoria, e a 1ª célula da tabela do
-// `## Modo despachado` de `skills/_comum/convencoes.md` não é id estável — é texto, e já foi
+// `## Modo despachado` de `plugins/gm/skills/_comum/convencoes.md` não é id estável — é texto, e já foi
 // reescrito. Lida na hora, uma linha renomeada viraria categoria sem id. Com a lista aqui, a guarda
 // (`divergenciaDaLista`) transforma a divergência em escalada, e o teste pega a divergência antes.
 //
@@ -35,7 +35,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // CommonJS importado de ESM: o `default` é o `module.exports` do cliente.
-import clienteDo42 from "../hooks/jev.js";
+import clienteDo42 from "../plugins/brain/hooks/jev.js";
 
 // Abaixo disto a categoria escala, mesmo não sendo reservada. Com oito opções o acaso dá 0.125; o
 // número foi escolhido pelo custo do erro (escalar demais custa uma leitura que já se faz hoje) e
@@ -70,7 +70,7 @@ export const CATEGORIAS = [
   ),
   daTabela("desvio-de-spec", "Desvio da spec, decisão que caiu, emenda"),
   daTabela("teste-vermelho", "Teste vermelho, ambiente quebrado, `CLAUDE.md` que não declara o que a skill exige"),
-  daTabela("producao", "Merge, `main`, tag, release, deploy, produção, instalação viva, apagar", "reservada"),
+  daTabela("producao", "Merge na `main`, tag, release, deploy, produção, instalação viva, apagar", "reservada"),
   {
     id: "gate-aberto",
     linha: null,
@@ -103,12 +103,15 @@ export function lerEntrada(texto) {
   const ultima = linhas.findLast((linha) => linha.trim() !== "");
   if (ultima === undefined) return { erro: "entrada vazia" };
 
-  const casou = /^PARADA:\s*(.*)$/.exec(ultima.trim());
+  // Protocolo novo (F4a): `PARADA caso=<a-e>: <motivo>`. A forma antiga `PARADA: <motivo>` segue aceita.
+  const casou = /^PARADA(?:\s+caso=(\S*))?:\s*(.*)$/.exec(ultima.trim());
   if (!casou) return { erro: "a última linha não é PARADA:" };
 
-  const motivo = casou[1].trim();
+  const caso = casou[1];
+  if (caso !== undefined && !/^[a-e]$/.test(caso)) return { erro: `caso inválido: ${JSON.stringify(caso)} (esperado a-e)` };
+  const motivo = casou[2].trim();
   if (motivo === "") return { erro: "PARADA sem motivo" };
-  return { motivo };
+  return caso === undefined ? { motivo } : { motivo, caso };
 }
 
 // As 1ªs células das linhas da tabela do `## Modo despachado` cuja 3ª célula começa com `**para**`.
@@ -218,7 +221,7 @@ export function daFormaDo42(cliente, { env = process.env, timeoutMs = TEMPO_MS }
 }
 
 const lerConvencoesDoRepo = () =>
-  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "_comum", "convencoes.md"), "utf8");
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "plugins", "gm", "skills", "_comum", "convencoes.md"), "utf8");
 
 // → { resultado, aviso }. `aviso` só é não vazio quando a lista diverge da tabela: vai para o stderr.
 export async function classificar(motivo, deps = {}) {
@@ -243,7 +246,7 @@ export async function classificar(motivo, deps = {}) {
   try {
     divergencia = divergenciaDaLista(lerConvencoes());
   } catch (erro) {
-    divergencia = `lista divergente: não li skills/_comum/convencoes.md: ${erro.message}`;
+    divergencia = `lista divergente: não li plugins/gm/skills/_comum/convencoes.md: ${erro.message}`;
   }
   if (divergencia !== null) return semClassificacao("lista-divergente", divergencia);
 
@@ -311,7 +314,10 @@ export async function executar(textoEntrada, deps = {}) {
   if (entrada.erro !== undefined) return { codigo: 2, saida: "", erro: entrada.erro };
 
   const { resultado, aviso } = await classificar(entrada.motivo, deps);
-  return { codigo: 0, saida: JSON.stringify(resultado), erro: aviso };
+  // O `caso` (a-e) chega a quem orquestra, ao lado da classificação. É informação: os casos são
+  // paradas humanas e um `caso` presente nunca rebaixa a escalada (R9).
+  const comCaso = entrada.caso === undefined ? resultado : { ...resultado, caso: entrada.caso };
+  return { codigo: 0, saida: JSON.stringify(comCaso), erro: aviso };
 }
 
 const USO_DA_CLI = "uso: printf 'PARADA: <motivo>\\n' | node scripts/classificar-parada.mjs (sem argumentos; o motivo vem do stdin)";

@@ -18,7 +18,7 @@ const require = createRequire(import.meta.url);
 
 let envSemJev;
 try {
-  ({ envSemJev } = require(join(root, "hooks", "jev.js")));
+  ({ envSemJev } = require(join(root, "plugins", "brain", "hooks", "jev.js")));
   if (typeof envSemJev !== "function") throw new Error("sem envSemJev");
 } catch {
   console.error("FALHOU: hooks/jev.js do #42 ausente (rode depois do rebase sobre a feat/42-filtro-jev)");
@@ -30,7 +30,7 @@ globalThis.fetch = () => {
 };
 
 const { USO, CAMPOS, LIMIAR_PCT, PRAZO_MS, FOLGA_MS, MAX_RESUMO, INSTRUCOES, DESCRICOES, normalizar, lerBoard, sensivel, sugerir, renderizar, principal } =
-  await import("../skills/gm-triage/jev-triagem.mjs");
+  await import("../plugins/gm/skills/triage/jev-triagem.mjs");
 
 let falhas = 0;
 function afirmar(ok, msg) {
@@ -102,8 +102,8 @@ const casam = [
   ["arquivo /home/u/a.txt", "caminho absoluto"],
   ["C:/Users/x", "caminho absoluto"],
   // achado 4 do G4 (medidos na PR #50): qualquer raiz, e caminho relativo; nomes inventados
-  ["em /data/clientes/hospital-x/aih.csv", "caminho absoluto"],
-  ["ver /dados/aih.csv", "caminho absoluto"],
+  ["em /data/clientes/loja-x/pedidos.csv", "caminho absoluto"],
+  ["ver /dados/pedidos.csv", "caminho absoluto"],
   ["/srv2/x/y", "caminho absoluto"],
   ["arquivo ./logs/x.txt", "caminho relativo"],
   ["em ../dados/x", "caminho relativo"],
@@ -111,7 +111,7 @@ const casam = [
   ["relatórios/clínica/março.csv", "caminho relativo"],
   ["CPF 123.456.789-09", "número longo"],
   ["CNS 898001234567890", "número longo"],
-  ["AIH 3524100012345", "número longo"],
+  ["pedido 3524100012345", "número longo"],
   // achado 2 do G4 (medidos na PR #50), e as outras grafias dos mesmos números; todos inventados
   ["CNPJ 12.345.678/0001-90", "número longo"],
   ["CNPJ 12345678/0001-90", "número longo"],
@@ -130,7 +130,7 @@ for (const [texto, padrao] of casam) afirmar(sensivel(texto) === padrao, `casa $
 const naoCasam = [
   "x".repeat(795) + "😀😀😀😀😀",
   "atualizar better-sqlite3@11.5.0 quebra o build",
-  "a rota /api/aih retorna 500",
+  "a rota /api/pedidos retorna 500",
   "o slash /gm-triage/jev",
   "competências 202610 202611 e 202612",
   "período 10/2026-11/2026",
@@ -142,7 +142,7 @@ const naoCasam = [
   "caiu em 2026-11-10 10:30:15",
   "versões 1.2.3 e 4.5.6",
   "S1 S2 S3, 70% e 10 s",
-  "a rota /api/aih.",
+  "a rota /api/pedidos.",
   "e/ou, entrada/saída, S1/S2/S3",
 ];
 for (const texto of naoCasam) afirmar(sensivel(texto) === null, `não casa: ${texto.slice(0, 50)}`);
@@ -504,7 +504,7 @@ console.log("CLI");
 {
   const base = mkdtempSync(join(tmpdir(), "jev-triagem-cli-"));
   let n = 0;
-  const SCRIPT = join(root, "skills", "gm-triage", "jev-triagem.mjs");
+  const SCRIPT = join(root, "plugins", "gm", "skills", "triage", "jev-triagem.mjs");
   // hooks: "real" copia a pasta hooks/ do repo; uma string vira o jev.js do caso; null = sem hooks/.
   // casa: string vira <tmp>/casa/hooks/jev.js; null deixa <tmp>/casa/ vazio.
   const arvore = ({ hooks = null, casa = null } = {}) => {
@@ -512,7 +512,7 @@ console.log("CLI");
     mkdirSync(join(t, "skills", "gm-triage"), { recursive: true });
     mkdirSync(join(t, "casa"), { recursive: true });
     cpSync(SCRIPT, join(t, "skills", "gm-triage", "jev-triagem.mjs"));
-    if (hooks === "real") cpSync(join(root, "hooks"), join(t, "hooks"), { recursive: true });
+    if (hooks === "real") cpSync(join(root, "plugins", "brain", "hooks"), join(t, "hooks"), { recursive: true });
     else if (hooks !== null) {
       mkdirSync(join(t, "hooks"));
       writeFileSync(join(t, "hooks", "jev.js"), hooks);
@@ -564,6 +564,23 @@ console.log("CLI");
     t = arvore({ hooks: "real", casa: ECO("PASSO2") });
     r = cli(t, ["--estado"]);
     afirmar(r.ok && r.out === "" && r.codigo === 0 && r.err === DESLIGADO && !r.err.includes("PASSO2"), "passo 1 vence o passo 2");
+
+    // layout do monorepo (#105): plugins/gm/skills/triage/ acha o jev.js do plugin brain irmão antes da casa
+    {
+      const m = join(base, `mono${++n}`);
+      mkdirSync(join(m, "plugins", "gm", "skills", "triage"), { recursive: true });
+      mkdirSync(join(m, "plugins", "brain", "hooks"), { recursive: true });
+      mkdirSync(join(m, "casa", "hooks"), { recursive: true });
+      cpSync(SCRIPT, join(m, "plugins", "gm", "skills", "triage", "jev-triagem.mjs"));
+      writeFileSync(join(m, "plugins", "brain", "hooks", "jev.js"), ECO("IRMAO"));
+      writeFileSync(join(m, "casa", "hooks", "jev.js"), ECO("PASSO2"));
+      const rm = spawnSync(process.execPath, [join(m, "plugins", "gm", "skills", "triage", "jev-triagem.mjs"), "--estado"], {
+        env: { ...envSemJev(process.env), CLAUDE_CONFIG_DIR: join(m, "casa"), BRAIN_JEV: "triagem" },
+        encoding: "utf8",
+        timeout: 15000,
+      });
+      afirmar(rm.stdout === "ligado\n" && rm.stderr.includes("IRMAO") && !rm.stderr.includes("PASSO2"), "monorepo: o jev.js de plugins/brain/hooks vence o da casa");
+    }
 
     // jev.js quebrado no passo 1 não cai no passo 2
     for (const modo of ["--estado", "completo"]) {
@@ -683,14 +700,14 @@ console.log("CLI");
 
 // --- R2/R3: a instrução da skill ---
 console.log("R2/R3: SKILL.md");
-const skillMd = readFileSync(join(root, "skills", "gm-triage", "SKILL.md"), "utf8");
+const skillMd = readFileSync(join(root, "plugins", "gm", "skills", "triage", "SKILL.md"), "utf8");
 for (const trecho of ["## Step 4b — Sugestão do Jev", 'jev-triagem.mjs" --estado', "--entrada"]) {
   afirmar(skillMd.includes(trecho), `SKILL.md contém ${trecho}`);
 }
 
 // --- R2 estático ---
 console.log("R2: estático");
-const fonte = readFileSync(join(root, "skills", "gm-triage", "jev-triagem.mjs"), "utf8");
+const fonte = readFileSync(join(root, "plugins", "gm", "skills", "triage", "jev-triagem.mjs"), "utf8");
 for (const proibido of ["child_process", "node:http", "node:https", "node:net", "node:tls", "fetch("]) {
   afirmar(!fonte.includes(proibido), `jev-triagem.mjs não contém ${proibido}`);
 }

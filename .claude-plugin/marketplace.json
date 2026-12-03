@@ -1,0 +1,22 @@
+{
+  "name": "brain-for-work",
+  "owner": {
+    "name": "Leonardo Amaral",
+    "url": "https://github.com/leonardo-amaral-3"
+  },
+  "plugins": [
+    {
+      "name": "brain",
+      "source": "./plugins/brain",
+      "description": "Memória e contexto do produto para o Claude Code",
+      "version": "0.1.0"
+    },
+    {
+      "name": "gm",
+      "source": "./plugins/gm",
+      "description": "Esteira de entrega agêntica conduzida pelo Claude",
+      "version": "0.2.0"
+    }
+  ],
+  "description": "Brain for Work: product memory for Claude Code (local hybrid index over specs, code, cards, PRs and decisions) plus an agentic delivery pipeline with a reviewer-role panel, handled findings and QA."
+}
