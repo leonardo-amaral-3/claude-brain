@@ -3,7 +3,7 @@ packages/brain-mcp/brain.config.json
 packages/brain-mcp/brain.config.json.bak*
 
 # Gerado
-packages/brain-mcp/node_modules/
+packages/brain-mcp/node_modules
 packages/brain-mcp/dist/
 packages/brain-mcp/data/
 # O ref base que o `eval --base` compila na hora; nasce e morre na rodada

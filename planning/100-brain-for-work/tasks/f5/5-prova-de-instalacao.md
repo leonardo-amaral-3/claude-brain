@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 3
 Depende de: 1, 2, 3
 Toca: `scripts/prova-instalacao.mjs`, `install.sh`, `install.ps1`
