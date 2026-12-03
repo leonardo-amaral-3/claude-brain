@@ -14,8 +14,8 @@
 # workflow com um job `portao`. Fechar isso é da configuração do repo (check obrigatório preso à fonte, ou
 # workflow obrigatório por ruleset), não deste arquivo: card #135.
 #
-# O evento `pull_request` não dispara quando só um comentário chega. Depois de publicar os `gm:parecer` e o
-# `gm:g4`, quem os publica reexecuta o check (`gh run rerun`), ou um push novo o refaz.
+# O evento `pull_request` não dispara quando só um comentário chega: o `portao-pr.mjs --publicar` publica os
+# `gm:parecer` e o `gm:g4` e termina reexecutando este check (`gh run rerun`) quando a execução começou antes deles.
 name: portao
 
 on:
