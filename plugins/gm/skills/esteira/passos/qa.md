@@ -54,6 +54,9 @@ criterion in the brain, and report. Everything the human reads is pt-BR; the car
      record deleted, runs again). A `pulado` never runs: it reaches the gate through `--criterios`, which the
      `entregar` step passes. Only when the record exists and every non-`pulado` `k` in it is `verificado` is there
      nothing to run: go to step 6.
+   - A `reprovado` or `inconclusivo` **of this same head** that is going to run again is reopened first, like the
+     older-head ones, with `motivo: "reexecutar no mesmo head"`, `publicar: false`: the tool only transitions out
+     of `aberto`, so without it the verdict of step 4 would be refused.
 2. **Write the criteria file** for `qa.mjs`: `{ "criterios": [ { "k", "texto", "card": "<owner>/<repo>#<n>", "<superficie>": { ... } } ] }`,
    with **every** criterion `listar` returned (not only the `aberto` ones): the head record keeps exactly the set of
    `k` in this file, and a `k` left out leaves the record. `--k` only limits what runs. Each entry carries the block
