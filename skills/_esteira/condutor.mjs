@@ -25,16 +25,16 @@
 //   - `ESTEIRA_PASSOS_DIR` troca a pasta dos passos (os testes usam uma temporária).
 import { spawn, spawnSync } from "node:child_process";
 import {
-  closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync,
+  closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { lerPasta, validarOndas } from "./lib/ondas.mjs";
 import { argsClaude, julgarSaida, montarPrompt as montarPromptDoPasso, PASSOS_PADRAO } from "./lib/despacho.mjs";
-import { criarVagas, TETO_PADRAO } from "./lib/vagas.mjs";
+import { criarVagas, pastaDeVagas, TETO_PADRAO } from "./lib/vagas.mjs";
 import {
-  carregarEstado, ORCAMENTO_PADRAO, registrarIntencao, registrarPid, reservarOrcamentoGravando, salvarEstado, VERSAO,
+  carregarEstado, ORCAMENTO_PADRAO, reconciliar, registrarIntencao, registrarPid, reservarOrcamentoGravando, salvarEstado, VERSAO,
 } from "./lib/frente-estado.mjs";
 
 // Estação do condutor → passo do protocolo. `ship-merge` é o `entregar` com `--merge` no argumento.
@@ -57,6 +57,16 @@ class Parada extends Error {}
 const agora = () => Date.now();
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
+
+// Queda de teste (task 6 da F4a): `GM_FRENTE_QUEDA=<ponto>` ou `<ponto>:<estação>` mata o condutor com
+// SIGKILL naquele ponto, para o teste provar a retomada sem depender de corrida. Pontos: `pid` (filha
+// lançada, PID ainda não gravado) e `merge` (task juntada, worktree ainda não removida). Só teste.
+function queda(ponto, estacao = "") {
+  const q = process.env.GM_FRENTE_QUEDA || "";
+  if (q !== ponto && q !== `${ponto}:${estacao}`) return;
+  log(`queda de teste em ${ponto}${estacao ? `:${estacao}` : ""}`);
+  process.kill(process.pid, "SIGKILL");
+}
 
 function erroArg(msg) {
   console.error(`frente: ${msg}`);
@@ -622,6 +632,7 @@ class Condutor {
       }
       this.prepararWorktree(u, this.spec);
       this.salvar();
+      await this.reconciliarRetomada(u);
       await this.avaliarUnidade(u);
     } catch (e) {
       this.parar(u, e instanceof Parada ? e.message : `erro: ${e.message}`);
@@ -683,6 +694,7 @@ class Condutor {
       const filho = spawn("claude", argsClaude({ prompt, addDir: this.dir }), { cwd, detached: true, stdio: ["ignore", saida, erro] });
       closeSync(saida);
       closeSync(erro);
+      queda("pid", estacao);
       if (filho.pid !== undefined) {
         registrarPid(u, id, filho.pid);
         soltar.trocarPid(filho.pid);
@@ -726,27 +738,195 @@ class Condutor {
     return julgarSaida(existsSync(arq) ? readFileSync(arq, "utf8") : null);
   }
 
-  // Retomada: sessão sem `fim` no estado. Com `pid` vivo, espera (até o limite contado do `inicio`);
-  // terminada, julga pela saída; sem saída nenhuma, a sessão se perdeu e a avaliação segue pelos artefatos.
+  // Retomada: sessão sem `fim` no estado (task 6). Intenção sem PID (o condutor caiu entre lançar a filha e
+  // gravar o PID): antes de relançar, procura a filha pela saída e pelo prompt gravados; achada, o PID é
+  // gravado e ela é adotada como qualquer viva. Viva: espera (até o limite contado do `inicio`), segurando
+  // uma vaga — a que já tem o PID dela, ou uma nova passada a ela —, sem gastar orçamento (a reserva foi
+  // feita antes do disparo). Terminada, julga pela saída; sem saída, a sessão se perdeu, e a avaliação
+  // segue pelos artefatos (e relança a estação, se for o caso).
   async adotar(u, filtro = () => true) {
     for (const s of u.sessoes.filter((x) => !x.fim && filtro(x))) {
+      if (s.pid == null) {
+        const achada = procurarFilha(s);
+        if (achada) {
+          registrarPid(u, s.id, achada);
+          this.salvar();
+          log(`#${u.card} ${s.id}: intenção sem PID; a filha está viva (pid ${achada}) e é adotada, não relançada`);
+        } else {
+          log(`#${u.card} ${s.id}: intenção sem PID e nenhuma filha viva com a saída ou o prompt dela`);
+        }
+      }
+      const vaga = pidVivo(s.pid) ? await this.vagaDaAdotada(u, s) : null;
       const limite = s.inicio + this.est.limiteMin * 60 * 1000;
       let estourou = false;
-      while (pidVivo(s.pid)) {
-        if (agora() > limite) {
-          estourou = true;
-          matarGrupo(s.pid, "SIGTERM");
-          await dormir(1000);
-          if (pidVivo(s.pid)) matarGrupo(s.pid, "SIGKILL");
-          break;
+      try {
+        while (pidVivo(s.pid)) {
+          if (agora() > limite) {
+            estourou = true;
+            matarGrupo(s.pid, "SIGTERM");
+            await dormir(1000);
+            if (pidVivo(s.pid)) matarGrupo(s.pid, "SIGKILL");
+            break;
+          }
+          await dormir(500);
         }
-        await dormir(500);
+      } finally {
+        if (vaga) vaga();
       }
       s.fim = agora();
       this.salvar();
       if (estourou) return { tipo: "erro", motivo: `sessão excedeu ${this.est.limiteMin} min` };
       if (existsSync(join(this.dir, `saida-${s.id}.json`)) && readFileSync(join(this.dir, `saida-${s.id}.json`), "utf8").trim()) return this.julgar(s.id);
     }
+    return null;
+  }
+
+  // A filha adotada segue ocupando vaga: se nenhuma vaga tem o PID dela (o condutor caiu antes de passá-la),
+  // toma uma e a passa ao PID da filha (E2). Devolve a função que solta, ou null se a vaga dela já existe.
+  async vagaDaAdotada(u, s) {
+    const dir = pastaDeVagas(process.env);
+    const dela = existsSync(dir) && readdirSync(dir).filter((n) => /^\d+$/.test(n)).some((n) => {
+      try {
+        return Number(readFileSync(join(dir, n), "utf8").trim().split(/\s+/)[0]) === s.pid;
+      } catch {
+        return false;
+      }
+    });
+    if (dela) return null;
+    const soltar = await this.vagas.reservar(`${s.id}-adotada`);
+    soltar.trocarPid(s.pid);
+    log(`#${u.card} ${s.id}: filha adotada (pid ${s.pid}) passa a ocupar a vaga ${soltar.vaga}`);
+    return soltar;
+  }
+
+  // ─ retomada (task 6) ───────────────────────────────────────────────────────
+  // Uma vez por unidade, antes da avaliação: registra a classe de cada sessão em aberto (quem decide cada
+  // uma é o `adotar`, na estação dela), os pareceres já gravados para a branch e as branches de task de uma
+  // onda que caiu no meio. Nada aqui apaga worktree suja nem refaz merge.
+  async reconciliarRetomada(u) {
+    const abertas = reconciliar({ unidades: [u] }, { pidVivo, temSaida: (s) => temSaida(s) });
+    if (abertas.length > 0) {
+      log(`#${u.card} retomada: ${abertas.map((x) => `${x.sessao.id} ${x.classe}`).join(", ")}`);
+      (this.est.retomadas ||= []).push({ em: agora(), card: u.card, sessoes: abertas.map((x) => ({ id: x.sessao.id, classe: x.classe })) });
+      this.salvar();
+    }
+    await this.reconciliarPareceres(u);
+    this.reconciliarTasks(u);
+  }
+
+  // Pareceres já gravados em `<git-common-dir>/esteira/pareceres/` cujo `head_revisado` está na branch da
+  // unidade: ficam no estado (`u.rodadas`), para a reta final (task 7) não rodar de novo o painel de um head
+  // que já tem rodada. Rodada ilegível é ignorada aqui (o portão é quem julga parecer).
+  async reconciliarPareceres(u) {
+    let painel;
+    try {
+      painel = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "painel.mjs")).href);
+    } catch {
+      return;
+    }
+    let base;
+    try {
+      base = painel.pastaDePareceres(u.worktree);
+    } catch {
+      return;
+    }
+    if (!existsSync(base)) return;
+    const head = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+    const rodadas = [];
+    for (const rodada of readdirSync(base).sort()) {
+      let pareceres;
+      try {
+        pareceres = painel.lerRodada(join(base, rodada));
+      } catch {
+        continue;
+      }
+      const revisado = pareceres.map((p) => p.head_revisado).find(Boolean);
+      if (!revisado || git(u.worktree, "merge-base", "--is-ancestor", revisado, "HEAD").status !== 0) continue;
+      rodadas.push({
+        rodada, etapa: pareceres[0]?.etapa ?? null, head: revisado, atual: revisado === head,
+        papeis: Object.fromEntries(pareceres.map((p) => [p.papel, p.estado])),
+      });
+    }
+    const antes = JSON.stringify(u.rodadas || []);
+    u.rodadas = rodadas;
+    if (JSON.stringify(rodadas) !== antes) {
+      log(`#${u.card} retomada: ${rodadas.length} rodada(s) de parecer já gravada(s) na branch${rodadas.some((r) => r.atual) ? ", uma no head atual" : ""}`);
+      this.salvar();
+    }
+  }
+
+  // Branches `<branch>-t<id>` de uma onda paralela que o condutor deixou no meio:
+  //  - já integrada (o ✅ da task está no HEAD da unidade e a branch é ancestral dele): não reabre nem
+  //    remerge; worktree limpa sai (`worktree remove` sem `--force`, `branch -d`), suja fica e é listada;
+  //  - ✅ na ponta da branch dela e ainda não juntada: junta agora, como a onda faria;
+  //  - o resto (task em andamento): fica para a onda retomar.
+  // Depois, push e checkbox das juntadas (o condutor pode ter caído antes deles; os dois são idempotentes).
+  reconciliarTasks(u) {
+    const dirTasks = this.pastaTasks(u);
+    const tasks = existsSync(dirTasks) ? lerPasta(dirTasks) : [];
+    if (tasks.length === 0) return;
+    const prefixo = `${u.branch}-t`;
+    const branches = git(this.est.checkout, "for-each-ref", "--format=%(refname:short)", `refs/heads/${prefixo}*`).stdout.split("\n").filter(Boolean);
+    if (branches.length === 0 && !(u.worktreesSujas || []).length) return;
+    git(this.est.checkout, "worktree", "prune");
+    const plano = validarOndas(tasks);
+    const juntadas = [];
+    const sujas = [];
+    for (const branch of branches) {
+      const id = branch.slice(prefixo.length);
+      const t = tasks.find((x) => x.id === id);
+      if (!t) continue;
+      // Sessão da task ainda em aberto (viva, ou intenção sem PID): quem resolve é o `adotar`, na onda.
+      if (u.sessoes.some((x) => x.task === id && !x.fim && (x.pid == null || pidVivo(x.pid)))) continue;
+      const cwd = `${u.worktree}-t${id}`;
+      const integrada = this.taskFechada(u, t.arquivo) && git(u.worktree, "merge-base", "--is-ancestor", branch, "HEAD").status === 0;
+      if (!integrada) {
+        if (!this.taskFechada(u, t.arquivo, branch)) continue;
+        const k = plano.ok ? plano.ondas.findIndex((o) => o.includes(id)) + 1 : 0;
+        const erro = this.juntarTask(u, t, branch, k);
+        if (erro) {
+          log(`#${u.card} retomada: ${erro}; a task ${id} fica para a onda`);
+          continue;
+        }
+        log(`#${u.card} retomada: task ${id} estava ✅ na ${branch} e foi juntada agora`);
+      } else {
+        log(`#${u.card} retomada: task ${id} já integrada na ${u.branch}; não reabro nem remerjo`);
+      }
+      juntadas.push(t);
+      const suja = this.limparWorktreeDeTask(u, cwd, branch);
+      if (suja) sujas.push(suja);
+    }
+    u.worktreesSujas = [...new Set([...(u.worktreesSujas || []).filter((w) => existsSync(w)), ...sujas])];
+    this.salvar();
+    const erroPush = this.depoisDaOnda(u, juntadas);
+    if (erroPush) log(`#${u.card} retomada: ${erroPush}`);
+  }
+
+  // Junta a branch da task na da unidade (--no-ff). Devolve null, ou o motivo (o merge foi abortado).
+  juntarTask(u, t, branch, k) {
+    const m = git(u.worktree, "merge", "--no-ff", "--no-edit", "-m", `merge: task ${t.id} da onda ${k}`, "-m", `Card: #${u.card}`, branch);
+    if (m.status === 0) return null;
+    const arquivos = git(u.worktree, "diff", "--name-only", "--diff-filter=U").stdout.trim().split("\n").filter(Boolean).join(", ");
+    git(u.worktree, "merge", "--abort");
+    return `conflito ao juntar a task ${t.id}: ${arquivos || (m.stderr || m.stdout).trim().split("\n")[0]}`;
+  }
+
+  // Worktree de task já juntada: limpa sai pelo caminho que o `## Modo despachado` autoriza (`git worktree
+  // remove` sem `--force`, `git branch -d`); suja é preservada e listada. Devolve o caminho se ficou suja.
+  limparWorktreeDeTask(u, cwd, branch) {
+    if (existsSync(cwd)) {
+      const status = git(cwd, "status", "--porcelain");
+      if (status.status === 0 && status.stdout.trim() !== "") {
+        log(`#${u.card} worktree ${cwd} está suja (${status.stdout.trim().split("\n").length} arquivo(s)); preservada, não apago`);
+        return cwd;
+      }
+      const rm = git(this.est.checkout, "worktree", "remove", cwd);
+      if (rm.status !== 0) {
+        log(`worktree ${cwd} não saiu (${rm.stderr.trim()}); fica`);
+        return null;
+      }
+    }
+    git(u.worktree, "branch", "-d", branch);
     return null;
   }
 
@@ -939,17 +1119,18 @@ class Condutor {
           motivoParada ||= `a task ${t.id} fechou em PROXIMO mas não está ✅ no último commit da branch dela`;
           continue;
         }
-        const m = git(u.worktree, "merge", "--no-ff", "--no-edit", "-m", `merge: task ${t.id} da onda ${k}`, "-m", `Card: #${u.card}`, branch);
-        if (m.status !== 0) {
-          const arquivos = git(u.worktree, "diff", "--name-only", "--diff-filter=U").stdout.trim().split("\n").filter(Boolean).join(", ");
-          git(u.worktree, "merge", "--abort");
-          motivoParada = `conflito ao juntar a task ${t.id}: ${arquivos || (m.stderr || m.stdout).trim().split("\n")[0]}`;
+        const conflito = this.juntarTask(u, t, branch, k);
+        if (conflito) {
+          motivoParada = conflito;
           break;
         }
         juntadas.push(t);
-        const rm = git(this.est.checkout, "worktree", "remove", cwd);
-        if (rm.status !== 0) log(`worktree ${cwd} não saiu (${rm.stderr.trim()}); fica`);
-        else git(u.worktree, "branch", "-d", branch);
+        queda("merge");
+        const suja = this.limparWorktreeDeTask(u, cwd, branch);
+        if (suja) {
+          u.worktreesSujas = [...new Set([...(u.worktreesSujas || []), suja])];
+          this.salvar();
+        }
       }
     }
 
@@ -1077,6 +1258,47 @@ function pidVivo(pid) {
     return e.code === "EPERM";
   }
 }
+// A sessão deixou saída (o JSON do `claude -p`, não vazio)?
+function temSaida(s) {
+  try {
+    return Boolean(s.saida) && readFileSync(s.saida, "utf8").trim() !== "";
+  } catch {
+    return false;
+  }
+}
+
+// Procura a filha de uma intenção sem PID: o processo cujo stdout é o arquivo de saída gravado, ou cuja
+// linha de comando traz o prompt gravado (`-p <prompt>`). Só onde há `/proc` (Linux); sem ele, null, e a
+// sessão vale como perdida.
+function procurarFilha(s) {
+  if (!existsSync("/proc")) return null;
+  let saida = null;
+  try {
+    saida = s.saida ? realpathSync(s.saida) : null;
+  } catch {}
+  let prompt = null;
+  try {
+    prompt = s.prompt ? readFileSync(s.prompt, "utf8") : null;
+  } catch {}
+  if (!saida && !prompt) return null;
+  let nomes = [];
+  try {
+    nomes = readdirSync("/proc");
+  } catch {
+    return null;
+  }
+  for (const nome of nomes) {
+    if (!/^\d+$/.test(nome) || Number(nome) === process.pid) continue;
+    try {
+      if (saida && readlinkSync(`/proc/${nome}/fd/1`) === saida) return Number(nome);
+    } catch {}
+    try {
+      if (prompt && readFileSync(`/proc/${nome}/cmdline`, "utf8").includes(`-p\0${prompt}\0`)) return Number(nome);
+    } catch {}
+  }
+  return null;
+}
+
 function matarGrupo(pid, sinal) {
   try {
     process.kill(-pid, sinal);

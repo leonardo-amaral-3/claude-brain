@@ -1127,6 +1127,94 @@ console.log("F4a: protocolo de despacho — passo com arquivo no formato novo, s
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// F4a (#113, task 6): retomada sem órfão. As quedas são induzidas por GM_FRENTE_QUEDA (SIGKILL do condutor
+// num ponto exato), com processos de verdade e o CLAUDE_CONFIG_DIR temporário do mundo.
+function comQueda(mu, ponto, fazer) {
+  const antes = mu.env;
+  mu.env = { ...antes, GM_FRENTE_QUEDA: ponto };
+  try {
+    return fazer();
+  } finally {
+    mu.env = antes;
+  }
+}
+// Vagas ocupadas por PID vivo no semáforo global deste mundo.
+function vagasVivas(mu) {
+  const dir = join(mu.cfg, "esteira", "vagas");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((n) => /^\d+$/.test(n)).map((n) => {
+    try {
+      return Number(readFileSync(join(dir, n), "utf8").trim().split(/\s+/)[0]);
+    } catch {
+      return null;
+    }
+  }).filter((pid) => pid && pidVivo(pid));
+}
+async function relancar(mu, n, r1) {
+  afirmar(await ate(() => !pidVivo(r1.json.pid), 20000, 50), "o condutor caiu no ponto induzido");
+  const dir = mu.estadoDir(n);
+  escreverJson(join(dir, "estado.json"), { ...lerJson(join(dir, "estado.json")), batimento: 0 });
+  const r2 = mu.iniciar();
+  afirmar(r2.json?.retomada === false && r2.json.pid !== r1.json.pid, "o condutor novo é lançado");
+  return r2;
+}
+
+console.log("F4a retomada: queda entre lançar a filha e gravar o PID");
+{
+  const mu = mundoSolo({ claude: { duracaoMs: 2500 } });
+  const r1 = comQueda(mu, "pid:implement", () => mu.iniciar());
+  const filha = await ate(() => mu.sessoes().find((x) => x.evento === "inicio" && x.estacao === "implement"), 20000, 50);
+  afirmar(await ate(() => !pidVivo(r1.json.pid), 20000, 50), "o condutor morreu logo depois de lançar a filha");
+  const antes = lerJson(join(mu.estadoDir(5), "estado.json"));
+  const sImpl = unidade(antes, 5).sessoes.find((x) => x.estacao === "implement");
+  afirmar(Boolean(filha) && pidVivo(filha.pid), "a filha (destacada) segue viva");
+  afirmar(sImpl && sImpl.pid === null && sImpl.intencao && !sImpl.fim, "o estado tem a intenção da sessão, sem PID");
+  await relancar(mu, 5, r1);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `a unidade termina (${u.motivo || "concluida"})`);
+  const impl = mu.sessoes().filter((x) => x.evento === "inicio" && x.estacao === "implement");
+  afirmar(impl.length === 1, `a retomada não abriu uma segunda sessão para a mesma task (${impl.length})`);
+  afirmar(u.sessoes.find((x) => x.id === sImpl.id)?.pid === filha.pid, "a filha foi achada pela saída/prompt e o PID dela gravado");
+  afirmar((est.retomadas || []).some((r) => r.sessoes.some((x) => x.id === sImpl.id && x.classe === "intencao-sem-pid")), "a reconciliação registrou a classe intencao-sem-pid");
+  const log = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
+  afirmar(log.includes("intenção sem PID; a filha está viva") && /filha adotada .* passa a ocupar a vaga/.test(log), "a filha adotada ocupou uma vaga enquanto era esperada");
+  afirmar(vagasVivas(mu).length === 0, "nenhuma vaga presa no fim");
+}
+
+console.log("F4a retomada: queda entre o merge da task e a remoção da worktree");
+{
+  const mu = mundoOnda({ duracaoMs: 300 });
+  const r1 = comQueda(mu, "merge", () => mu.iniciar());
+  afirmar(await ate(() => !pidVivo(r1.json.pid), 30000, 50), "o condutor caiu depois de juntar a task 1");
+  const merges = (wt) => git(wt, "log", "--merges", "--format=%s");
+  afirmar(merges(mu.wtUnidade).split("\n").filter((l) => l === "merge: task 1 da onda 1").length === 1 && existsSync(mu.wtTask(1)) && existsSync(mu.wtTask(2)), "a task 1 está juntada e as duas worktrees de task ficaram");
+  writeFileSync(join(mu.wtTask(1), "rascunho.txt"), "trabalho que ninguém commitou\n");
+  // Um parecer já gravado para o head da unidade: a retomada o registra, sem rodar painel nenhum.
+  const head = git(mu.wtUnidade, "rev-parse", "HEAD").trim();
+  const rodada = "codigo-abcdefabcdef-20261202T000000";
+  escreverJson(join(mu.checkout, ".git", "esteira", "pareceres", rodada, "revisor.json"), { versao: 1, rodada, papel: "revisor", etapa: "codigo", estado: "ok", head_revisado: head, achados: [] });
+  await relancar(mu, 5, r1);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `a unidade termina (${u.motivo || "concluida"})`);
+  const impl = mu.sessoes().filter((x) => x.evento === "inicio" && x.estacao === "implement");
+  afirmar(impl.length === 3 && igual(impl.map((x) => x.task).sort(), ["1", "2", "3"]), `nenhuma task reaberta: uma sessão por task (${impl.map((x) => x.task).join(",")})`);
+  const m = merges(mu.wtUnidade).split("\n");
+  afirmar(m.filter((l) => l === "merge: task 1 da onda 1").length === 1, "a task 1 não foi remergida");
+  afirmar(m.filter((l) => l === "merge: task 2 da onda 1").length === 1, "a task 2, ✅ na branch dela, foi juntada na retomada");
+  afirmar(existsSync(join(mu.wtTask(1), "rascunho.txt")) && u.worktreesSujas?.includes(mu.wtTask(1)), "a worktree suja da task 1 foi preservada e listada no estado");
+  afirmar(readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8").includes(`worktree ${mu.wtTask(1)} está suja`), "…e no log");
+  afirmar(!existsSync(mu.wtTask(2)) && git(mu.checkout, "branch", "--list", "*-t2").trim() === "", "a worktree limpa da task 2 saiu, com a branch");
+  const corpo = mu.comentarios(5)[0].body;
+  afirmar(corpo.includes("- [x] 1 — a") && corpo.includes("- [x] 2 — b") && corpo.includes("- [x] 3 — c"), "os três checkboxes marcados");
+  afirmar(git(mu.wtUnidade, "rev-parse", "HEAD").trim() === git(mu.checkout, "ls-remote", "origin", "feat/5-solo").split("\t")[0], "push feito");
+  const r = (u.rodadas || []).find((x) => x.rodada === rodada);
+  afirmar(r && r.head === head && r.etapa === "codigo" && r.papeis.revisor === "ok", "o parecer já gravado ficou no estado da unidade");
+  afirmar(vagasVivas(mu).length === 0, "nenhuma vaga presa no fim");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Seções seguintes (tasks 2 a 5 da F1): `falsos`, `iniciar`/`estado`/unidades/trava, estações,
 // prompt gerado, onda paralela, conflito, retomada. Entram aqui, antes do fecho abaixo.
 // ─────────────────────────────────────────────────────────────────────────────
