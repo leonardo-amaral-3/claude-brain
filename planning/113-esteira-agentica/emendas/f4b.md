@@ -64,8 +64,18 @@ quebrados e que nenhuma outra fase pega antes do merge. Tocados, só no que o ac
 - `skills/esteira/passos/entregar.md` ganha `## PR já aberta`, o essencial do `gm-correcao` que a task 4 tinha
   deixado de fora (a spec manda o `entregar` levar "G4 e correção"), e a precedência explícita sobre a linha
   `Merge na dev` da tabela carimbada, no mesmo molde da F4b-3.
-- Os quatro passos passam a citar scripts por `<skills>/_esteira/…`, um caminho absoluto, no lugar de três
-  convenções relativas que erravam quando rodadas da worktree.
+- Os quatro passos passam a citar scripts por `<skills>/_esteira/…`, um caminho absoluto já expandido, no lugar
+  de três convenções relativas que erravam quando rodadas da worktree; o `<Base directory for this skill>` dos
+  blocos carimbados passa a ser `<skills>/esteira`.
+- `skills/esteira/passos/entregar.md`: o arquivo de tratamento ganha a linha `Portão local: verde em <sha>`, que o
+  `merge-dev.mjs` lê com `--ci nao` e que o `gm-ship` antigo escrevia; o `atualizar` e a `## PR já aberta`
+  republicam o `gm:g4 rodada=`; o `PROXIMO` para task pendente nomeia o arquivo da task.
+- `skills/esteira/passos/especificar.md`: o card `gm:fase` vai ao item *Promotion* do passo 11, não ao 9.
+- `skills/esteira/passos/implementar.md`: o `PROXIMO` para o `entregar` leva `--card <n>`.
+- `skills/gm-card/SKILL.md`: o fechamento pelo protocolo prevalece sobre o item 1 do bloco carimbado, e o S1 é
+  `PARADA caso=a`.
+- `skills/gm-release/SKILL.md`, modo `s1`: *Segundo humano* tem três casos — declarado sim (humano aprova),
+  declarado `não` (revisão de IA e verificação bloqueante) e ausente (para e pergunta), na regra dura e na Fase S4.
 
 O texto obsoleto da tabela carimbada (`_comum/convencoes.md`) **não** muda aqui: o `gm-frente` é alvo do carimbo
 (`node scripts/skills-comum.mjs --check`), e a F4b não pode tocar `skills/gm-frente/**`. Fica com a F4c (#121).

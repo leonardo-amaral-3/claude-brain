@@ -10,9 +10,9 @@ reviewed against by the code panel — if the implementing agent would need to d
 has failed. Err on the side of explicit. No ceremony: no separate PRD, no tech-spec, no questions to a human
 outside the stops of `## Modo despachado` (cases `a`–`e`).
 
-`<skills>` below is the **absolute** path of the folder that holds `esteira/` (installed: `~/.claude/skills`; in the `claude-brain` checkout: `skills/`), so every script path works from the worktree as written; never run a path relative to this file.
-Where the blocks below say `<Base directory for this skill>`, read the folder of the parent skill (`skills/esteira/`):
-`<Base directory for this skill>/../../hooks/config-efetiva.cjs` then lands on the repo's `hooks/`.
+`<skills>` below is the **absolute, already expanded** path of the folder that holds `esteira/` (installed: the expansion of `$HOME/.claude/skills`, e.g. `/home/<user>/.claude/skills`; in a `claude-brain` checkout: `<repo>/skills` as an absolute path). Never write `~` inside the quoted commands (the shell does not expand it there), and never run a path relative to this file.
+Where the blocks below say `<Base directory for this skill>`, read `<skills>/esteira` (absolute):
+`<Base directory for this skill>/../../hooks/config-efetiva.cjs` then lands on the `hooks/` beside `<skills>` (installed: `$HOME/.claude/hooks`).
 
 ## Rules that do not bend
 

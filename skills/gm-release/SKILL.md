@@ -487,7 +487,7 @@ git push -u origin release/hotfix-<n>-<slug>
 gh pr create --repo <owner>/<repo> --base main --title "hotfix: ..." --body-file <file>
 ```
 
-Body, first line literal, never `Closes`: `**Card:** #<n>`, then `## Incidente`, `## Correção` (2–5 lines, why it is the smallest diff), `## Risco` (what may break with it, migration or not, how to revert), `## Verificação pós-deploy (bloqueante)` (the card's check, ready to paste) and `## Teste`. Move the card to 👀 Revisão (`<opt:Status=Revisao>`). Review follows the hard rule above: the second human's approval where the workspace declares one, otherwise the AI review plus the blocking verification.
+Body, first line literal, never `Closes`: `**Card:** #<n>`, then `## Incidente`, `## Correção` (2–5 lines, why it is the smallest diff), `## Risco` (what may break with it, migration or not, how to revert), `## Verificação pós-deploy (bloqueante)` (the card's check, ready to paste) and `## Teste`. Move the card to 👀 Revisão (`<opt:Status=Revisao>`). Review follows the hard rule above, all three cases: the second human's approval where the workspace declares one; the AI review plus the blocking verification only where it declares **não**; the item missing → stop and ask, never the AI-only path.
 
 ### Phase S5 — Merge, deploy, verify (blocking)
 

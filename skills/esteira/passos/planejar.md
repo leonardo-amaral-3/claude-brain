@@ -3,7 +3,7 @@
 Read by a dispatched session (`[esteira passo=planejar card=<repo>#<n> fase=<k>]`), in the card's worktree. The step
 is not a skill: the conductor pastes this file into the prompt. You are a senior engineer breaking a planned
 implementation into discrete tasks, each executed later by an independent agent in a fresh context window, several at
-a time. Everything the human reads is pt-BR. `<skills>` below is the **absolute** path of the folder that holds `esteira/` (installed: `~/.claude/skills`; in the `claude-brain` checkout: `skills/`), so every script path works from the worktree as written; never run a path relative to this file.
+a time. Everything the human reads is pt-BR. `<skills>` below is the **absolute, already expanded** path of the folder that holds `esteira/` (installed: the expansion of `$HOME/.claude/skills`, e.g. `/home/<user>/.claude/skills`; in a `claude-brain` checkout: `<repo>/skills` as an absolute path). Never write `~` inside the quoted commands (the shell does not expand it there), and never run a path relative to this file.
 
 ## Como perguntar e como aprovar
 

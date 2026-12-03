@@ -174,7 +174,7 @@ Both end with the same product: a card that satisfies G1.
    ```
    Missing `project` scope → `! gh auth refresh -s project`.
 
-6. **Report** the issue URL + board placement. The next move is the `esteira`, never a command for the human to type: rota completa → `PROXIMO: passo:especificar <issue>`; rota curta → the same step, which writes the short paragraph that still goes through the gate; hotfix (S1) → stop, the S1 mode of `gm-release` is the human's.
+6. **Report** the issue URL + board placement. The next move is the `esteira`, never a command for the human to type: rota completa → `PROXIMO: passo:especificar <issue>`; rota curta → the same step, which writes the short paragraph that still goes through the gate; hotfix (S1) → stop (`PARADA caso=a`), the S1 mode of `gm-release` is the human's.
 
    **This closing prevails over item 1 of `## Convenções de saída` below** (Emenda F4b-3): the next step is named in the
    dispatch protocol, `PROXIMO: passo:<id> <args>`, not `PROXIMO: /gm-<skill>`; a stop is `PARADA caso=<a-e>: <motivo>`.
