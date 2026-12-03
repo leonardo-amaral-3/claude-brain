@@ -10,12 +10,17 @@
     .\sync.ps1 pull     # ~/.claude + brain-mcp  ->  repo    (antes de commitar)
     .\sync.ps1 push     # repo -> ~/.claude + brain-mcp      (depois de um git pull)
     .\sync.ps1 push -Sobrescrever   # nao pergunta ao trocar a origem da instalacao
+    .\sync.ps1 push -RemoverAntigas # remove da instalacao o que o manifesto.json lista em `antigas`
+
+  O manifesto.json (na raiz do repo) diz o que a instalacao leva (skills e hooks) e o que saiu dela
+  (`antigas`). O status e o push listam o que saiu e continua instalado; o push so remove com
+  -RemoverAntigas, sem pergunta (roda tambem sem terminal), e nunca toca o que nao esta em `antigas`.
 
   O que entra na sincronia:
-    skills/<nome>/**              <->  ~/.claude/skills/<nome>/**
-    hooks/*.js                    <->  ~/.claude/hooks/*.js
-    brain-mcp/{src,scripts}/**    <->  <brain-mcp instalado>/{src,scripts}/**
-    brain-mcp/{package.json, package-lock.json, tsconfig.json, README.md, brain.config.example.json}
+    plugins/*/skills/<x>/**       <->  ~/.claude/skills/<nome>/**   (de-para em `origens.skills` do manifesto)
+    plugins/*/hooks/*.js          <->  ~/.claude/hooks/*.js         (de-para em `origens.hooks`)
+    packages/brain-mcp/{src,scripts}/**  <->  <brain-mcp instalado>/{src,scripts}/**
+    packages/brain-mcp/{package.json, package-lock.json, tsconfig.json, README.md, brain.config.example.json}
 
   O CLAUDE.md do workspace (workspaces\pessoal\CLAUDE.md, so quando a pasta acima do repo se
   chama `pessoal`) e MONTADO, nao copiado: o repo guarda so a parte generica, com uma linha
@@ -41,6 +46,10 @@
 
 .PARAMETER Sobrescrever
   Em push, assume a troca de origem sem perguntar (para quando a decisao ja esta tomada).
+
+.PARAMETER RemoverAntigas
+  Em push, remove da instalacao as skills e os hooks que o manifesto.json lista em `antigas`.
+  Sem esta opcao o push so lista e avisa.
 #>
 [CmdletBinding()]
 param(
@@ -48,13 +57,74 @@ param(
   [string]$Acao = 'status',
   [string]$BrainDir,
   [switch]$DryRun,
-  [switch]$Sobrescrever
+  [switch]$Sobrescrever,
+  [switch]$RemoverAntigas
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
 $claudeHome = $env:CLAUDE_CONFIG_DIR
 if (-not $claudeHome) { $claudeHome = Join-Path $HOME '.claude' }
+if ($RemoverAntigas -and $Acao -ne 'push') { throw '-RemoverAntigas so vale no push' }
+
+# ------------------------------------------------ o manifesto: o que a instalacao leva e o que saiu
+$manifestoPath = Join-Path $repo 'manifesto.json'
+if (-not (Test-Path $manifestoPath)) { throw "$manifestoPath nao existe; sem ele nao sei o que a instalacao leva." }
+$manifesto = Get-Content $manifestoPath -Raw | ConvertFrom-Json
+$manifestoSkills = @($manifesto.skills)
+$hooksVersionados = @($manifesto.hooks)
+$antigasSkills = @($manifesto.antigas.skills | Where-Object { $_ })
+$antigasHooks = @($manifesto.antigas.hooks | Where-Object { $_ })
+# Arquivos do consumidor (golden set, casos do smoke) que moram na instalacao e nunca no repo publico:
+# nem o status os compara, nem o pull os traz, nem o push os apaga. Casa pelo nome do arquivo.
+$privados = @($manifesto.privados | Where-Object { $_ })
+if ($manifestoSkills.Count -eq 0 -or $hooksVersionados.Count -eq 0) { throw 'manifesto.json sem skills ou sem hooks.' }
+# skills e hooks viram caminho de copia: so nome simples, sem / nem .. nem espaco.
+foreach ($lista in @('skills', 'hooks')) {
+  $ruins = @(@($manifesto.$lista) | Where-Object { -not ($_ -is [string]) -or $_ -notmatch '^[A-Za-z0-9_][A-Za-z0-9._-]*$' })
+  if ($ruins.Count) { throw "nome invalido em $lista do manifesto.json: $($ruins -join ', ')" }
+}
+
+# De onde sai cada nome no repo (origens.<tipo>.<nome>): relativo a raiz, nunca absoluto nem com `..`.
+function OrigemDe([string]$tipo, [string]$nome) {
+  $o = $null
+  if ($manifesto.origens -and $manifesto.origens.$tipo) { $o = $manifesto.origens.$tipo.$nome }
+  if (-not ($o -is [string]) -or $o -eq '' -or $o -match '^([A-Za-z]:|[\\/])' -or $o -match '(^|[\\/])\.\.([\\/]|$)') { throw "origens.$tipo.$nome do manifesto.json ausente ou invalida" }
+  return $o -replace '/', '\'
+}
+$pacoteRel = 'packages\brain-mcp'
+if ($manifesto.origens -and $manifesto.origens.pacote) { $pacoteRel = ([string]$manifesto.origens.pacote) -replace '/', '\' }
+
+# SKILL.md de skill: no repo a pasta e `triage`, instalada e `gm-triage`, e o `name:` segue a pasta.
+# `EhSkillMd` vale para <...>\skills\<nome>\SKILL.md.
+function EhSkillMd([string]$caminho) {
+  return ((Split-Path $caminho -Leaf) -ceq 'SKILL.md') -and ((Split-Path (Split-Path (Split-Path $caminho -Parent) -Parent) -Leaf) -ceq 'skills')
+}
+# Texto do SKILL.md com o `name:` do frontmatter trocado por $nome (LF, UTF-8 sem BOM).
+function ComNome([string]$arquivo, [string]$nome) {
+  $linhas = @([IO.File]::ReadAllText($arquivo) -split "`n")
+  if ($linhas.Count -gt 0 -and $linhas[-1] -eq '') { $linhas = $linhas[0..($linhas.Count - 2)] }
+  $saida = New-Object System.Collections.Generic.List[string]
+  $fm = $false; $feito = $false
+  for ($i = 0; $i -lt $linhas.Count; $i++) {
+    $l = $linhas[$i].TrimEnd("`r")
+    if ($i -eq 0 -and $l -eq '---') { $fm = $true; $saida.Add($l); continue }
+    if ($fm -and $l -eq '---') { $fm = $false; $saida.Add($l); continue }
+    if ($fm -and -not $feito -and $l -match '^name:') { $saida.Add("name: $nome"); $feito = $true; continue }
+    $saida.Add($l)
+  }
+  return ($saida -join "`n") + "`n"
+}
+# O que o arquivo do repo e depois de instalado ($repoArq, $destino): o texto com o `name:` do destino.
+function ComoInstalado([string]$repoArq, [string]$destino) {
+  if ((Test-Path -LiteralPath $repoArq) -and (EhSkillMd $repoArq) -and (EhSkillMd $destino)) { return (ComNome $repoArq (Split-Path (Split-Path $destino -Parent) -Leaf)) }
+  return $null
+}
+# O que o arquivo instalado e no repo ($vivoArq, $destinoNoRepo): com o `name:` da pasta de la.
+function ComoNoRepo([string]$vivoArq, [string]$destinoNoRepo) {
+  if ((Test-Path -LiteralPath $vivoArq) -and (EhSkillMd $vivoArq) -and (EhSkillMd $destinoNoRepo)) { return (ComNome $vivoArq (Split-Path (Split-Path $destinoNoRepo -Parent) -Leaf)) }
+  return $null
+}
 
 # ------------------------------------------------ de qual worktree veio a instalacao viva
 # O destino e unico e global (~/.claude) e as worktrees sao varias: sem marcador, a ultima que
@@ -125,32 +195,37 @@ if (-not $BrainDir) {
     } catch { }
   }
 }
-if (-not $BrainDir) { $BrainDir = Join-Path $repo 'brain-mcp' }
+if (-not $BrainDir) { $BrainDir = Join-Path $repo $pacoteRel }
 $BrainDir = $BrainDir -replace '/', '\'
-$mesmoLugar = (Resolve-Path -LiteralPath (Join-Path $repo 'brain-mcp')).Path -eq
+$mesmoLugar = (Resolve-Path -LiteralPath (Join-Path $repo $pacoteRel)).Path -eq
               (Resolve-Path -LiteralPath $BrainDir -ErrorAction SilentlyContinue).Path
 
 # ---------------------------------------------------------------- pares repo <-> maquina
 # Cada par: um pedaco do repo e o lugar vivo correspondente. `arquivos` limita o par a uma
 # lista fixa (o resto da pasta nao entra); sem ele, a subarvore inteira entra.
 $pares = @()
-foreach ($s in Get-ChildItem (Join-Path $repo 'skills') -Directory) {
-  $pares += @{ nome = "skill $($s.Name)"; repo = $s.FullName; vivo = Join-Path $claudeHome "skills\$($s.Name)" }
+# As skills e os hooks vem do manifesto.json, e nao da pasta: pasta de skills/ fora do manifesto nao e
+# instalada (o status avisa).
+foreach ($nome in $manifestoSkills) {
+  $origemRel = OrigemDe 'skills' $nome
+  $origemSkill = Join-Path $repo $origemRel
+  if (-not (Test-Path $origemSkill)) { Write-Host "aviso: o manifesto lista a skill $nome, que nao existe em $origemRel." -ForegroundColor Yellow; continue }
+  $pares += @{ nome = "skill $nome"; repo = $origemSkill; vivo = Join-Path $claudeHome "skills\$nome" }
 }
 # Lista fixa, e nao a pasta inteira: a instalacao guarda copia de seguranca (.bak, .pre-detach)
 # e pode ter hook de terceiro. A mesma lista e o gabarito do relato de orfao la embaixo.
-$hooksVersionados = @('brain-config.js', 'config-efetiva.cjs', 'jev.js', 'brain-briefing.js', 'brain-contexto.js',
-                      'obsidian-diario.js', 'obsidian-diario-titulo.js',
-                      'custo-contexto.js', 'grafo-espelho.js', 'telemetria.js')
-$pares += @{ nome = 'hooks'; repo = Join-Path $repo 'hooks'; vivo = Join-Path $claudeHome 'hooks'
-             arquivos = $hooksVersionados }
+# Um par por hook: eles saem de duas pastas (plugins\brain\hooks e plugins\gm\hooks).
+foreach ($arq in $hooksVersionados) {
+  $pares += @{ nome = 'hooks'; repo = Join-Path $repo (OrigemDe 'hooks' $arq); vivo = Join-Path $claudeHome 'hooks'
+               arquivos = @($arq) }
+}
 
 if ($mesmoLugar) {
   Write-Host "brain-mcp: o registrado E o deste repo - nada a sincronizar nele." -ForegroundColor DarkGray
 } elseif (Test-Path $BrainDir) {
-  $pares += @{ nome = 'brain-mcp/src';     repo = Join-Path $repo 'brain-mcp\src';     vivo = Join-Path $BrainDir 'src' }
-  $pares += @{ nome = 'brain-mcp/scripts'; repo = Join-Path $repo 'brain-mcp\scripts'; vivo = Join-Path $BrainDir 'scripts' }
-  $pares += @{ nome = 'brain-mcp (raiz)';  repo = Join-Path $repo 'brain-mcp';         vivo = $BrainDir
+  $pares += @{ nome = 'brain-mcp/src';     repo = Join-Path $repo "$pacoteRel\src";     vivo = Join-Path $BrainDir 'src' }
+  $pares += @{ nome = 'brain-mcp/scripts'; repo = Join-Path $repo "$pacoteRel\scripts"; vivo = Join-Path $BrainDir 'scripts' }
+  $pares += @{ nome = 'brain-mcp (raiz)';  repo = Join-Path $repo $pacoteRel;          vivo = $BrainDir
                arquivos = @('package.json', 'package-lock.json', 'tsconfig.json', 'README.md') }
 } else {
   Write-Host "brain-mcp: nao achei em $BrainDir - passe -BrainDir." -ForegroundColor Yellow
@@ -303,7 +378,8 @@ function Relativos($raiz, $lista) {
   $n = (Resolve-Path -LiteralPath $raiz).Path.Length + 1
   return @(Get-ChildItem $raiz -Recurse -File |
     ForEach-Object { $_.FullName.Substring($n) } |
-    Where-Object { $_ -notmatch $IGNORAR })
+    Where-Object { $_ -notmatch $IGNORAR } |
+    Where-Object { $privados -notcontains (Split-Path $_ -Leaf) })
 }
 
 function Hash($caminho) {
@@ -319,6 +395,8 @@ foreach ($p in $pares) {
     $b = Join-Path $p.vivo $rel
     $ha = Hash $a
     $hb = Hash $b
+    $instalado = ComoInstalado $a $b
+    if ($null -ne $instalado) { $ha = HashTexto $instalado }
     if ($ha -eq $hb) { continue }
     $estado = 'diferente'
     if (-not $ha) { $estado = 'so na maquina' }
@@ -354,10 +432,53 @@ if ($wsOk) {
 $novas = @()
 $skillsVivas = Join-Path $claudeHome 'skills'
 if (Test-Path $skillsVivas) {
-  $noRepo = @(Get-ChildItem (Join-Path $repo 'skills') -Directory | ForEach-Object { $_.Name })
   foreach ($s in Get-ChildItem $skillsVivas -Directory) {
-    if ($noRepo -notcontains $s.Name) { $novas += $s.Name }
+    if ($antigasSkills -contains $s.Name) { continue }  # ja listada como antiga, abaixo
+    if ($manifestoSkills -notcontains $s.Name) { $novas += $s.Name }
   }
+}
+
+# O que saiu do manifesto (`antigas`) e continua instalado. So o que o manifesto nomeia: skill ou hook de
+# terceiro nunca entra aqui. O nome e conferido antes de virar caminho (nada de barra nem `..`).
+function NomeSeguro([string]$n) { return $n -and $n -ne '.' -and $n -ne '..' -and $n -notmatch '[\\/\s]' }
+$antigasInstaladas = @()
+foreach ($n in $antigasSkills) {
+  if (-not (NomeSeguro $n)) { Aviso "nome invalido em antigas.skills: $n"; continue }
+  $c = Join-Path (Join-Path $claudeHome 'skills') $n
+  if (Test-Path -LiteralPath $c -PathType Container) { $antigasInstaladas += $c }
+}
+foreach ($n in $antigasHooks) {
+  if (-not (NomeSeguro $n)) { Aviso "nome invalido em antigas.hooks: $n"; continue }
+  $c = Join-Path (Join-Path $claudeHome 'hooks') $n
+  if (Test-Path -LiteralPath $c -PathType Leaf) { $antigasInstaladas += $c }
+}
+
+function ListaAntigas {
+  if ($antigasInstaladas.Count -eq 0) { return }
+  Write-Host ''
+  Write-Host "Saiu do manifesto e continua instalado ($($antigasInstaladas.Count)):" -ForegroundColor Cyan
+  foreach ($a in $antigasInstaladas) { Write-Host "  - $a" }
+}
+
+# Chamado no fim do push (e no "nada a copiar"): lista e, so com -RemoverAntigas, remove.
+function TrataAntigas {
+  if ($antigasInstaladas.Count -eq 0) { return }
+  ListaAntigas
+  if (-not $RemoverAntigas) {
+    Write-Host 'Nada foi removido. Rode `.\sync.ps1 push -RemoverAntigas` para tirar essa lista da instalacao.'
+    return
+  }
+  if ($DryRun) { Write-Host "DRY-RUN: $($antigasInstaladas.Count) item(ns) seriam removidos; nada foi removido." -ForegroundColor Magenta; return }
+  $r = 0
+  foreach ($a in $antigasInstaladas) {
+    $item = Get-Item -LiteralPath $a -Force
+    # Junction ou symlink: remove so o link. Remove-Item -Recurse seguiria o link e apagaria o alvo.
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $item.Delete() }
+    else { Remove-Item -LiteralPath $a -Recurse -Force }
+    Write-Host "  - removido: $a" -ForegroundColor Green
+    $r++
+  }
+  Write-Host "$r item(ns) removido(s) da instalacao."
 }
 
 # Hook vivo fora da lista fixa e invisivel ao laco acima - foi assim que o brain-contexto.js
@@ -386,18 +507,30 @@ if ($Acao -eq 'status') {
     Write-Host ''
     Write-Host "Skills em ~/.claude/skills que nao estao no repo:" -ForegroundColor Cyan
     foreach ($n in $novas) { Write-Host "  - $n" }
-    Write-Host '  (para versionar uma delas: copie a pasta para .\skills\ e rode git add)'
+    Write-Host '  (para versionar uma delas: copie a pasta para .\plugins\<plugin>\skills\, acrescente-a a `skills` e a `origens.skills` do manifesto.json e rode git add)'
   }
   if ($orfaos.Count) {
     Write-Host ''
     Write-Host "Hooks em ~/.claude/hooks que nao estao no repo:" -ForegroundColor Cyan
     foreach ($n in $orfaos) { Write-Host "  - $n" }
-    Write-Host '  (para versionar um deles: copie para .\hooks\ e acrescente-o a $hooksVersionados)'
+    Write-Host '  (para versionar um deles: copie para .\plugins\<plugin>\hooks\ e acrescente-o a `hooks` e a `origens.hooks` do manifesto.json)'
   }
+  # Skill do repo que nao esta no manifesto: nao e instalada.
+  $origensSkills = @($manifestoSkills | ForEach-Object { (OrigemDe 'skills' $_) })
+  foreach ($d in Get-ChildItem (Join-Path $repo 'plugins\*\skills\*') -Directory -ErrorAction SilentlyContinue) {
+    $relSkill = $d.FullName.Substring($repo.Length + 1)
+    if ($origensSkills -notcontains $relSkill) { Write-Host "aviso: $relSkill nao esta no manifesto.json: o push nao a instala." -ForegroundColor Yellow }
+  }
+  ListaAntigas
+  if ($antigasInstaladas.Count -gt 0) { Write-Host 'O push so remove isso com -RemoverAntigas.' }
   return
 }
 
-if ($difs.Count -eq 0) { Write-Host 'Nada a copiar: ja esta tudo igual.' -ForegroundColor Green; return }
+if ($difs.Count -eq 0) {
+  Write-Host 'Nada a copiar: ja esta tudo igual.' -ForegroundColor Green
+  if ($Acao -eq 'push') { TrataAntigas }
+  return
+}
 
 # O push sobrescreve a instalacao inteira. Se ela veio de outra pasta ou de outra branch, seguir
 # apaga o dogfood de outro card em voo - e apagar em silencio e o que esta pergunta impede.
@@ -481,7 +614,8 @@ foreach ($d in $difs) {
   if ($DryRun) { Write-Host "  -> $para" -ForegroundColor Gray; $copiados++; continue }
   $pai = Split-Path $para -Parent
   if (-not (Test-Path $pai)) { New-Item -ItemType Directory -Force $pai | Out-Null }
-  Copy-Item -LiteralPath $de -Destination $para -Force
+  $texto = if ($Acao -eq 'pull') { ComoNoRepo $de $para } else { ComoInstalado $de $para }
+  if ($null -ne $texto) { [IO.File]::WriteAllText($para, $texto, $utf8) } else { Copy-Item -LiteralPath $de -Destination $para -Force }
   Write-Host "  + $($d.Par): $($d.Arquivo)" -ForegroundColor Green
   $copiados++
 }
@@ -495,6 +629,7 @@ if ($Acao -eq 'pull') {
   Write-Host 'Agora: git -C "' -NoNewline; Write-Host $repo -NoNewline; Write-Host '" add -A ; git commit ; git push'
 } else {
   if ($copiados -gt 0) { RegistraOrigem $branchAgora }
+  TrataAntigas
   Write-Host ''
   Write-Host 'Se mudou algo em brain-mcp/src, recompile:'
   Write-Host "  cd `"$BrainDir`"; npm install; npm run build"

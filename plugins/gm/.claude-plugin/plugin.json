@@ -1,0 +1,17 @@
+{
+  "name": "gm",
+  "version": "0.2.0",
+  "description": "Esteira de entrega agêntica conduzida pelo Claude: skills esteira, triage, card e release, painel de papéis, portão de PR e QA.",
+  "license": "MIT",
+  "author": {
+    "name": "Leonardo Amaral",
+    "url": "https://github.com/leonardo-amaral-3"
+  },
+  "repository": "https://github.com/leonardo-amaral-3/claude-brain",
+  "keywords": [
+    "pipeline",
+    "delivery",
+    "review",
+    "qa"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "criterios": [
+    {
+      "k": 1,
+      "texto": "Com um item no carrinho, o total é o preço dele (caneta: R$ 3,50).",
+      "cli": { "comando": "node", "args": ["examples/qa-bug/cliente.mjs", "um-item"], "env": { "QA_BUG_URL": "{{URL}}" }, "espera": { "nome": "total de um item", "saida_contem": ["total: R$ 3,50"] } },
+      "web": { "url": "{{URL}}", "passos": [{ "acao": "clicar", "seletor": "#limpar" }, { "acao": "clicar", "seletor": "#add-caneta" }], "asercao": { "nome": "total de um item", "seletor": "#total", "texto": "R$ 3,50" } }
+    },
+    {
+      "k": 2,
+      "texto": "Com dois itens no carrinho, o total é a soma dos preços (caneta + caderno: R$ 22,40).",
+      "cli": { "comando": "node", "args": ["examples/qa-bug/cliente.mjs", "dois-itens"], "env": { "QA_BUG_URL": "{{URL}}" }, "espera": { "nome": "total de dois itens", "saida_contem": ["total: R$ 22,40"] } },
+      "web": { "url": "{{URL}}", "passos": [{ "acao": "clicar", "seletor": "#limpar" }, { "acao": "clicar", "seletor": "#add-caneta" }, { "acao": "clicar", "seletor": "#add-caderno" }], "asercao": { "nome": "total de dois itens", "seletor": "#total", "texto": "R$ 22,40" } }
+    },
+    {
+      "k": 3,
+      "texto": "Limpar o carrinho zera o total (R$ 0,00).",
+      "web": { "url": "{{URL}}", "passos": [{ "acao": "clicar", "seletor": "#add-caneta" }, { "acao": "clicar", "seletor": "#limpar" }], "asercao": { "nome": "total zerado", "seletor": "#total", "texto": "R$ 0,00" } }
+    }
+  ]
+}

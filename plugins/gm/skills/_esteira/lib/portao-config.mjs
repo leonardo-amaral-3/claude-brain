@@ -1,0 +1,93 @@
+// O que o portão da F2 lê da config efetiva (`### Config` do contrato): os papéis da etapa `codigo`, os
+// `autores` e o `qa`. A CLI `painel --cwd` é da F1; enquanto ela não responde, vale o padrão escrito no
+// contrato, e a saída diz isso (`origem`). Nunca uma lista vazia: sem papéis o portão aprovaria no vazio.
+//
+// Tudo que toca o mundo (rodar a CLI) entra por `executar`, injetável; o resto é puro.
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const AQUI = dirname(fileURLToPath(import.meta.url));
+// `skills/_esteira/painel.mjs`: a CLI da F1, um nível acima de `lib/`, no repo e na instalação.
+export const PAINEL_CLI = join(AQUI, "..", "painel.mjs");
+
+// Os padrões do contrato (`### Config`). `seguranca?` = só quando a spec é sensível.
+export const PADRAO_POR_ETAPA = Object.freeze({
+  "spec-feature": ["produto", "arquiteto", "seguranca"],
+  "spec-correcao": ["dev-dominio", "qa", "seguranca?"],
+  plano: ["arquiteto", "dev-dominio"],
+  codigo: ["revisor", "arquiteto", "seguranca?"],
+  "sob-demanda": ["arquiteto", "seguranca"],
+  qa: ["qa"],
+});
+
+/**
+ * Pede a config efetiva à CLI da F1. Devolve `{ config, origem, nota }`:
+ * `origem` é "painel" quando a CLI respondeu com JSON, "padrao-do-contrato" quando não.
+ */
+export function lerConfig({ cwd, executar = executarPadrao, cli = PAINEL_CLI, existe = existsSync } = {}) {
+  if (!existe(cli)) return padrao(`a CLI do painel (${cli}) ainda não existe`);
+  let r;
+  try {
+    r = executar(process.execPath, [cli, "--cwd", cwd]);
+  } catch (erro) {
+    return padrao(`a CLI do painel não rodou: ${erro.message}`);
+  }
+  if (r.status !== 0) return padrao(`a CLI do painel saiu com ${r.status}`);
+  try {
+    const bruta = JSON.parse(String(r.stdout).trim().split("\n").at(-1) ?? "");
+    const config = bruta?.config ?? bruta;
+    if (config === null || typeof config !== "object") return padrao("a CLI do painel respondeu fora da forma");
+    return { config, origem: "painel", nota: null };
+  } catch {
+    return padrao("a CLI do painel respondeu algo que não é JSON");
+  }
+}
+
+function padrao(motivo) {
+  return { config: {}, origem: "padrao-do-contrato", nota: `${motivo}; valem os padrões do contrato` };
+}
+
+function executarPadrao(comando, argumentos) {
+  const r = spawnSync(comando, argumentos, { encoding: "utf8", timeout: 60000 });
+  if (r.error) throw r.error;
+  return r;
+}
+
+/**
+ * Os papéis da etapa, com `seguranca?` resolvido: entra só com spec sensível, e perde o `?`.
+ * `config` é o objeto lido por `lerConfig`; lista ausente ou vazia cai no padrão, nunca no vazio.
+ */
+export function papeisDaEtapa({ config, etapa = "codigo", sensivel }) {
+  const doConfig = config?.painel?.por_etapa?.[etapa];
+  const lista = Array.isArray(doConfig) && doConfig.length > 0 ? doConfig : PADRAO_POR_ETAPA[etapa];
+  if (!lista) throw new Error(`etapa desconhecida: ${etapa}`);
+  const papeis = [];
+  for (const item of lista) {
+    if (typeof item !== "string" || item === "") continue;
+    if (item.endsWith("?")) {
+      if (sensivel === true) papeis.push(item.slice(0, -1));
+    } else papeis.push(item);
+  }
+  return { papeis, doPadrao: !(Array.isArray(doConfig) && doConfig.length > 0) };
+}
+
+/** `autores` da política; ausente → o chamador usa o dono do repo (`autoresPermitidos`). */
+export const autoresDaConfig = (config) => (Array.isArray(config?.autores) && config.autores.length > 0 ? config.autores : null);
+
+/** `qa` da política; `null` quando o repo não declara superfície (a condição de QA não se aplica). */
+export function qaDaConfig(config) {
+  const qa = config?.qa;
+  if (qa === null || typeof qa !== "object" || typeof qa.superficie !== "string" || qa.superficie === "") return null;
+  return { superficie: qa.superficie, evidencia: qa.evidencia === "repo" ? "repo" : "local", console_allowlist: qa.console_allowlist ?? null };
+}
+
+/** A spec é sensível? Pergunta ao `sensivel.mjs --consultar` (o mesmo que o `merge-dev.mjs` usa). */
+export function consultarSensivel({ spec, executar = executarPadrao, cli = join(AQUI, "sensivel.mjs") }) {
+  const r = executar(process.execPath, [cli, "--consultar", "--spec", spec]);
+  if (r.status !== 0) throw new Error(`sensivel.mjs --consultar saiu com código ${r.status}: ${String(r.stderr).trim()}`);
+  const saida = JSON.parse(String(r.stdout).trim().split("\n").at(-1) ?? "");
+  if (typeof saida?.sensivel !== "boolean") throw new Error("sensivel.mjs --consultar: saída fora da forma");
+  return saida.sensivel;
+}

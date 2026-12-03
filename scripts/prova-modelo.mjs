@@ -100,13 +100,14 @@ function lerTabela(repo) {
 }
 
 function skillsDoRepo(repo) {
-  const pasta = join(repo, "skills");
+  const pasta = join(repo, "plugins", "gm", "skills");
   if (!fs.existsSync(pasta)) return new Set();
   return new Set(
     fs
       .readdirSync(pasta, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && d.name.startsWith("gm-") && fs.existsSync(join(pasta, d.name, "SKILL.md")))
-      .map((d) => d.name)
+      // No repo a pasta não tem o prefixo (`triage`); a instalação legada chama `gm-triage` (manifesto.json).
+      .filter((d) => d.isDirectory() && !d.name.startsWith("_") && d.name !== "esteira" && fs.existsSync(join(pasta, d.name, "SKILL.md")))
+      .map((d) => `gm-${d.name}`)
       .sort(),
   );
 }
@@ -169,7 +170,7 @@ function estatica(repo) {
 
   for (const [skill, valor] of tabela) {
     if (!skillsRepo.has(skill)) continue;
-    conferirFrontmatter("repo", join(repo, "skills", skill, "SKILL.md"), skill, valor, falha);
+    conferirFrontmatter("repo", join(repo, "plugins", "gm", "skills", skill.replace(/^gm-/, ""), "SKILL.md"), skill, valor, falha);
     const instalado = join(CLAUDE_HOME, "skills", skill, "SKILL.md");
     if (!fs.existsSync(instalado)) falha(skill, `instalação sem ${skill} — rode ./sync.sh push`);
     else conferirFrontmatter("instalação", instalado, skill, valor, falha);

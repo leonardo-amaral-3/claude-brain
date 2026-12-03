@@ -1,21 +1,25 @@
 #!/usr/bin/env node
-// `claude` falso do teste do /gm-frente (scripts/gm-frente-teste.mjs). Nunca chama o Claude nem gasta cota.
-// O teste cria um shim executável chamado `claude` (pasta temporária, à frente do PATH) que roda este arquivo.
+// `claude` falso dos testes do condutor (scripts/condutor-teste.mjs) e do ensaio (scripts/esteira-ensaio.mjs).
+// Nunca chama o Claude nem gasta cota. O teste cria um shim executável chamado `claude` (pasta temporária, à
+// frente do PATH) que roda este arquivo.
 //
-// Chamada que ele entende (a *Sessão filha* do frente.mjs):
+// Chamada que ele entende (a sessão filha do condutor):
 //   claude -p "<prompt>" --permission-mode auto --permission-prompts none --add-dir <d> --output-format json
-// A primeira linha do prompt é `/gm-<skill> <argumento>`; o cwd é a worktree. Ele emula o efeito da estação:
-//   /gm-spec #n                       escreve planning/<pasta>/spec.md e sensibilidade.json (sem commit)
-//   /gm-plan-tasks <pasta> --card n   escreve as tasks de cards[n].tasks (sem commit)
-//   /gm-implement … --task <arq>      cria o arquivo do Toca:, vira o ✅ da task e commita (Card: #n)
-//   /gm-ship … --card n               abre a PR (estado em prs/)
-//   /gm-ship … --card n --merge       mergeia a PR (estado em prs/) e fecha em PARADA, como o ship real
+// A primeira linha do prompt é `[esteira passo=<id> card=<repo>#<n> fase=<k>]`, o argumento vem na última
+// linha `Argumento: …`, e o cwd é a worktree. Ele emula o efeito da estação:
+//   especificar  `#n`                      escreve planning/<pasta>/spec.md e sensibilidade.json (sem commit)
+//   planejar     `<pasta> --card n`        escreve as tasks de cards[n].tasks (sem commit)
+//   implementar  `… --task <arq>`          cria o arquivo do Toca:, vira o ✅ da task e commita (Card: #n)
+//   entregar     `… --card n`              abre a PR (estado em prs/)
+//   entregar     `… --card n --merge`      mergeia a PR (estado em prs/) e fecha em FIM
+//   qa           `<pasta> --card n`        fecha em FIM
 //
 // Estado: $FALSO_DIR/claude.json
 //   {duracaoMs, planning, cards: {"<n>": {pasta, fase, tasks: [{nome, onda, dep, toca}]}},
 //    comportamento: {"<chave>": {acao: "parada"|"semlinha"|"dormir"|"fora", motivo, caminho, duracaoMs}}}
 // chave = `<estacao>:<card>:<id da task>` | `<estacao>:<card>` | `<estacao>`, a mais específica vale;
-// estacao = spec | plan-tasks | implement | ship | ship-merge.
+// estacao = spec | plan-tasks | implement | ship | ship-merge | qa. `caso` (a-e) escolhe o caso da PARADA (padrão b).
+// A resposta usa `PROXIMO: passo:<id>`, `PARADA caso=<x>:` e `FIM:`.
 // Registro: $FALSO_DIR/sessoes.jsonl, uma linha por início e por fim, com o horário, para provar sobreposição.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -29,7 +33,15 @@ if (!dir) {
 const argv = process.argv.slice(2);
 const prompt = argv[argv.indexOf("-p") + 1] || "";
 const primeira = prompt.split("\n")[0].trim();
-const m = /^\/gm-([a-z-]+)\s*(.*)$/.exec(primeira);
+let m = null;
+// `[esteira passo=<id> card=<repo>#<n> fase=<k>]` e, no corpo, a última linha `Argumento: <arg>`.
+// Mapeia o passo para a estação que o falso emula.
+const cab = /^\[esteira passo=([a-z-]+) card=\S*?#(\d+)(?: fase=\S+)?\]$/.exec(primeira);
+if (cab) {
+  const arg = [...prompt.matchAll(/^Argumento: (.*)$/gm)].pop()?.[1] ?? "";
+  const skillDe = { especificar: "spec", planejar: "plan-tasks", implementar: "implement", entregar: "ship", qa: "qa" }[cab[1]];
+  m = skillDe ? [primeira, skillDe, arg] : null;
+}
 const config = existsSync(join(dir, "claude.json")) ? JSON.parse(readFileSync(join(dir, "claude.json"), "utf8")) : {};
 // config.planning (caminho absoluto): planning fora do repo, em <workspace>/planning/.
 const planning = () => config.planning || join(process.cwd(), "planning");
@@ -47,10 +59,10 @@ const responder = (texto) => {
 const git = (...a) => spawnSync("git", ["-c", "user.name=falso", "-c", "user.email=falso@falso", "-c", "commit.gpgsign=false", ...a], { cwd: process.cwd(), encoding: "utf8" });
 
 if (!m) {
-  console.error(`claude-falso: prompt sem /gm-<skill> na primeira linha: ${primeira}`);
+  console.error(`claude-falso: prompt sem o marcador [esteira passo=…] na primeira linha: ${primeira}`);
   process.exit(2);
 }
-const skill = m[1];
+const skill = m[1]; // estação que o falso emula
 const arg = m[2];
 
 let card;
@@ -59,10 +71,14 @@ let task;
 let pasta;
 if (skill === "spec") {
   estacao = "spec";
-  card = /^#(\d+)/.exec(arg)?.[1];
+  card = /^#(\d+)/.exec(arg)?.[1] ?? cab?.[2];
+} else if (skill === "qa") {
+  estacao = "qa";
+  card = opcao(arg, "--card") ?? cab?.[2];
+  pasta = arg.split(/\s+/)[0];
 } else {
   pasta = arg.split(/\s+/)[0];
-  card = opcao(arg, "--card");
+  card = opcao(arg, "--card") ?? cab?.[2];
   task = opcao(arg, "--task");
   estacao = { "plan-tasks": "plan-tasks", implement: "implement", ship: arg.includes("--merge") ? "ship-merge" : "ship" }[skill];
 }
@@ -84,8 +100,16 @@ const fim = (texto) => {
 if (comportamento.acao === "dormir") {
   await esperar(10 * 60 * 1000);
 }
-if (comportamento.acao === "parada") fim(`Parei.\n\nPARADA: ${comportamento.motivo || "parada pedida pelo teste"}`);
+if (comportamento.acao === "parada") {
+  const motivo = comportamento.motivo || "parada pedida pelo teste";
+  fim(`Parei.\n\nPARADA caso=${comportamento.caso || "b"}: ${motivo}`);
+}
 if (comportamento.acao === "semlinha") fim("Terminei, mas esqueci a linha de despacho.");
+
+if (estacao === "qa") {
+  await esperar(comportamento.duracaoMs ?? 100);
+  fim(`QA feito.\n\nFIM: qa aprovado`);
+}
 
 if (estacao === "spec") {
   const d = join(planning(), cfgCard.pasta || `${card}-falso`);
@@ -100,7 +124,8 @@ if (estacao === "spec") {
     git("commit", "-q", "-m", `spec do #${card}`);
     git("push", "-q", "-u", "origin", comportamento.branch);
   }
-  fim(`Spec escrita.\n\nPROXIMO: /gm-plan-tasks ${cfgCard.pasta || `${card}-falso`} --card ${card}`);
+  const p = `${cfgCard.pasta || `${card}-falso`} --card ${card}`;
+  fim(`Spec escrita.\n\nPROXIMO: passo:planejar ${p}`);
 }
 
 if (estacao === "plan-tasks") {
@@ -112,13 +137,13 @@ if (estacao === "plan-tasks") {
     if (novas) linhas.push(`Onda: ${t.onda}`, `Depende de: ${t.dep && t.dep.length ? t.dep.join(", ") : "—"}`, `Toca: ${t.toca.map((p) => `\`${p}\``).join(", ")}`);
     writeFileSync(join(d, t.nome), [...linhas, "", `# Task ${t.nome}`, ""].join("\n"));
   }
-  fim(`Tasks escritas.\n\nPROXIMO: /gm-implement ${pasta} --card ${card}`);
+  fim(`Tasks escritas.\n\nPROXIMO: passo:implementar ${pasta} --card ${card}`);
 }
 
 if (estacao === "implement") {
   const branch = opcao(arg, "--branch");
   const atual = git("branch", "--show-current").stdout.trim();
-  if (branch && atual !== branch) fim(`Branch errada.\n\nPARADA: a worktree está em ${atual}, esperava ${branch}`);
+  if (branch && atual !== branch) fim(`Branch errada.\n\nPARADA caso=b: a worktree está em ${atual}, esperava ${branch}`);
   await esperar(comportamento.duracaoMs ?? config.duracaoMs ?? 1000);
 
   const arquivo = resolve(process.cwd(), task); // relativo à raiz, ou absoluto (planning no workspace)
@@ -135,8 +160,8 @@ if (estacao === "implement") {
   writeFileSync(arquivo, texto.replace(/^❌ Status: Not Started/, "✅ Status: Complete"));
   git("add", "-A");
   const c = git("commit", "-q", "-m", `feat: task ${idTask} (#${card})`, "-m", `Card: #${card}`);
-  if (c.status !== 0) fim(`Commit falhou.\n\nPARADA: ${c.stderr.trim()}`);
-  fim(`Task ${idTask} feita.\n\nPROXIMO: /gm-implement ${pasta} --card ${card}`);
+  if (c.status !== 0) fim(`Commit falhou.\n\nPARADA caso=b: ${c.stderr.trim()}`);
+  fim(`Task ${idTask} feita.\n\nPROXIMO: passo:implementar ${pasta} --card ${card}`);
 }
 
 if (estacao === "ship") {
@@ -149,7 +174,7 @@ if (estacao === "ship") {
     join(pdir, `${numero}.json`),
     JSON.stringify({ number: numero, state: "OPEN", url: `https://github.com/falso/falso/pull/${numero}`, headRefName: branch, baseRefName: "dev", mergedAt: null }),
   );
-  fim(`PR #${numero} aberta.\n\nPROXIMO: /gm-ship ${pasta} --card ${card} --merge`);
+  fim(`PR #${numero} aberta.\n\nPROXIMO: passo:entregar ${pasta} --card ${card} --merge`);
 }
 
 if (estacao === "ship-merge") {
@@ -160,8 +185,8 @@ if (estacao === "ship-merge") {
     const p = JSON.parse(readFileSync(join(pdir, f), "utf8"));
     if (p.headRefName === branch && p.state === "OPEN") {
       writeFileSync(join(pdir, f), JSON.stringify({ ...p, state: "MERGED", mergedAt: new Date().toISOString() }));
-      fim(`Merge feito.\n\nPARADA: PR #${p.number} na dev; o card espera o trem do /gm-release`);
+      fim(`Merge feito.\n\nFIM: PR #${p.number} na dev; o card espera o trem do /gm-release`);
     }
   }
-  fim("Sem PR aberta para esta branch.\n\nPARADA: sem PR aberta");
+  fim(`Sem PR aberta para esta branch.\n\nPARADA caso=e: sem PR aberta`);
 }

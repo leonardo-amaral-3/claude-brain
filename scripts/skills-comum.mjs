@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-// Carimba as seções de skills/_comum/convencoes.md em toda skills/gm-*/SKILL.md que já tenha os
-// cabeçalhos — todos ou nenhum — e as de skills/_comum/opcionais.md onde a skill tem o cabeçalho. Sem flag: escreve o que mudou. `--check`: só compara.
-import { readFileSync, writeFileSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+// Carimba as seções de plugins/gm/skills/_comum/convencoes.md em toda skill de plugins/*/skills/ (triage, card,
+// release, esteira e os passos de esteira/passos/*.md) que já tenha os cabeçalhos — todos ou nenhum — e as de
+// plugins/gm/skills/_comum/opcionais.md onde o alvo tem o cabeçalho. Um passo sem nenhum cabeçalho (o qa.md) fica
+// intocado. Sem flag: escreve o que mudou. `--check`: só compara.
+import { readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
+const FONTES = join("plugins", "gm", "skills", "_comum"); // onde moram as duas fontes dos blocos
 
 function erro(msg) {
   console.error(msg);
@@ -132,13 +135,13 @@ function duplicacoesForaDosBlocos(linhas, intervalosCarimbados, gramas) {
 }
 
 // --- fonte ---
-const caminhoFonte = join(root, "skills", "_comum", "convencoes.md");
+const caminhoFonte = join(root, FONTES, "convencoes.md");
 const textoFonte = lerUtf8(caminhoFonte);
-const secoesFonte = extrairSecoes(textoFonte, "skills/_comum/convencoes.md");
-if (secoesFonte.length === 0) erro("skills/_comum/convencoes.md: nenhuma seção `## ` encontrada");
+const secoesFonte = extrairSecoes(textoFonte, "plugins/gm/skills/_comum/convencoes.md");
+if (secoesFonte.length === 0) erro("plugins/gm/skills/_comum/convencoes.md: nenhuma seção `## ` encontrada");
 
 // Fonte opcional: cada seção vale só onde a skill já tem o cabeçalho (sem "todos ou nenhum").
-const secoesOpcionais = extrairSecoes(lerUtf8(join(root, "skills", "_comum", "opcionais.md")), "skills/_comum/opcionais.md");
+const secoesOpcionais = extrairSecoes(lerUtf8(join(root, FONTES, "opcionais.md")), "plugins/gm/skills/_comum/opcionais.md");
 for (const o of secoesOpcionais) {
   if (secoesFonte.some((s) => s.cabecalho === o.cabecalho)) {
     erro(`cabeçalho "${o.cabecalho}" está em convencoes.md e em opcionais.md — um bloco tem uma fonte só`);
@@ -151,18 +154,33 @@ const gramasDasFontesComuns = gramasDasFontes([
 ]);
 
 // --- alvos ---
-const skillsDir = join(root, "skills");
-const nomesSkills = readdirSync(skillsDir, { withFileTypes: true })
-  .filter((d) => d.isDirectory() && d.name.startsWith("gm-"))
-  .map((d) => d.name)
-  .sort();
+// Cada alvo: { nome, rel } — `nome` é o rótulo da saída (card, esteira, esteira/passos/entregar) e `rel` o
+// caminho a partir da raiz do repo (plugins/<plugin>/skills/<skill>/SKILL.md). Toda skill de plugins/*/skills/
+// entra; a que não tem os cabeçalhos sai como "sem bloco" (diario, mapear, defuddle). Pastas `_x` são libs.
+const alvosDoCarimbo = [];
+const pastaPlugins = join(root, "plugins");
+for (const plugin of existsSync(pastaPlugins) ? readdirSync(pastaPlugins).sort() : []) {
+  const pastaSkills = join(pastaPlugins, plugin, "skills");
+  if (!existsSync(pastaSkills)) continue;
+  for (const d of readdirSync(pastaSkills, { withFileTypes: true }).sort((x, y) => x.name.localeCompare(y.name))) {
+    if (!d.isDirectory() || d.name.startsWith("_")) continue;
+    const base = join("plugins", plugin, "skills", d.name);
+    if (existsSync(join(root, base, "SKILL.md"))) alvosDoCarimbo.push({ nome: d.name, rel: join(base, "SKILL.md") });
+    const passos = join(root, base, "passos");
+    if (existsSync(passos)) {
+      for (const arq of readdirSync(passos, { withFileTypes: true }).filter((f) => f.isFile() && f.name.endsWith(".md")).map((f) => f.name).sort()) {
+        alvosDoCarimbo.push({ nome: `${d.name}/passos/${arq.slice(0, -3)}`, rel: join(base, "passos", arq) });
+      }
+    }
+  }
+}
 
 let algumDivergenteOuQuebrado = false;
 let skillsComBlocos = 0;
 
-for (const nome of nomesSkills) {
-  const caminho = join(skillsDir, nome, "SKILL.md");
-  const origem = `skills/${nome}/SKILL.md`;
+for (const { nome, rel } of alvosDoCarimbo) {
+  const caminho = join(root, rel);
+  const origem = rel.split(sep).join("/");
   const textoOriginal = lerUtf8(caminho);
   const linhas = textoOriginal.split("\n");
   const foraDeCerca = marcarForaDeCerca(linhas);

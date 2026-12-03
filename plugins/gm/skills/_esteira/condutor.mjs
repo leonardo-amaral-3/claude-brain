@@ -1,0 +1,1664 @@
+#!/usr/bin/env node
+// O condutor da esteira (F4a do #113): conduz um card ou épico em ondas e fases paralelas, abrindo cada
+// passo como uma sessão headless (`claude -p`). É um processo à parte, como um CI: quem o lança só o
+// acompanha. Nasceu do `frente.mjs` da skill `gm-frente`, que saiu na F4c do #113. Node >= 20, só módulos nativos, ESM.
+//
+//   node condutor.mjs iniciar  --card <owner>/<repo>#<n> --workspace <dir> --checkout <dir> --base <dev>
+//                              --entrega-arquivo <arquivo> [--paralelo <n>] [--orcamento <n>] [--spec <caminho>]
+//                              [--limite-min <m>] [--reabrir]
+//   node condutor.mjs conduzir --dir <pasta de estado>
+//   node condutor.mjs estado   --dir <pasta de estado> [--esperar <s>]
+//
+// Códigos: 0 ok · 2 argumento, leitura ou versão de estado desconhecida.
+// Estado: ${CLAUDE_CONFIG_DIR:-~/.claude}/gm-frente/<owner>-<repo>-<n>/estado.json (troca atômica, `lib/frente-estado.mjs`).
+//
+// O que mudou em relação ao frente.mjs (task 5 da F4a, emendas E1–E5 da spec do #113):
+//   - cada sessão é montada e julgada por `lib/despacho.mjs`: protocolo `[esteira passo=…]` com o arquivo do
+//     passo em `skills/esteira/passos/` (passo sem arquivo é erro, F4c);
+//   - toda sessão toma uma vaga do semáforo global `lib/vagas.mjs` (`<CLAUDE_HOME>/esteira/vagas/`), que
+//     vale para todos os condutores da máquina (um por frente); o semáforo do ship, um por repo, segue local;
+//   - toda sessão reserva uma unidade do orçamento da frente antes do disparo, gravada no estado (E5);
+//     estouro → `PARADA caso=d`. Reiniciar não zera o que já foi reservado.
+//   - teto de vagas: `--paralelo` > `painel.teto_sessoes` da config efetiva > a linha `Paralelo` do
+//     `CLAUDE.md` do workspace > 3. Orçamento: `--orcamento` > `painel.orcamento_por_frente.sessoes` > 40.
+//   - `ESTEIRA_PASSOS_DIR` troca a pasta dos passos (os testes usam uma temporária).
+//
+// Reta final da unidade (task 7, E4, R10), depois das ondas e antes de cada `entregar`:
+//   - QA: com `qa.superficie` na config efetiva do repo, o passo `qa` (F3) roda no head antes do painel;
+//     `PARADA caso=c` (ou qualquer PARADA) para a unidade;
+//   - painel `codigo`: sem rodada gravada para o head da worktree, `executarPainel` do `painel.mjs` roda no
+//     próprio processo, com `reservar` ligado às vagas e ao orçamento (cada papel ocupa vaga e conta uma
+//     sessão); a rodada vai no argumento do `entregar` (`rodada=<id>`). Head que andou → rodada nova;
+//   - `entregar` (e `entregar --merge` com a PR aberta) corrige os achados e só então abre ou mergeia a PR.
+//   - Resumo por etapa no card (R10): um comentário `<!-- gm:resumo card=<n> etapa=<e> chave=<k> -->` por
+//     etapa, conferido no card antes de escrever (nunca repetido na retomada); o resumo final vai na PR.
+import { spawn, spawnSync } from "node:child_process";
+import {
+  closeSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { lerPasta, validarOndas } from "./lib/ondas.mjs";
+import { argsClaude, julgarSaida, montarPrompt as montarPromptDoPasso, PASSOS_PADRAO } from "./lib/despacho.mjs";
+import { criarVagas, inicioDoProcesso, pastaDeVagas, processoVivo, TETO_PADRAO, tomarTravaDeProcesso } from "./lib/vagas.mjs";
+import {
+  carregarEstado, devolverOrcamento, ORCAMENTO_PADRAO, reconciliar, registrarGasto, registrarIntencao, registrarPid, reservarOrcamentoGravando, salvarEstado, VERSAO,
+} from "./lib/frente-estado.mjs";
+
+// Estação do condutor → passo do protocolo. `ship-merge` é o `entregar` com `--merge` no argumento.
+const PASSO_DA_ESTACAO = Object.freeze({
+  spec: "especificar",
+  "plan-tasks": "planejar",
+  implement: "implementar",
+  ship: "entregar",
+  "ship-merge": "entregar",
+  qa: "qa",
+});
+// Guardas da reta final (task 7): voltas de QA e de painel por unidade, além das de ship e merge.
+const VOLTAS_QA = 3;
+const VOLTAS_PAINEL = 4;
+const VAGA_ESPERA_MS = Number(process.env.GM_FRENTE_VAGA_ESPERA_MS) || 24 * 60 * 60_000;
+const VAGA_PASSO_MS = Number(process.env.GM_FRENTE_VAGA_PASSO_MS) || 250;
+const BATIMENTO_VIVO_MS = 90_000;
+const BATIMENTO_RENOVA_MS = 30_000;
+const ESTE_ARQUIVO = fileURLToPath(import.meta.url);
+const FINAIS = new Set(["concluida", "parada", "pulada"]);
+const AUTORES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+// Marca no ambiente das sessões de papel do painel: a retomada acha por ela as que o condutor caído deixou.
+const MARCA_PAINEL = "GM_ESTEIRA_PAINEL";
+
+// ── utilidades ──────────────────────────────────────────────────────────────
+class Parada extends Error {}
+const agora = () => Date.now();
+// Repo sem painel `codigo`: não há rodada, e o `entregar` não recebe `rodada=` (um id que não existe em
+// `pareceres/` confundiria quem o lê como id real).
+const SEM_PAINEL = Object.freeze({ semPainel: true });
+const argRodada = (r) => (r === SEM_PAINEL ? "" : ` rodada=${r}`);
+// O que vai para comentário em repo público vem de sessão (que pode ecoar texto de card): sem menção que
+// notifique alguém e sem linha sem fim.
+const LINHA_MAX = 600;
+const saneado = (l) => {
+  const t = String(l).replace(/@(?=[\w-])/g, "@\u200b");
+  return t.length > LINHA_MAX ? `${t.slice(0, LINHA_MAX)}… (cortado)` : t;
+};
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
+
+// Queda de teste (task 6 da F4a): `GM_FRENTE_QUEDA=<ponto>` ou `<ponto>:<estação>` mata o condutor com
+// SIGKILL naquele ponto, para o teste provar a retomada sem depender de corrida. Pontos: `pid` (filha
+// lançada, PID ainda não gravado) e `merge` (task juntada, worktree ainda não removida). Só teste.
+function queda(ponto, estacao = "") {
+  const q = process.env.GM_FRENTE_QUEDA || "";
+  if (q !== ponto && q !== `${ponto}:${estacao}`) return;
+  log(`queda de teste em ${ponto}${estacao ? `:${estacao}` : ""}`);
+  process.kill(process.pid, "SIGKILL");
+}
+
+function erroArg(msg) {
+  console.error(`frente: ${msg}`);
+  return 2;
+}
+
+function lerOpcoes(argv) {
+  const o = {};
+  for (let i = 0; i < argv.length; i++) {
+    if (!argv[i].startsWith("--")) continue;
+    const chave = argv[i].slice(2);
+    const prox = argv[i + 1];
+    if (prox === undefined || prox.startsWith("--")) o[chave] = true;
+    else {
+      o[chave] = prox;
+      i++;
+    }
+  }
+  return o;
+}
+
+function parseCard(texto) {
+  const m = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(String(texto || ""));
+  return m ? { owner: m[1], repo: m[2], n: Number(m[3]), repoCompleto: `${m[1]}/${m[2]}` } : null;
+}
+
+function pastaDeEstado(card) {
+  const base = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  return join(base, "gm-frente", `${card.owner}-${card.repo}-${card.n}`);
+}
+
+function git(cwd, ...args) {
+  return spawnSync("git", args, { cwd, encoding: "utf8" });
+}
+function gitOk(cwd, ...args) {
+  const r = git(cwd, ...args);
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")} (${cwd}): ${(r.stderr || r.stdout).trim()}`);
+  return r.stdout;
+}
+function gh(...args) {
+  return spawnSync("gh", args, { encoding: "utf8" });
+}
+function ghJson(...args) {
+  const r = gh(...args);
+  if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${(r.stderr || r.stdout).trim()}`);
+  return JSON.parse(r.stdout || "null");
+}
+
+// Um inteiro >= 1 vindo da CLI, ou null quando a opção não veio; `false` quando veio inválida.
+function inteiroOpcional(v) {
+  if (v === undefined) return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 ? n : false;
+}
+
+// A linha `Paralelo` do `## Convenções da esteira` do CLAUDE.md do workspace (`- **Paralelo**: 3`).
+function paraleloDoClaudeMd(workspace) {
+  const arq = join(workspace, "CLAUDE.md");
+  if (!existsSync(arq)) return null;
+  const m = /^\s*-\s*\*\*Paralelo\*\*:\s*(\d+)/m.exec(readFileSync(arq, "utf8"));
+  return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
+}
+// Estado terminal é de condutor que já saiu, por fresco que esteja o último batimento.
+const vivo = (est) => Boolean(est) && !est.terminal && agora() - Number(est.batimento || 0) < BATIMENTO_VIVO_MS;
+
+// ── iniciar ─────────────────────────────────────────────────────────────────
+function iniciar(o) {
+  const card = parseCard(o.card);
+  if (!o.card) return erroArg("falta --card <owner>/<repo>#<n>");
+  if (!card) return erroArg(`--card inválido: ${o.card} (esperava <owner>/<repo>#<n>)`);
+  for (const f of ["workspace", "checkout", "base", "entrega-arquivo"]) {
+    if (!o[f] || o[f] === true) return erroArg(`falta --${f}`);
+  }
+  let entrega;
+  try {
+    entrega = readFileSync(o["entrega-arquivo"], "utf8");
+  } catch (e) {
+    return erroArg(`não consegui ler a entrega: ${o["entrega-arquivo"]} (${e.code || e.message})`);
+  }
+  if (!entrega.trim()) return erroArg("o arquivo da entrega está vazio: a frente precisa da entrega em palavras");
+  // Sem --paralelo, o teto sai da config efetiva e do CLAUDE.md quando o condutor nasce.
+  const paralelo = inteiroOpcional(o.paralelo);
+  if (paralelo === false) return erroArg(`--paralelo inválido: ${o.paralelo}`);
+  const orcamento = inteiroOpcional(o.orcamento);
+  if (orcamento === false) return erroArg(`--orcamento inválido: ${o.orcamento}`);
+  const limiteMin = o["limite-min"] === undefined ? 120 : Number(o["limite-min"]);
+  if (!(limiteMin > 0)) return erroArg(`--limite-min inválido: ${o["limite-min"]}`);
+
+  const dir = pastaDeEstado(card);
+  let est;
+  try {
+    est = carregarEstado(dir);
+  } catch (e) {
+    return erroArg(e.message);
+  }
+  if (vivo(est)) {
+    console.log(JSON.stringify({ dir, pid: est.pid, retomada: true }));
+    return 0;
+  }
+
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "entrega.txt"), entrega, { mode: 0o600 });
+  const anterior = est || {};
+  const unidades = (anterior.unidades || []).map((u) => {
+    if (o.reabrir && u.resultado === "parada") return { ...u, resultado: null, motivo: null, caso: null };
+    return u;
+  });
+  // Campos que este condutor não conhece (os de uma fase seguinte, `retomadas`) atravessam o reinício; só o
+  // que é desta partida (`pid`, `batimento`, `terminal`, `fim`) recomeça.
+  const { fim: _fim, ...herdado } = anterior;
+  const novo = {
+    ...herdado,
+    versao: VERSAO,
+    card: `${card.repoCompleto}#${card.n}`,
+    workspace: resolve(o.workspace),
+    checkout: resolve(o.checkout),
+    base: o.base,
+    paralelo,
+    orcamentoPedido: orcamento ?? anterior.orcamentoPedido ?? null,
+    // O que já foi reservado atravessa o reinício (E5): reiniciar não zera o orçamento.
+    orcamento: anterior.orcamento || { teto: ORCAMENTO_PADRAO, reservado: 0, motivos: [] },
+    limiteMin,
+    spec: o.spec ? resolve(o.spec) : anterior.spec || null,
+    pid: null,
+    batimento: agora(),
+    inicio: anterior.inicio || agora(),
+    terminal: false,
+    unidades,
+  };
+  // O estado vai para o disco antes do spawn: o filho o lê no construtor.
+  salvarEstado(dir, novo);
+  const log_ = openSync(join(dir, "frente.log"), "a");
+  const filho = spawn(process.execPath, [ESTE_ARQUIVO, "conduzir", "--dir", dir], {
+    detached: true,
+    stdio: ["ignore", log_, log_],
+  });
+  novo.pid = filho.pid;
+  salvarEstado(dir, novo);
+  filho.unref();
+  closeSync(log_);
+  console.log(JSON.stringify({ dir, pid: filho.pid, retomada: false }));
+  return 0;
+}
+
+// ── estado ──────────────────────────────────────────────────────────────────
+async function estadoCmd(o) {
+  if (!o.dir || o.dir === true) return erroArg("falta --dir");
+  const resumo = () => {
+    const est = carregarEstado(o.dir);
+    if (!est) throw new Error(`sem estado em ${o.dir}`);
+    return est;
+  };
+  let est;
+  try {
+    est = resumo();
+  } catch (e) {
+    return erroArg(e.message);
+  }
+  if (o.esperar !== undefined) {
+    const s = Math.min(Number(o.esperar) || 0, 540);
+    const passo = Number(process.env.GM_FRENTE_ESPERA_MS) || 5000;
+    const arq = join(o.dir, "estado.json");
+    // O batimento reescreve o arquivo a cada 30 s: a assinatura é o conteúdo sem ele.
+    const assinatura = () => {
+      try {
+        const { batimento, ...resto } = JSON.parse(readFileSync(arq, "utf8"));
+        return JSON.stringify(resto);
+      } catch {
+        return null;
+      }
+    };
+    const inicial = assinatura();
+    const limite = agora() + s * 1000;
+    while (!est.terminal && agora() < limite) {
+      await dormir(Math.min(passo, Math.max(limite - agora(), 0)));
+      if (assinatura() !== inicial) break;
+    }
+    try {
+      est = resumo();
+    } catch (e) {
+      return erroArg(e.message);
+    }
+  }
+  console.log(
+    JSON.stringify({
+      terminal: Boolean(est.terminal),
+      condutor: vivo(est) ? "vivo" : "morto",
+      orcamento: est.orcamento ? { reservado: est.orcamento.reservado, teto: est.orcamento.teto } : null,
+      unidades: est.unidades.map((u) => ({ card: u.card, estacao: u.estacao, pr: u.pr ?? null, resultado: u.resultado ?? null, motivo: u.motivo ?? null, caso: u.caso ?? null })),
+    }),
+  );
+  return 0;
+}
+
+// ── conduzir ────────────────────────────────────────────────────────────────
+// Semáforo simples, em memória: até `n` ao mesmo tempo. Só para o ship (um por repo); as sessões tomam
+// vaga no semáforo global (`lib/vagas.mjs`).
+class Semaforo {
+  constructor(n) {
+    this.livres = n;
+    this.fila = [];
+  }
+  async adquirir() {
+    if (this.livres > 0) {
+      this.livres--;
+      return;
+    }
+    await new Promise((r) => this.fila.push(r));
+  }
+  liberar() {
+    const prox = this.fila.shift();
+    if (prox) prox();
+    else this.livres++;
+  }
+}
+
+class Condutor {
+  constructor(dir) {
+    this.dir = dir;
+    this.est = carregarEstado(dir);
+    if (!this.est) throw new Error(`sem estado em ${dir}`);
+    this.card = parseCard(this.est.card);
+    this.entrega = readFileSync(join(dir, "entrega.txt"), "utf8").trim();
+    this.ship = new Semaforo(1);
+    this.travas = [];
+    this.projeto = this.lerProjeto();
+    this.passosDir = process.env.ESTEIRA_PASSOS_DIR || PASSOS_PADRAO;
+    this.vagas = null; // nasce em `prepararLimites`, no começo de `conduzir`
+  }
+
+  // Teto de vagas e orçamento (E5). A config efetiva vem do `painel.mjs` da F1 (importado só aqui, para o
+  // `iniciar` e o `estado` não o carregarem); config ilegível não derruba a frente: valem os padrões.
+  async prepararLimites() {
+    let painel = {};
+    try {
+      const { lerConfig } = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "painel.mjs")).href);
+      painel = lerConfig({ cwd: this.est.checkout, card: { dono: this.card.owner, repo: this.card.repo } }).painel || {};
+    } catch (e) {
+      log(`config efetiva ilegível (${e.message}); valem os padrões de teto e orçamento`);
+    }
+    const est = this.est;
+    this.teto = est.paralelo ?? painel.teto_sessoes ?? paraleloDoClaudeMd(est.workspace) ?? TETO_PADRAO;
+    est.orcamento ||= { teto: ORCAMENTO_PADRAO, reservado: 0, motivos: [] };
+    est.orcamento.teto = est.orcamentoPedido ?? painel.orcamento_por_frente?.sessoes ?? ORCAMENTO_PADRAO;
+    this.vagas = criarVagas({ env: process.env, teto: this.teto, esperaMs: VAGA_ESPERA_MS, passoMs: VAGA_PASSO_MS });
+  }
+
+  salvar() {
+    this.est.batimento = agora();
+    salvarEstado(this.dir, this.est);
+  }
+
+  // `## Board` do CLAUDE.md que governa o repo (o do repo, senão o do workspace): `- Project: number `N``.
+  lerProjeto() {
+    for (const base of [this.est.checkout, this.est.workspace]) {
+      const arq = join(base, "CLAUDE.md");
+      if (!existsSync(arq)) continue;
+      const m = /^- Project:\s*number\s*`?(\d+)`?/m.exec(readFileSync(arq, "utf8"));
+      if (m) return Number(m[1]);
+    }
+    return null;
+  }
+
+  // ─ spec ───────────────────────────────────────────────────────────────────
+  // Ordem: --spec do estado, origin/<base> (git ls-tree), checkout, <workspace>/planning.
+  localizarSpec(n) {
+    const { checkout, workspace, base } = this.est;
+    const dePasta = (caminho) => ({ caminho, pasta: basename(dirname(caminho)) });
+    if (this.est.spec && existsSync(this.est.spec)) return { ...dePasta(this.est.spec), planejamento: this.planejamentoDe(this.est.spec) };
+
+    const tree = git(checkout, "ls-tree", "-r", "--name-only", `origin/${base}`, "planning/");
+    if (tree.status === 0) {
+      const rel = tree.stdout.split("\n").find((l) => new RegExp(`^planning/${n}-[^/]+/spec\\.md$`).test(l));
+      if (rel) return { caminho: null, rel, pasta: basename(dirname(rel)), planejamento: "repo" };
+    }
+    const emCheckout = achar(join(checkout, "planning"), n);
+    if (emCheckout) return { ...dePasta(emCheckout), planejamento: "repo" };
+    const emWs = achar(join(workspace, "planning"), n);
+    if (emWs) return { ...dePasta(emWs), planejamento: "workspace" };
+    return null;
+  }
+  planejamentoDe(caminho) {
+    return caminho.startsWith(join(this.est.workspace, "planning") + sep) ? "workspace" : "repo";
+  }
+
+  // ─ unidades ───────────────────────────────────────────────────────────────
+  comentarios(n) {
+    const r = gh("api", `repos/${this.card.repoCompleto}/issues/${n}/comments`, "--paginate");
+    if (r.status !== 0) throw new Error(`gh api comments #${n}: ${(r.stderr || r.stdout).trim()}`);
+    return JSON.parse(r.stdout || "[]");
+  }
+  bloqueado(n) {
+    const q = `{repository(owner:"${this.card.owner}",name:"${this.card.repo}"){issue(number:${n}){projectItems(first:20){nodes{project{number} fieldValueByName(name:"Bloqueado"){... on ProjectV2ItemFieldTextValue{text}}}}}}}`;
+    const r = ghJson("api", "graphql", "-f", `query=${q}`);
+    const nos = r?.data?.repository?.issue?.projectItems?.nodes || [];
+    const doBoard = this.projeto === null ? nos : nos.filter((x) => x?.project?.number === this.projeto);
+    return doBoard.map((x) => x?.fieldValueByName?.text || "").find((t) => t.trim()) || "";
+  }
+
+  // Lê o alvo: o card, se é épico (label `épico`) e quais são as sub-issues, e o pai (fase de um épico).
+  lerContexto() {
+    const n = this.card.n;
+    const r = this.card.repoCompleto;
+    const issue = ghJson("issue", "view", String(n), "--repo", r, "--json", "number,title,state,labels,body");
+    const epico = (issue.labels || []).some((l) => /^[eé]pico$/i.test(l.name));
+    const subs = epico ? ghJson("api", `repos/${r}/issues/${n}/sub_issues`).sort((a, b) => a.number - b.number) : [];
+    let pai = null;
+    if (!epico || subs.length === 0) {
+      const p = gh("api", `repos/${r}/issues/${n}/parent`);
+      if (p.status === 0) pai = JSON.parse(p.stdout).number;
+    }
+    return { epico: epico && subs.length > 0, subs, pai };
+  }
+
+  // Card com label épico e sub-issues → uma unidade por sub-issue aberta, promovida (gm:spec-ref) e sem
+  // Bloqueado; as demais entram como `pulada` com o porquê. Card sem sub-issues → ele mesmo (se é fase
+  // de um épico, com o pai e a fase dele).
+  descobrirUnidades(ctx) {
+    const n = this.card.n;
+    const r = this.card.repoCompleto;
+    const comRef = (card) => this.comentarios(card).find((c) => c.body.includes("<!-- gm:spec-ref -->"))?.body || null;
+    if (!ctx.epico) {
+      if (!ctx.pai) return [{ card: n, pai: null, fase: null, specRef: null }];
+      const irmas = ghJson("api", `repos/${r}/issues/${ctx.pai}/sub_issues`).sort((a, b) => a.number - b.number);
+      const idx = irmas.findIndex((x) => x.number === n);
+      return [{ card: n, pai: ctx.pai, fase: idx >= 0 ? `f${idx + 1}` : null, specRef: comRef(n) }];
+    }
+    return ctx.subs.map((s, i) => {
+      const u = { card: s.number, pai: n, fase: `f${i + 1}`, specRef: null };
+      if (s.state !== "OPEN") return { ...u, pulada: "fechada" };
+      const ref = comRef(s.number);
+      if (!ref) return { ...u, pulada: "não promovida" };
+      const bloq = this.bloqueado(s.number);
+      if (bloq) return { ...u, pulada: `Bloqueado: ${bloq}` };
+      return { ...u, specRef: ref };
+    });
+  }
+
+  // Junta o que foi descoberto ao que já estava no estado (uma rodada anterior): concluida e parada
+  // ficam; pulada é recalculada; o que é novo entra.
+  atualizarUnidades(descobertas) {
+    const porCard = new Map(this.est.unidades.map((u) => [u.card, u]));
+    const lista = [];
+    for (const d of descobertas) {
+      const antiga = porCard.get(d.card);
+      const base = antiga && antiga.resultado !== "pulada" ? antiga : { card: d.card, branch: null, worktree: null, estacao: null, resultado: null, motivo: null, pr: null, sessoes: [] };
+      const u = { ...base, pai: d.pai, fase: d.fase, specRef: d.specRef };
+      // Card fechado ou com Bloqueado depois de concluída/parada não apaga o resultado.
+      if (d.pulada && (u.resultado === "concluida" || u.resultado === "parada")) {
+        // fica como estava
+      } else if (d.pulada) {
+        u.resultado = "pulada";
+        u.motivo = d.pulada;
+        u.estacao = null;
+      } else if (u.resultado === "pulada") {
+        u.resultado = null;
+        u.motivo = null;
+      }
+      lista.push(u);
+    }
+    for (const u of this.est.unidades) if (!lista.some((x) => x.card === u.card)) lista.push(u);
+    this.est.unidades = lista;
+    this.salvar();
+  }
+
+  // ─ trava por unidade ──────────────────────────────────────────────────────
+  gitCommonDir() {
+    const r = gitOk(this.est.checkout, "rev-parse", "--path-format=absolute", "--git-common-dir").trim();
+    return r;
+  }
+  // mkdir atômico em <git-common-dir>/gm-frente/<n>.lock com o caminho da pasta de estado dentro.
+  // Dono com batimento vivo → false (e o motivo); dono morto → toma.
+  tomarTrava(n) {
+    const pai = join(this.gitCommonDir(), "gm-frente");
+    mkdirSync(pai, { recursive: true });
+    const trava = join(pai, `${n}.lock`);
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
+      try {
+        mkdirSync(trava);
+        writeFileSync(join(trava, "dono"), this.dir);
+        this.travas.push(trava);
+        return { ok: true };
+      } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+      }
+      let dono = "";
+      try {
+        dono = readFileSync(join(trava, "dono"), "utf8").trim();
+      } catch {}
+      // Dono ainda não escrito (a janela entre o mkdir e o writeFile): trava recente é de alguém vivo.
+      if (!dono) {
+        let idade = Infinity;
+        try {
+          idade = agora() - statSync(trava).mtimeMs;
+        } catch {}
+        if (idade < BATIMENTO_VIVO_MS) return { ok: false, dono: "(trava sendo tomada)" };
+        rmSync(trava, { recursive: true, force: true });
+        continue;
+      }
+      if (dono === this.dir) {
+        this.travas.push(trava);
+        return { ok: true };
+      }
+      let estDono = null;
+      try {
+        estDono = carregarEstado(dono);
+      } catch {}
+      if (vivo(estDono)) return { ok: false, dono };
+      rmSync(trava, { recursive: true, force: true });
+    }
+    return { ok: false, dono: "(trava que não se solta)" };
+  }
+  soltarTravas() {
+    for (const t of this.travas) rmSync(t, { recursive: true, force: true });
+    this.travas = [];
+  }
+
+  // ─ branch e worktree da unidade ───────────────────────────────────────────
+  branchDaUnidade(u, spec) {
+    if (u.specRef) {
+      const m = /^Branch:\s*`?(\S+?)`?\s*$/m.exec(u.specRef);
+      if (m && /^[\w.\/-]+$/.test(m[1])) return m[1]; // vai para dentro de GraphQL e de git: nada de aspas
+    }
+    const texto = spec?.caminho && existsSync(spec.caminho) ? readFileSync(spec.caminho, "utf8") : spec?.rel ? git(this.est.checkout, "show", `origin/${this.est.base}:${spec.rel}`).stdout : "";
+    // Spec e ref remoto são texto de terceiro, e o nome vai para dentro de GraphQL e de git: só [\w./-].
+    const valida = (b) => (b && /^[\w.\/-]+$/.test(b) ? b : null);
+    const m = /Feature branch:\s*`?((?:feat|fix)\/[^\s`]+)`?/.exec(texto || "");
+    if (m && !u.pai) return valida(m[1]);
+    const rem = git(this.est.checkout, "ls-remote", "--heads", "origin", `feat/${u.card}-*`, `fix/${u.card}-*`);
+    const lista = (rem.stdout || "").split("\n").map((l) => l.split("\t")[1]).filter(Boolean).map((r) => r.replace("refs/heads/", ""));
+    if (lista.length === 1) return valida(lista[0]);
+    return null;
+  }
+  worktreeDe(u, branch) {
+    const slug = branch.replace(new RegExp(`^(feat|fix)/${u.card}-`), "").replace(/\//g, "-");
+    return join(this.est.workspace, `${this.card.repo}-${u.card}-${slug}`);
+  }
+
+  prepararWorktree(u, spec) {
+    const { checkout, base } = this.est;
+    const wt = u.worktree;
+    gitOk(checkout, "fetch", "-q", "origin");
+    git(checkout, "worktree", "prune"); // registrada com a pasta apagada: o `worktree add` recusaria
+    const listada = gitOk(checkout, "worktree", "list", "--porcelain").split("\n").some((l) => l === `worktree ${wt}`);
+    const remota = git(checkout, "rev-parse", "--verify", "-q", `refs/remotes/origin/${u.branch}`).status === 0;
+    const local = git(checkout, "rev-parse", "--verify", "-q", `refs/heads/${u.branch}`).status === 0;
+    if (listada && existsSync(wt)) {
+      if (remota) {
+        const adiante = git(wt, "merge-base", "--is-ancestor", "HEAD", `origin/${u.branch}`).status === 0;
+        const igual = git(wt, "rev-parse", "HEAD").stdout === git(wt, "rev-parse", `origin/${u.branch}`).stdout;
+        if (adiante && !igual) gitOk(wt, "merge", "-q", "--ff-only", `origin/${u.branch}`);
+      }
+    } else if (local) {
+      gitOk(checkout, "worktree", "add", "-q", wt, u.branch);
+    } else if (remota) {
+      gitOk(checkout, "worktree", "add", "-q", "--track", "-b", u.branch, wt, `origin/${u.branch}`);
+    } else {
+      this.criarBranchRemota(u);
+      gitOk(checkout, "fetch", "-q", "origin");
+      if (git(checkout, "rev-parse", "--verify", "-q", `refs/remotes/origin/${u.branch}`).status === 0) {
+        gitOk(checkout, "worktree", "add", "-q", "--track", "-b", u.branch, wt, `origin/${u.branch}`);
+      } else {
+        gitOk(checkout, "worktree", "add", "-q", "-b", u.branch, wt, `origin/${base}`);
+      }
+    }
+    this.copiarSpec(u, spec);
+  }
+
+  // createLinkedBranch a partir de origin/<base> (a mutação do passo `implementar`, `## Guarantee the branch`);
+  // se falhar, quem chama cai em `git worktree add -b`.
+  criarBranchRemota(u) {
+    const { owner, repo } = this.card;
+    const q1 = `{repository(owner:"${owner}",name:"${repo}"){id issue(number:${u.card}){id} ref(qualifiedName:"refs/heads/${this.est.base}"){target{oid}}}}`;
+    const r1 = gh("api", "graphql", "-f", `query=${q1}`);
+    if (r1.status !== 0) return log(`createLinkedBranch: leitura falhou (${r1.stderr.trim()}); sigo com git worktree add -b`);
+    try {
+      const d = JSON.parse(r1.stdout).data.repository;
+      const q2 = `mutation{createLinkedBranch(input:{issueId:"${d.issue.id}",repositoryId:"${d.id}",oid:"${d.ref.target.oid}",name:"${u.branch}"}){linkedBranch{ref{name}}}}`;
+      const r2 = gh("api", "graphql", "-f", `query=${q2}`);
+      if (r2.status !== 0) log(`createLinkedBranch falhou (${r2.stderr.trim()}); sigo com git worktree add -b`);
+    } catch (e) {
+      log(`createLinkedBranch: resposta ilegível (${e.message}); sigo com git worktree add -b`);
+    }
+  }
+
+  // Planning dentro do repo e a spec não está na branch → copia spec.md e sensibilidade.json e commita.
+  copiarSpec(u, spec) {
+    if (!spec || spec.planejamento !== "repo") return;
+    const wt = u.worktree;
+    const destino = join(wt, "planning", spec.pasta);
+    if (existsSync(join(destino, "spec.md"))) return;
+    mkdirSync(destino, { recursive: true });
+    if (spec.caminho) {
+      for (const f of ["spec.md", "sensibilidade.json"]) {
+        const de = join(dirname(spec.caminho), f);
+        if (!existsSync(de)) continue;
+        // copyFileSync segue link: um link plantado em planning/ levaria outro arquivo para a branch e o push.
+        if (lstatSync(de).isSymbolicLink()) throw new Parada(`${de} é um link simbólico; a spec não é copiada para a branch`);
+        copyFileSync(de, join(destino, f));
+      }
+    } else {
+      gitOk(wt, "checkout", `origin/${this.est.base}`, "--", `planning/${spec.pasta}`);
+    }
+    gitOk(wt, "add", "--", `planning/${spec.pasta}`);
+    const pai = u.pai ?? u.card;
+    gitOk(wt, "commit", "-q", "-m", `docs(planning): spec do #${pai}`, "-m", `Card: #${u.card}`);
+  }
+
+  // ─ o laço ─────────────────────────────────────────────────────────────────
+  async conduzir() {
+    // Um condutor por frente: dois `iniciar` ao mesmo tempo, ou um batimento atrasado por um `gh` lento,
+    // não podem pôr dois escritores no mesmo `estado.json`. A trava é de processo (PID e início).
+    const soltarCondutor = tomarTravaDeProcesso(join(this.dir, "condutor.trava"));
+    if (!soltarCondutor) {
+      log(`outro condutor vivo já conduz ${this.dir}; este sai sem tocar no estado`);
+      return;
+    }
+    try {
+      await this.conduzirComTrava();
+    } finally {
+      soltarCondutor();
+    }
+  }
+
+  async conduzirComTrava() {
+    const est = this.est;
+    est.pid = process.pid;
+    est.terminal = false;
+    this.salvar();
+    const bateu = setInterval(() => this.salvar(), BATIMENTO_RENOVA_MS);
+    try {
+      await this.prepararLimites();
+      this.salvar();
+      log(`condutor ${est.card} (pid ${process.pid}, teto ${this.teto}, orçamento ${est.orcamento.reservado}/${est.orcamento.teto})`);
+      gitOk(est.checkout, "fetch", "-q", "origin");
+      let ctx = this.lerContexto();
+      const specN = () => (ctx.epico ? this.card.n : ctx.pai ?? this.card.n);
+      let spec = this.localizarSpec(specN());
+      if (!spec) {
+        // Estação 3: sem spec achada. A sessão do passo `especificar` roda numa worktree destacada à parte.
+        if (!(await this.estacaoSpec())) return;
+        ctx = this.lerContexto();
+        spec = this.localizarSpec(specN());
+        if (!spec) return this.parar(this.unidadeRaiz(), "o passo especificar fechou em PROXIMO mas não deixou planning/<n>-*/spec.md");
+        if (ctx.epico) {
+          const raiz = this.unidadeRaiz();
+          raiz.resultado = "pulada";
+          raiz.motivo = "épico fatiado em fases";
+        }
+      }
+      if (spec.caminho) est.spec = spec.caminho;
+      this.spec = spec;
+      this.atualizarUnidades(this.descobrirUnidades(ctx));
+
+      const ativas = est.unidades.filter((u) => !FINAIS.has(u.resultado));
+      await Promise.all(ativas.map((u) => this.conduzirUnidade(u)));
+    } catch (e) {
+      log(`erro do condutor: ${e.stack || e.message}`);
+      for (const u of est.unidades) if (!FINAIS.has(u.resultado)) this.parar(u, `erro do condutor: ${e.message}`);
+    } finally {
+      clearInterval(bateu);
+      this.fim();
+    }
+  }
+
+  parar(u, motivo, caso = null) {
+    u.resultado = "parada";
+    u.motivo = motivo;
+    u.caso = caso;
+    log(`unidade #${u.card} parou em ${u.estacao || "—"}${caso ? ` (caso ${caso})` : ""}: ${motivo}`);
+    this.salvar();
+  }
+
+  async conduzirUnidade(u) {
+    try {
+      const trava = this.tomarTrava(u.card);
+      if (!trava.ok) {
+        u.resultado = "pulada";
+        u.motivo = `conduzida por ${trava.dono}`;
+        this.salvar();
+        return;
+      }
+      if (!u.branch) {
+        u.branch = this.branchDaUnidade(u, this.spec);
+        if (!u.branch) return this.parar(u, "branch da unidade não declarada");
+        u.worktree = this.worktreeDe(u, u.branch);
+      }
+      this.prepararWorktree(u, this.spec);
+      this.salvar();
+      await this.reconciliarRetomada(u);
+      await this.avaliarUnidade(u);
+    } catch (e) {
+      this.parar(u, e instanceof Parada ? e.message : `erro: ${e.message}`);
+    }
+  }
+
+  // ─ sessão filha ──────────────────────────────────────────────────────────
+  // Molde fixo: nada de freio, trailer nem suíte — isso mora no `## Modo despachado` das skills e no CLAUDE.md.
+  // O passo vai pelo `lib/despacho.mjs` (marcador e arquivo do passo);
+  // este bloco é o contexto do despacho, que vem depois do argumento.
+  montarPrompt({ estacao, arg, u, cwd, branchTxt, spec, task }) {
+    const fase = u.pai ? `, fase do épico #${u.pai}` : "";
+    const linhas = [
+      "Argumento do despacho (gerado pelo condutor; o card é o da primeira linha):",
+      `- Card ${this.card.repoCompleto}#${u.card}${fase}. Spec: ${spec}.`,
+      `- Onde trabalhar: ${cwd}, branch ${branchTxt}, base ${this.est.base}.${task ? ` Task: ${task} — só ela.` : ""}`,
+      "- Outras sessões desta frente correm ao mesmo tempo em worktrees irmãs: não toque nelas nem no checkout principal.",
+      `- Não há humano nesta sessão. ${this.entrega}`,
+    ];
+    return montarPromptDoPasso({
+      passo: PASSO_DA_ESTACAO[estacao],
+      card: `${this.card.repoCompleto}#${u.card}`,
+      fase: u.fase ? u.fase.replace(/^f/, "") : 1,
+      arg,
+      contexto: linhas.join("\n"),
+      passosDir: this.passosDir,
+    });
+  }
+
+  caminhoSpec(u) {
+    if (!this.spec) return "ainda não escrita (esta sessão a escreve)";
+    return this.spec.planejamento === "repo" ? join(u.worktree, "planning", this.spec.pasta, "spec.md") : this.spec.caminho;
+  }
+
+  // Abre uma sessão filha e espera o fim. Devolve {tipo: "PROXIMO"|"PARADA"|"FIM"|"erro", motivo, linha, caso?}.
+  // `via`: "ship" segura também o semáforo do passo entregar (um por repo). Ordem, para a retomada (task 6) ter
+  // o que reconciliar: orçamento gravado → vaga → intenção gravada → spawn → PID gravado e a vaga passa
+  // ao PID da filha (E2), para continuar ocupada se o condutor cair com a filha viva.
+  async sessao(u, { estacao, arg, cwd, branchTxt, task, taskId, via }) {
+    const prefixo = `${u.card}-${estacao}${taskId ? `-t${taskId}` : ""}`;
+    const k = u.sessoes.filter((x) => x.id.startsWith(`${prefixo}-`) && /^\d+$/.test(x.id.slice(prefixo.length + 1))).length + 1;
+    const id = `${prefixo}-${k}`;
+    const { prompt } = this.montarPrompt({ estacao, arg, u, cwd, branchTxt, spec: this.caminhoSpec(u), task });
+    const arqPrompt = join(this.dir, `prompt-${id}.txt`);
+    writeFileSync(arqPrompt, prompt, { mode: 0o600 });
+
+    if (via === "ship") await this.ship.adquirir();
+    let soltar = null;
+    try {
+      const orc = reservarOrcamentoGravando(this.dir, this.est, id);
+      if (!orc.ok) return { tipo: "PARADA", caso: orc.parada.caso, motivo: orc.parada.motivo };
+      try {
+        soltar = await this.vagas.reservar(id);
+      } catch (e) {
+        // Sem vaga, nada foi disparado: a unidade do orçamento volta (E5 conta sessão, não tentativa de vaga).
+        devolverOrcamento(this.est, `${id}: ${e.message}`);
+        this.salvar();
+        throw e;
+      }
+      const arqSaida = join(this.dir, `saida-${id}.json`);
+      const arqErro = join(this.dir, `erro-${id}.txt`);
+      const reg = registrarIntencao(u, { id, estacao, task: taskId ?? null, prompt: arqPrompt, saida: arqSaida, erro: arqErro, agora: agora() });
+      this.salvar();
+      const saida = openSync(arqSaida, "w", 0o600);
+      const erro = openSync(arqErro, "w", 0o600);
+      const filho = spawn("claude", argsClaude({ prompt, addDir: this.dir }), { cwd, detached: true, stdio: ["ignore", saida, erro] });
+      closeSync(saida);
+      closeSync(erro);
+      queda("pid", estacao);
+      if (filho.pid !== undefined) {
+        registrarPid(u, id, filho.pid, inicioDoProcesso(filho.pid));
+        soltar.trocarPid(filho.pid);
+      }
+      this.salvar();
+      log(`#${u.card} abriu ${id} (pid ${filho.pid}, vaga ${soltar.vaga}, passo ${PASSO_DA_ESTACAO[estacao]}): ${arg}`);
+
+      const limiteMs = this.est.limiteMin * 60 * 1000;
+      let estourou = false;
+      let falhou = null;
+      const terminou = new Promise((resolver) => {
+        filho.on("exit", resolver);
+        filho.on("error", (e) => {
+          falhou = e;
+          resolver();
+        });
+      });
+      let segundo = null;
+      const timer = setTimeout(() => {
+        estourou = true;
+        matarGrupo(filho.pid, "SIGTERM");
+        segundo = setTimeout(() => matarGrupo(filho.pid, "SIGKILL"), 30_000);
+      }, limiteMs);
+      await terminou;
+      clearTimeout(timer);
+      if (segundo) clearTimeout(segundo);
+      reg.fim = agora();
+      this.salvar();
+      if (falhou) {
+        // O `claude` não abriu (ENOENT, EACCES): a sessão não existiu, e a unidade do orçamento volta.
+        if (filho.pid === undefined) {
+          devolverOrcamento(this.est, `${id}: claude não abriu (${falhou.code || falhou.message})`);
+          this.salvar();
+        }
+        return { tipo: "erro", motivo: `não consegui abrir o claude (${falhou.code || falhou.message})` };
+      }
+      if (estourou) return { tipo: "erro", motivo: `sessão excedeu ${this.est.limiteMin} min` };
+      return this.julgar(id);
+    } finally {
+      if (soltar) soltar();
+      if (via === "ship") this.ship.liberar();
+    }
+  }
+
+  // Julgamento pela saída, nunca pelo código de saída (uma sessão adotada na retomada não é filha deste condutor).
+  julgar(id) {
+    const arq = join(this.dir, `saida-${id}.json`);
+    return julgarSaida(existsSync(arq) ? readFileSync(arq, "utf8") : null);
+  }
+
+  // Retomada: sessão sem `fim` no estado (task 6). Intenção sem PID (o condutor caiu entre lançar a filha e
+  // gravar o PID): antes de relançar, procura a filha pela saída e pelo prompt gravados; achada, o PID é
+  // gravado e ela é adotada como qualquer viva. Viva: espera (até o limite contado do `inicio`), segurando
+  // uma vaga — a que já tem o PID dela, ou uma nova passada a ela —, sem gastar orçamento (a reserva foi
+  // feita antes do disparo). Terminada, julga pela saída; sem saída, a sessão se perdeu, e a avaliação
+  // segue pelos artefatos (e relança a estação, se for o caso).
+  async adotar(u, filtro = () => true) {
+    for (const s of u.sessoes.filter((x) => !x.fim && filtro(x))) {
+      if (s.pid == null) {
+        if (!existsSync("/proc")) {
+          // Sem /proc não há como achar a filha: relançar abriria uma segunda sessão na mesma worktree.
+          return { tipo: "PARADA", motivo: `${s.id}: o condutor caiu entre lançar a sessão e gravar o PID, e sem /proc não sei se ela segue viva; confira os processos \`claude\` e retome` };
+        }
+        const achada = procurarFilha(s);
+        if (achada) {
+          registrarPid(u, s.id, achada, inicioDoProcesso(achada));
+          this.salvar();
+          log(`#${u.card} ${s.id}: intenção sem PID; a filha está viva (pid ${achada}) e é adotada, não relançada`);
+        } else {
+          log(`#${u.card} ${s.id}: intenção sem PID e nenhuma filha viva com a saída ou o prompt dela`);
+        }
+      }
+      const viva = () => processoVivo(s.pid, s.pidInicio ?? null);
+      const vaga = viva() ? await this.vagaDaAdotada(u, s) : null;
+      const limite = s.inicio + this.est.limiteMin * 60 * 1000;
+      let estourou = false;
+      try {
+        while (viva()) {
+          if (agora() > limite) {
+            estourou = true;
+            matarGrupo(s.pid, "SIGTERM");
+            await dormir(1000);
+            if (viva()) matarGrupo(s.pid, "SIGKILL");
+            break;
+          }
+          await dormir(500);
+        }
+      } finally {
+        if (vaga) vaga();
+      }
+      s.fim = agora();
+      this.salvar();
+      if (estourou) return { tipo: "erro", motivo: `sessão excedeu ${this.est.limiteMin} min` };
+      if (existsSync(join(this.dir, `saida-${s.id}.json`)) && readFileSync(join(this.dir, `saida-${s.id}.json`), "utf8").trim()) return this.julgar(s.id);
+    }
+    return null;
+  }
+
+  // A filha adotada segue ocupando vaga: se nenhuma vaga tem o PID dela (o condutor caiu antes de passá-la),
+  // toma uma e a passa ao PID da filha (E2). Devolve a função que solta, ou null se a vaga dela já existe.
+  async vagaDaAdotada(u, s) {
+    const dir = pastaDeVagas(process.env);
+    const dela = existsSync(dir) && readdirSync(dir).filter((n) => /^\d+$/.test(n)).some((n) => {
+      try {
+        return Number(readFileSync(join(dir, n), "utf8").trim().split(/\s+/)[0]) === s.pid;
+      } catch {
+        return false;
+      }
+    });
+    if (dela) return null;
+    const soltar = await this.vagas.reservar(`${s.id}-adotada`);
+    soltar.trocarPid(s.pid);
+    log(`#${u.card} ${s.id}: filha adotada (pid ${s.pid}) passa a ocupar a vaga ${soltar.vaga}`);
+    return soltar;
+  }
+
+  // ─ retomada (task 6) ───────────────────────────────────────────────────────
+  // Uma vez por unidade, antes da avaliação: registra a classe de cada sessão em aberto (quem decide cada
+  // uma é o `adotar`, na estação dela), os pareceres já gravados para a branch e as branches de task de uma
+  // onda que caiu no meio. Nada aqui apaga worktree suja nem refaz merge.
+  async reconciliarRetomada(u) {
+    this.matarOrfaosDoPainel(u);
+    const abertas = reconciliar({ unidades: [u] }, { pidVivo: processoVivo, temSaida: (s) => temSaida(s) });
+    if (abertas.length > 0) {
+      log(`#${u.card} retomada: ${abertas.map((x) => `${x.sessao.id} ${x.classe}`).join(", ")}`);
+      (this.est.retomadas ||= []).push({ em: agora(), card: u.card, sessoes: abertas.map((x) => ({ id: x.sessao.id, classe: x.classe })) });
+      this.salvar();
+    }
+    await this.reconciliarPareceres(u);
+    this.reconciliarTasks(u);
+  }
+
+  // Pareceres já gravados em `<git-common-dir>/esteira/pareceres/` cujo `head_revisado` está na branch da
+  // unidade: ficam no estado (`u.rodadas`), para a reta final (task 7) não rodar de novo o painel de um head
+  // que já tem rodada. Rodada ilegível é ignorada aqui (o portão é quem julga parecer).
+  async reconciliarPareceres(u) {
+    let painel;
+    try {
+      painel = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "painel.mjs")).href);
+    } catch {
+      return;
+    }
+    let base;
+    try {
+      base = painel.pastaDePareceres(u.worktree);
+    } catch {
+      return;
+    }
+    if (!existsSync(base)) return;
+    const head = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+    const rodadas = [];
+    for (const rodada of readdirSync(base).sort()) {
+      let pareceres;
+      try {
+        pareceres = painel.lerRodada(join(base, rodada));
+      } catch {
+        continue;
+      }
+      const revisado = pareceres.map((p) => p.head_revisado).find(Boolean);
+      if (!revisado || git(u.worktree, "merge-base", "--is-ancestor", revisado, "HEAD").status !== 0) continue;
+      rodadas.push({
+        rodada, etapa: pareceres[0]?.etapa ?? null, head: revisado, atual: revisado === head,
+        papeis: Object.fromEntries(pareceres.map((p) => [p.papel, p.estado])),
+      });
+    }
+    const antes = JSON.stringify(u.rodadas || []);
+    u.rodadas = rodadas;
+    if (JSON.stringify(rodadas) !== antes) {
+      log(`#${u.card} retomada: ${rodadas.length} rodada(s) de parecer já gravada(s) na branch${rodadas.some((r) => r.atual) ? ", uma no head atual" : ""}`);
+      this.salvar();
+    }
+  }
+
+  // Branches `<branch>-t<id>` de uma onda paralela que o condutor deixou no meio:
+  //  - já integrada (o ✅ da task está no HEAD da unidade e a branch é ancestral dele): não reabre nem
+  //    remerge; worktree limpa sai (`worktree remove` sem `--force`, `branch -d`), suja fica e é listada;
+  //  - ✅ na ponta da branch dela e ainda não juntada: junta agora, como a onda faria;
+  //  - o resto (task em andamento): fica para a onda retomar.
+  // Depois, push e checkbox das juntadas (o condutor pode ter caído antes deles; os dois são idempotentes).
+  reconciliarTasks(u) {
+    const dirTasks = this.pastaTasks(u);
+    const tasks = existsSync(dirTasks) ? lerPasta(dirTasks) : [];
+    if (tasks.length === 0) return;
+    const prefixo = `${u.branch}-t`;
+    const branches = git(this.est.checkout, "for-each-ref", "--format=%(refname:short)", `refs/heads/${prefixo}*`).stdout.split("\n").filter(Boolean);
+    if (branches.length === 0 && !(u.worktreesSujas || []).length) return;
+    git(this.est.checkout, "worktree", "prune");
+    const plano = validarOndas(tasks);
+    const juntadas = [];
+    const sujas = [];
+    for (const branch of branches) {
+      const id = branch.slice(prefixo.length);
+      const t = tasks.find((x) => x.id === id);
+      if (!t) continue;
+      // Sessão da task ainda em aberto (viva, ou intenção sem PID): quem resolve é o `adotar`, na onda.
+      if (u.sessoes.some((x) => x.task === id && !x.fim && (x.pid == null || processoVivo(x.pid, x.pidInicio ?? null)))) continue;
+      const cwd = `${u.worktree}-t${id}`;
+      const integrada = this.taskFechada(u, t.arquivo) && git(u.worktree, "merge-base", "--is-ancestor", branch, "HEAD").status === 0;
+      if (!integrada) {
+        if (!this.taskFechada(u, t.arquivo, branch)) continue;
+        const k = plano.ok ? plano.ondas.findIndex((o) => o.includes(id)) + 1 : 0;
+        const erro = this.juntarTask(u, t, branch, k);
+        if (erro) {
+          log(`#${u.card} retomada: ${erro}; a task ${id} fica para a onda`);
+          continue;
+        }
+        log(`#${u.card} retomada: task ${id} estava ✅ na ${branch} e foi juntada agora`);
+      } else {
+        log(`#${u.card} retomada: task ${id} já integrada na ${u.branch}; não reabro nem remerjo`);
+      }
+      juntadas.push(t);
+      const suja = this.limparWorktreeDeTask(u, cwd, branch);
+      if (suja) sujas.push(suja);
+    }
+    u.worktreesSujas = [...new Set([...(u.worktreesSujas || []).filter((w) => existsSync(w)), ...sujas])];
+    this.salvar();
+    const erroPush = this.depoisDaOnda(u, juntadas);
+    if (erroPush) log(`#${u.card} retomada: ${erroPush}`);
+  }
+
+  // Junta a branch da task na da unidade (--no-ff). Devolve null, ou o motivo (o merge foi abortado).
+  juntarTask(u, t, branch, k) {
+    const m = git(u.worktree, "merge", "--no-ff", "--no-edit", "-m", `merge: task ${t.id} da onda ${k}`, "-m", `Card: #${u.card}`, branch);
+    if (m.status === 0) return null;
+    const arquivos = git(u.worktree, "diff", "--name-only", "--diff-filter=U").stdout.trim().split("\n").filter(Boolean).join(", ");
+    git(u.worktree, "merge", "--abort");
+    return `conflito ao juntar a task ${t.id}: ${arquivos || (m.stderr || m.stdout).trim().split("\n")[0]}`;
+  }
+
+  // Worktree de task já juntada: limpa sai pelo caminho que o `## Modo despachado` autoriza (`git worktree
+  // remove` sem `--force`, `git branch -d`); suja é preservada e listada. Devolve o caminho se ficou suja.
+  limparWorktreeDeTask(u, cwd, branch) {
+    if (existsSync(cwd)) {
+      const status = git(cwd, "status", "--porcelain");
+      if (status.status === 0 && status.stdout.trim() !== "") {
+        log(`#${u.card} worktree ${cwd} está suja (${status.stdout.trim().split("\n").length} arquivo(s)); preservada, não apago`);
+        return cwd;
+      }
+      const rm = git(this.est.checkout, "worktree", "remove", cwd);
+      if (rm.status !== 0) {
+        log(`worktree ${cwd} não saiu (${rm.stderr.trim()}); fica`);
+        return null;
+      }
+    }
+    git(u.worktree, "branch", "-d", branch);
+    return null;
+  }
+
+  // PROXIMO segue; PARADA e erro param a unidade, a não ser que a PR já esteja mergeada (o passo entregar --merge
+  // fecha em PARADA depois do merge, e o `entregar --merge` em FIM: aí a unidade está concluída). FIM sem PR
+  // mergeada segue a avaliação, que decide pelos artefatos (as guardas de cada estação limitam o laço).
+  tratar(u, res) {
+    if (res.tipo === "PROXIMO") return false;
+    const pr = this.buscarPr(u);
+    if (pr?.state === "MERGED") {
+      this.concluir(u, pr);
+      return true;
+    }
+    if (res.tipo === "FIM") return false;
+    this.parar(u, res.motivo, res.caso ?? null);
+    return true;
+  }
+  concluir(u, pr) {
+    u.pr = pr.number;
+    u.estacao = "concluida";
+    u.resultado = "concluida";
+    u.motivo = null;
+    u.caso = null;
+    log(`unidade #${u.card} concluída (PR #${pr.number} mergeada)`);
+    this.salvar();
+    this.resumirFinal(u, pr);
+  }
+
+  buscarPr(u) {
+    const lista = ghJson("pr", "list", "--repo", this.card.repoCompleto, "--head", u.branch, "--state", "all", "--json", "number,state,url,mergedAt") || [];
+    const pr = lista.find((p) => p.state === "MERGED") || lista.find((p) => p.state === "OPEN") || null;
+    if (pr) u.pr = pr.number;
+    return pr;
+  }
+
+  // Espera de CI: quem espera é o condutor, nunca uma sessão filha.
+  async esperarCi(u, pr) {
+    const passo = Number(process.env.GM_FRENTE_CI_POLL_MS) || 60_000;
+    const teto = Number(process.env.GM_FRENTE_CI_MAX_MS) || 60 * 60_000;
+    const inicio = agora();
+    for (;;) {
+      const r = gh("pr", "checks", String(pr.number), "--repo", this.card.repoCompleto, "--json", "bucket");
+      let buckets = null;
+      try {
+        buckets = JSON.parse(r.stdout).map((b) => b.bucket);
+      } catch {}
+      if (buckets === null) {
+        log(`#${u.card} sem leitura dos checks da PR #${pr.number} (${(r.stderr || "").trim().slice(0, 80)}); abro o --merge mesmo assim`);
+        return;
+      }
+      if (!buckets.includes("pending")) return;
+      if (agora() - inicio > teto) {
+        log(`#${u.card} CI ainda pendente depois de ${Math.round(teto / 60000)} min; abro o --merge mesmo assim`);
+        return;
+      }
+      u.estacao = "espera-ci";
+      this.salvar();
+      await dormir(passo);
+    }
+  }
+
+  // ─ tasks da unidade ───────────────────────────────────────────────────────
+  pastaTasks(u) {
+    const base = this.spec.planejamento === "repo" ? join(u.worktree, "planning", this.spec.pasta) : dirname(this.spec.caminho);
+    const candidatas = u.fase ? [join(base, "tasks", u.fase), join(base, "tasks")] : [join(base, "tasks")];
+    const tem = (d) => existsSync(d) && readdirSync(d).some((n) => /^\d+[a-z]*-.*\.md$/.test(n));
+    return candidatas.find(tem) || candidatas[0];
+  }
+  argTask(u, arquivo) {
+    return this.spec.planejamento === "repo" ? relative(u.worktree, arquivo).split(sep).join("/") : arquivo;
+  }
+  pastaDePlanning() {
+    return this.spec.pasta;
+  }
+
+  // ─ a avaliação ────────────────────────────────────────────────────────────
+  // Estações, de cima para baixo a cada volta; a primeira que casa vale. Retomar é avaliar de novo.
+  async avaliarUnidade(u) {
+    const pasta = this.pastaDePlanning();
+    const guardas = { plan: 0, ship: 0, merge: 0, qa: 0, painel: 0 };
+    const sessaoDe = (estacao, arg, extra = {}) =>
+      this.sessao(u, { estacao, arg, cwd: u.worktree, branchTxt: u.branch, ...extra });
+    for (;;) {
+      // Sessões de task são adotadas por task, dentro da onda; as demais, aqui. A de QA, à parte: fechada sem
+      // PARADA, ela vale para o head em que foi aberta (`u.qaPendente`) e não roda de novo.
+      const qaAdotada = await this.adotar(u, (x) => x.estacao === "qa");
+      if (qaAdotada) {
+        if (qaAdotada.tipo === "PARADA" || qaAdotada.tipo === "erro") return this.parar(u, `qa: ${qaAdotada.motivo}`, qaAdotada.caso ?? null);
+        if (u.qaPendente) u.qa = { head: u.qaPendente, linha: qaAdotada.linha ?? null, em: agora() };
+        this.salvar();
+      }
+      const adotada = await this.adotar(u, (x) => x.estacao !== "implement" && x.estacao !== "qa");
+      if (adotada && this.tratar(u, adotada)) return;
+
+      // 1 e 2: a PR da branch
+      const pr = this.buscarPr(u);
+      if (pr?.state === "MERGED") return this.concluir(u, pr);
+      if (pr?.state === "OPEN") {
+        if (++guardas.merge > 3) return this.parar(u, `a PR #${pr.number} não foi mergeada depois de 3 passadas do passo entregar --merge`);
+        await this.resumirEntrega(u, pr);
+        await this.esperarCi(u, pr);
+        const rodada = await this.prepararEntrega(u, pasta, guardas);
+        if (!rodada) return;
+        u.estacao = "ship-merge";
+        this.salvar();
+        const res = await sessaoDe("ship-merge", `${pasta} --card ${u.card} --merge${argRodada(rodada)}`, { via: "ship" });
+        if (this.tratar(u, res)) return;
+        continue;
+      }
+
+      // 4: spec e nenhuma task na worktree
+      const dirTasks = this.pastaTasks(u);
+      let tasks = existsSync(dirTasks) ? lerPasta(dirTasks) : [];
+      if (tasks.length === 0) {
+        if (++guardas.plan > 1) return this.parar(u, "o passo planejar fechou em PROXIMO mas não escreveu nenhuma task");
+        u.estacao = "plan-tasks";
+        this.salvar();
+        const res = await sessaoDe("plan-tasks", `${pasta} --card ${u.card}`);
+        if (this.tratar(u, res)) return;
+        this.commitarTasks(u, dirTasks);
+        continue;
+      }
+
+      // 5: tasks com ❌ → as ondas
+      const plano = validarOndas(tasks);
+      if (!plano.ok) return this.parar(u, `plano de tasks inválido: ${plano.erros.join("; ")}`);
+      const pendente = (id) => tasks.find((t) => t.id === id)?.status === "pendente";
+      const onda = plano.ondas.find((o) => o.some(pendente));
+      if (onda) {
+        u.estacao = "implement";
+        this.salvar();
+        const ids = onda.filter(pendente);
+        if (await this.executarOnda(u, pasta, tasks, ids, plano.ondas.indexOf(onda) + 1)) return;
+        continue;
+      }
+
+      // 6: tudo ✅, sem PR → QA, painel `codigo` e `entregar`
+      this.resumir(u, "implement", "tasks", [`Tasks fechadas e juntadas na \`${u.branch}\`: ${tasks.map((t) => t.id).join(", ")}.`]);
+      if (++guardas.ship > 1) return this.parar(u, "o passo entregar fechou em PROXIMO mas não há PR aberta da branch");
+      const rodada = await this.prepararEntrega(u, pasta, guardas);
+      if (!rodada) return;
+      u.estacao = "ship";
+      this.salvar();
+      const res = await sessaoDe("ship", `${pasta} --card ${u.card}${argRodada(rodada)}`, { via: "ship" });
+      if (this.tratar(u, res)) return;
+    }
+  }
+
+  // ─ reta final (task 7) ─────────────────────────────────────────────────────
+  // QA (se o repo tem) e painel `codigo` no head da worktree. Devolve a rodada do head, ou null quando a
+  // unidade parou (o motivo já foi gravado).
+  async prepararEntrega(u, pasta, guardas) {
+    const head = () => git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+    const config = await this.configDoRepo(u);
+    if (config.qa?.superficie) {
+      const h = head();
+      if (u.qa?.head !== h) {
+        if (++guardas.qa > VOLTAS_QA) return this.parar(u, `o passo qa não fechou o head em ${VOLTAS_QA} voltas`), null;
+        u.estacao = "qa";
+        u.qaPendente = h;
+        this.salvar();
+        const desde = u.sessoes.length;
+        const res = await this.sessao(u, { estacao: "qa", arg: `${pasta} --card ${u.card}`, cwd: u.worktree, branchTxt: u.branch });
+        if (res.tipo === "PARADA" || res.tipo === "erro") return this.parar(u, `qa: ${res.motivo}`, res.caso ?? null), null;
+        u.qa = { head: h, linha: res.linha ?? null, em: agora() };
+        this.salvar();
+        this.resumir(u, "qa", h.slice(0, 12), [`QA no head \`${h.slice(0, 12)}\`: ${res.linha || res.tipo}.`, ...this.decididas(u, desde)]);
+      }
+    }
+    const h = head();
+    // Rodada válida do head: todos os papéis `ok` (um `falhou` nunca vale como sem achados). Vale também a
+    // rodada que a retomada achou em disco (`reconciliarPareceres`).
+    const pronta = (u.rodadas || []).find((r) => r.etapa === "codigo" && r.head === h && Object.values(r.papeis || {}).length > 0 && Object.values(r.papeis).every((e) => e === "ok"));
+    if (pronta) return pronta.rodada;
+    if (!(config.painel?.por_etapa?.codigo || []).length) return SEM_PAINEL;
+    if (++guardas.painel > VOLTAS_PAINEL) return this.parar(u, `o painel codigo não fechou uma rodada válida em ${VOLTAS_PAINEL} voltas`), null;
+    u.estacao = "painel";
+    this.salvar();
+    const r = await this.rodarPainel(u, h);
+    if (r.parada) return this.parar(u, r.parada.motivo, r.parada.caso ?? null), null;
+    (u.rodadas ||= []).push(r.registro);
+    this.salvar();
+    const s = r.saida;
+    const papeis = s.pareceres.map((p) => `${p.papel} ${p.estado}${p.estado === "ok" ? `, ${p.achados} achado(s)` : ` (${p.motivo})`}`);
+    const divergencias = s.divergencias.length
+      ? s.divergencias.map((d) => `\`${d.achado_id}\`: a favor ${d.papeis_a_favor.join(", ")}, contra ${d.papeis_contra.join(", ")}`)
+      : ["nenhuma"];
+    this.resumir(u, "painel", s.rodada, [
+      `Painel \`codigo\`, rodada \`${s.rodada}\`, head \`${h.slice(0, 12)}\`: ${papeis.join("; ")}.`,
+      `Divergências: ${divergencias.join("; ")}.`,
+    ]);
+    if (!s.ok) return this.prepararEntrega(u, pasta, guardas); // papel falhou: "falhou" nunca vale como sem achados
+    return s.rodada;
+  }
+
+  // Config efetiva do repo (`painel`, `qa`, `autores`), lida da worktree da unidade. Ilegível → padrões do
+  // painel (por_etapa do preset) sem QA, como em `prepararLimites`.
+  async configDoRepo(u) {
+    try {
+      const { lerConfig } = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "painel.mjs")).href);
+      return lerConfig({ cwd: u.worktree, card: { dono: this.card.owner, repo: this.card.repo } });
+    } catch (e) {
+      log(`#${u.card} config efetiva ilegível (${e.message}); painel com o preset, sem QA`);
+      return { painel: { por_etapa: { codigo: ["revisor", "arquiteto", "seguranca?"] } }, qa: { superficie: null }, autores: [] };
+    }
+  }
+
+  // O painel da F1, no próprio processo (E4): cada papel reserva uma unidade do orçamento (gravada antes do
+  // disparo) e uma vaga do semáforo global; estouro do orçamento → PARADA caso=d.
+  async rodarPainel(u, head) {
+    const painel = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "painel.mjs")).href);
+    let estouro = null;
+    let ativos = 0;
+    const reservar = async (p) => {
+      const papel = typeof p === "string" ? p : p?.id ?? String(p);
+      const motivo = `${u.card}-painel-${papel}`;
+      const orc = reservarOrcamentoGravando(this.dir, this.est, motivo);
+      if (!orc.ok) {
+        estouro ||= orc.parada;
+        throw new Parada(orc.parada.motivo);
+      }
+      let soltar;
+      try {
+        soltar = await this.vagas.reservar(motivo);
+      } catch (e) {
+        devolverOrcamento(this.est, `${motivo}: ${e.message}`);
+        this.salvar();
+        throw e;
+      }
+      ativos++;
+      const liberar = () => {
+        ativos--;
+        soltar();
+      };
+      liberar.vaga = soltar.vaga;
+      return liberar;
+    };
+    try {
+      const { saida } = await painel.executarPainel({
+        etapa: "codigo",
+        cardTexto: `${this.card.repoCompleto}#${u.card}`,
+        artefato: this.caminhoSpec(u),
+        range: `origin/${this.est.base}..HEAD`,
+        cwd: u.worktree,
+        env: { ...process.env, [MARCA_PAINEL]: this.marcaPainel(u) },
+        reservar,
+      });
+      // O fallback GPT→Claude é uma sessão a mais, aberta por dentro do painel (E5): conta depois de feita.
+      for (const p of saida.pareceres) {
+        if (p.executor_pedido === "gpt" && p.executor === "claude") registrarGasto(this.est, `${u.card}-painel-${p.papel}-fallback`);
+      }
+      this.salvar();
+      log(`#${u.card} painel codigo: rodada ${saida.rodada} (${saida.ok ? "ok" : "com papel falho"})`);
+      const registro = {
+        rodada: saida.rodada, etapa: "codigo", head, atual: true, ok: saida.ok,
+        papeis: Object.fromEntries(saida.pareceres.map((p) => [p.papel, p.estado])),
+      };
+      return { saida, registro };
+    } catch (e) {
+      // Um papel falhou ao reservar: os irmãos que já tinham vaga seguem rodando. Espera-os soltar, para
+      // a unidade não parar com sessões soltas gastando cota.
+      while (ativos > 0) await dormir(200);
+      if (estouro) return { parada: estouro };
+      return { parada: { motivo: `painel codigo: ${e.message}`, caso: null } };
+    }
+  }
+
+  marcaPainel(u) {
+    return `${this.dir}#${u.card}`;
+  }
+
+  // Retomada: sessões de papel que um condutor caído deixou (as filhas do painel têm grupo próprio e não
+  // morrem com ele). A saída delas ia por pipe ao condutor morto, e ninguém a lê: são encerradas, e o
+  // painel roda de novo no head. Só onde há /proc (como `procurarFilha`).
+  matarOrfaosDoPainel(u) {
+    if (!existsSync("/proc")) return;
+    const marca = `\0${MARCA_PAINEL}=${this.marcaPainel(u)}\0`;
+    let nomes = [];
+    try {
+      nomes = readdirSync("/proc");
+    } catch {
+      return;
+    }
+    for (const nome of nomes) {
+      if (!/^\d+$/.test(nome) || Number(nome) === process.pid) continue;
+      try {
+        if (`\0${readFileSync(`/proc/${nome}/environ`, "utf8")}\0`.includes(marca)) {
+          log(`#${u.card} retomada: sessão de papel do painel órfã (pid ${nome}) encerrada`);
+          matarGrupo(Number(nome), "SIGTERM");
+        }
+      } catch {
+        /* processo de outro usuário ou que já saiu */
+      }
+    }
+  }
+
+  // Linhas finais das sessões abertas desde `desde` (o que a esteira decidiu sem o humano nesta etapa).
+  decididas(u, desde) {
+    const linhas = [];
+    for (const s of u.sessoes.slice(desde)) {
+      const r = s.fim ? this.julgar(s.id) : null;
+      if (r?.linha) linhas.push(`\`${s.id}\`: ${r.linha}`);
+    }
+    return linhas.length ? ["Decidido sem o humano:", ...linhas.map((l) => `- ${l}`)] : [];
+  }
+
+  // Um comentário por etapa no card da unidade (R10). A chave fica no estado e o marcador no comentário:
+  // antes de escrever, o card é relido, para que uma queda entre escrever e gravar não duplique.
+  resumir(u, etapa, chave, linhas, alvo = u.card) {
+    const id = `${etapa}:${chave}`;
+    u.resumos ||= [];
+    if (u.resumos.includes(id)) return;
+    const marcador = `<!-- gm:resumo card=${u.card} etapa=${etapa} chave=${chave} -->`;
+    let existentes = [];
+    try {
+      existentes = this.comentarios(alvo);
+    } catch (e) {
+      log(`#${u.card} resumo ${id}: não li os comentários de #${alvo} (${e.message}); não escrevo para não duplicar`);
+      return;
+    }
+    if (!existentes.some((c) => typeof c.body === "string" && c.body.includes(marcador))) {
+      const o = this.est.orcamento;
+      const corpo = [
+        marcador,
+        `**[esteira] #${u.card} — etapa ${etapa}**`,
+        "",
+        ...linhas.map(saneado),
+        "",
+        `Custo até aqui: ${o?.reservado ?? 0} de ${o?.teto ?? "?"} sessões do orçamento da frente.`,
+        "",
+      ].join("\n");
+      const arq = join(this.dir, `resumo-${u.card}-${etapa}-${String(chave).replace(/[^\w.-]/g, "_")}.md`);
+      writeFileSync(arq, corpo);
+      const r = gh("api", "-X", "POST", `repos/${this.card.repoCompleto}/issues/${alvo}/comments`, "-F", `body=@${arq}`);
+      if (r.status !== 0) {
+        log(`#${u.card} resumo ${id}: não consegui comentar em #${alvo} (${(r.stderr || "").trim().split("\n")[0]})`);
+        return;
+      }
+      log(`#${u.card} resumo ${id} em #${alvo}`);
+    }
+    u.resumos.push(id);
+    this.salvar();
+  }
+
+  // O que foi refutado na rodada, e por quê: o tratamento `gm:g4 rodada=<r>` da PR, só de autor permitido.
+  async refutados(u, prNumero, rodada) {
+    if (!rodada) return [];
+    try {
+      const { lerTratamento, autoresPermitidos } = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "lib", "tratamento.mjs")).href);
+      const config = await this.configDoRepo(u);
+      const { linhas } = lerTratamento({ comentarios: this.comentarios(prNumero), rodada, autores: autoresPermitidos(config.autores, this.card.owner) });
+      return [...linhas].filter(([, t]) => /^refutado\s*:/i.test(t)).map(([id, t]) => `- \`${id}\`: ${t}`);
+    } catch (e) {
+      log(`#${u.card} não li o tratamento da PR #${prNumero}: ${e.message}`);
+      return [];
+    }
+  }
+
+  // Etapa entregar: a PR abriu (uma vez por PR).
+  async resumirEntrega(u, pr) {
+    if ((u.resumos || []).includes(`entregar:pr-${pr.number}`)) return;
+    const ultima = (u.rodadas || []).filter((r) => r.etapa === "codigo").at(-1)?.rodada ?? null;
+    const ship = [...u.sessoes].reverse().find((s) => s.estacao === "ship" && s.fim);
+    const linha = ship ? this.julgar(ship.id).linha : null;
+    const refut = await this.refutados(u, pr.number, ultima);
+    this.resumir(u, "entregar", `pr-${pr.number}`, [
+      `PR #${pr.number} aberta${ultima ? ` depois da rodada \`${ultima}\`` : ""}.${linha ? ` \`${linha}\`` : ""}`,
+      refut.length ? "Refutado, e por quê:" : "Refutado: nada.",
+      ...refut,
+    ]);
+  }
+
+  // Resumo final, na PR (R10): etapas, rodadas, o que foi refutado e o custo total.
+  resumirFinal(u, pr) {
+    const rodadas = (u.rodadas || []).filter((r) => r.etapa === "codigo").map((r) => `\`${r.rodada}\``);
+    this.resumir(u, "final", `pr-${pr.number}`, [
+      `Unidade #${u.card} concluída com a PR #${pr.number} mergeada.`,
+      `Etapas resumidas no card: ${(u.resumos || []).map((x) => x.split(":")[0]).filter((x, i, a) => a.indexOf(x) === i).join(", ") || "nenhuma"}.`,
+      `Rodadas do painel \`codigo\`: ${rodadas.join(", ") || "nenhuma"}.`,
+      `Sessões desta unidade: ${u.sessoes.length}.`,
+    ], pr.number);
+  }
+
+  // Uma task numa worktree: adota a sessão que ficou de uma rodada anterior, não reabre task que a branch já
+  // traz ✅, senão abre a sessão. Devolve {tipo, motivo}.
+  async rodarTask(u, pasta, t, { cwd, branch }) {
+    const arquivoNaWt = this.spec.planejamento === "repo" ? join(cwd, relative(u.worktree, t.arquivo)) : t.arquivo;
+    const adotada = await this.adotar(u, (x) => x.task === t.id);
+    if (adotada) return adotada;
+    if (this.taskFechada(u, t.arquivo, branch === u.branch ? "HEAD" : branch)) {
+      return { tipo: "PROXIMO", motivo: "já fechada na branch" };
+    }
+    const arquivo = this.argTask({ worktree: cwd }, arquivoNaWt);
+    return this.sessao(u, {
+      estacao: "implement", arg: `${pasta} --card ${u.card} --branch ${branch} --task ${arquivo}`,
+      cwd, branchTxt: branch, task: arquivo, taskId: t.id,
+    });
+  }
+
+  // A onda: uma task roda na worktree da unidade; duas ou mais, cada uma na sua worktree e branch local
+  // (<branch>-t<id>), todas ao mesmo tempo, e depois são juntadas na ordem do número. Devolve true quando a unidade parou.
+  async executarOnda(u, pasta, tasks, ids, k) {
+    const alvos = ids.map((id) => tasks.find((x) => x.id === id));
+    const juntadas = [];
+    let motivoParada = null;
+    let casoParada = null;
+
+    if (alvos.length === 1) {
+      const t = alvos[0];
+      const res = await this.rodarTask(u, pasta, t, { cwd: u.worktree, branch: u.branch });
+      if (res.tipo !== "PROXIMO") {
+        motivoParada = res.motivo;
+        casoParada = res.caso ?? null;
+      }
+      else if (!this.taskFechada(u, t.arquivo)) motivoParada = `a task ${t.id} fechou em PROXIMO mas não está ✅ no último commit da branch`;
+      else juntadas.push(t);
+    } else {
+      const pasta_t = (t) => ({ branch: `${u.branch}-t${t.id}`, cwd: `${u.worktree}-t${t.id}` });
+      git(this.est.checkout, "worktree", "prune");
+      for (const t of alvos) {
+        const { branch, cwd } = pasta_t(t);
+        const listada = gitOk(this.est.checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${cwd}`);
+        if (listada && existsSync(cwd)) continue;
+        const existe = git(this.est.checkout, "rev-parse", "--verify", "-q", `refs/heads/${branch}`).status === 0;
+        if (existe) gitOk(this.est.checkout, "worktree", "add", "-q", cwd, branch);
+        else gitOk(this.est.checkout, "worktree", "add", "-q", "-b", branch, cwd, u.branch);
+      }
+      const resultados = await Promise.all(alvos.map((t) => this.rodarTask(u, pasta, t, pasta_t(t))));
+      for (let i = 0; i < alvos.length; i++) {
+        const t = alvos[i];
+        const { branch, cwd } = pasta_t(t);
+        const res = resultados[i];
+        if (res.tipo !== "PROXIMO") {
+          if (!motivoParada) casoParada = res.caso ?? null;
+          motivoParada ||= res.motivo;
+          continue;
+        }
+        if (!this.taskFechada(u, t.arquivo, branch)) {
+          motivoParada ||= `a task ${t.id} fechou em PROXIMO mas não está ✅ no último commit da branch dela`;
+          continue;
+        }
+        const conflito = this.juntarTask(u, t, branch, k);
+        if (conflito) {
+          motivoParada = conflito;
+          break;
+        }
+        juntadas.push(t);
+        queda("merge");
+        const suja = this.limparWorktreeDeTask(u, cwd, branch);
+        if (suja) {
+          u.worktreesSujas = [...new Set([...(u.worktreesSujas || []), suja])];
+          this.salvar();
+        }
+      }
+    }
+
+    const erroPush = this.depoisDaOnda(u, juntadas);
+    if (motivoParada || erroPush) {
+      this.parar(u, motivoParada || erroPush, motivoParada ? casoParada : null);
+      return true;
+    }
+    return false;
+  }
+
+  // Depois da onda: push da branch da unidade e o checkbox de cada task juntada, uma por vez, relendo o
+  // comentário antes de cada edição. O modo task não empurra nem marca: é o condutor.
+  depoisDaOnda(u, juntadas) {
+    if (juntadas.length === 0) return null;
+    const p = git(u.worktree, "push", "-q", "origin", u.branch);
+    if (p.status !== 0) return `git push da ${u.branch} falhou: ${(p.stderr || p.stdout).trim().split("\n")[0]}`;
+    for (const t of juntadas) this.marcarCheckbox(u, t.id);
+    return null;
+  }
+  marcarCheckbox(u, id) {
+    // Repo público: qualquer um comenta um marcador `gm:tasks`; só vale o de quem tem escrita no repo.
+    const c = this.comentarios(u.card).find((x) => x.body.includes("<!-- gm:tasks -->") && AUTORES_DE_ESCRITA.has(x.author_association));
+    if (!c) return log(`#${u.card}: sem comentário gm:tasks para marcar a task ${id}`);
+    const corpo = c.body.replace(new RegExp(`^- \\[ \\] ${id} `, "m"), `- [x] ${id} `);
+    if (corpo === c.body) return;
+    const arq = join(this.dir, `gm-tasks-${u.card}.md`);
+    writeFileSync(arq, corpo);
+    const r = gh("api", "-X", "PATCH", `repos/${this.card.repoCompleto}/issues/comments/${c.id}`, "-F", `body=@${arq}`);
+    if (r.status !== 0) log(`#${u.card}: não consegui marcar a task ${id} (${(r.stderr || "").trim()})`);
+  }
+
+  // O ✅ tem de estar no último commit (é o que a junção e a retomada conferem).
+  // Planning no workspace: o arquivo da task não está no git, e o ✅ é lido do disco.
+  taskFechada(u, arquivoAbs, ref = "HEAD", cwd = u.worktree) {
+    if (this.spec.planejamento !== "repo") return existsSync(arquivoAbs) && readFileSync(arquivoAbs, "utf8").startsWith("✅");
+    const rel = relative(cwd, arquivoAbs).split(sep).join("/");
+    const r = git(cwd, "show", `${ref}:${rel}`);
+    return r.status === 0 && r.stdout.startsWith("✅");
+  }
+
+  commitarTasks(u, dirTasks) {
+    if (this.spec.planejamento !== "repo" || !existsSync(dirTasks)) return;
+    const rel = relative(u.worktree, dirTasks);
+    gitOk(u.worktree, "add", "--", rel);
+    if (git(u.worktree, "diff", "--cached", "--quiet", "--", rel).status === 0) return;
+    gitOk(u.worktree, "commit", "-q", "-m", `docs(planning): tasks do #${u.card}`, "-m", `Card: #${u.card}`);
+  }
+
+  // ─ estação 3: spec ─────────────────────────────────────────────────────────
+  unidadeRaiz() {
+    let r = this.est.unidades.find((x) => x.card === this.card.n);
+    if (!r) {
+      r = { card: this.card.n, pai: null, fase: null, specRef: null, branch: null, worktree: null, estacao: "spec", resultado: null, motivo: null, pr: null, sessoes: [] };
+      this.est.unidades.push(r);
+    }
+    return r;
+  }
+
+  // O passo `especificar` (`#<n>`) numa worktree destacada em origin/<base>; depois a pasta planning/<n>-*/ sai de lá
+  // para <pasta de estado>/spec/ e a worktree é removida, limpa. Devolve false quando a frente para.
+  async estacaoSpec() {
+    const { checkout, base, workspace } = this.est;
+    const raiz = this.unidadeRaiz();
+    raiz.estacao = "spec";
+    this.salvar();
+    const wt = join(workspace, `${this.card.repo}-${this.card.n}-spec`);
+    gitOk(checkout, "fetch", "-q", "origin");
+    git(checkout, "worktree", "prune");
+    const listada = gitOk(checkout, "worktree", "list", "--porcelain").split("\n").some((l) => l === `worktree ${wt}`);
+    if (listada && existsSync(wt)) gitOk(wt, "checkout", "-q", "--detach", `origin/${base}`);
+    else gitOk(checkout, "worktree", "add", "-q", "--detach", wt, `origin/${base}`);
+
+    const adotada = await this.adotar(raiz);
+    const res = adotada || (await this.sessao(raiz, { estacao: "spec", arg: `#${this.card.n}`, cwd: wt, branchTxt: `origin/${base} (destacada)` }));
+    if (res.tipo !== "PROXIMO") {
+      this.parar(raiz, res.motivo, res.caso ?? null);
+      return false;
+    }
+    // Planning fora do repo (o passo especificar escreveu em <workspace>/planning/): a worktree não tem planning/,
+    // e quem acha a spec depois é o localizarSpec.
+    const pasta = (existsSync(join(wt, "planning")) ? readdirSync(join(wt, "planning")) : []).sort().find((n) => n.startsWith(`${this.card.n}-`) && existsSync(join(wt, "planning", n, "spec.md")));
+    if (pasta) {
+      mkdirSync(join(this.dir, "spec"), { recursive: true });
+      const destino = join(this.dir, "spec", pasta);
+      const origem = join(wt, "planning", pasta);
+      rmSync(destino, { recursive: true, force: true });
+      // Copiar, e não mover: num repo que guarda a spec, o passo especificar pode ter commitado a pasta numa
+      // branch do card. Mover apagaria arquivo rastreado, a worktree ficaria suja, o `remove` recusaria
+      // e a branch ficaria presa nela (#74, validação do #79). Só a pasta que o git não rastreia sai daqui.
+      cpSync(origem, destino, { recursive: true });
+      if (git(wt, "ls-files", "--", join("planning", pasta)).stdout.trim() === "") rmSync(origem, { recursive: true, force: true });
+      this.est.spec = join(destino, "spec.md");
+      this.salvar();
+    }
+    // O passo especificar pode ter deixado a worktree numa branch (a do card, onde commitou a spec). Destacar no
+    // mesmo commit não mexe em arquivo e solta a branch, para a worktree da unidade poder usá-la.
+    if (git(wt, "symbolic-ref", "-q", "HEAD").status === 0) {
+      const d = git(wt, "checkout", "-q", "--detach");
+      if (d.status !== 0) log(`worktree ${wt} não destacou (${d.stderr.trim()}); a branch pode seguir presa nela`);
+    }
+    const r = git(checkout, "worktree", "remove", wt);
+    if (r.status !== 0) log(`worktree ${wt} não saiu (${r.stderr.trim()}); fica`);
+    return true;
+  }
+
+  fim() {
+    const est = this.est;
+    const todas = est.unidades.every((u) => FINAIS.has(u.resultado));
+    this.soltarTravas();
+    if (todas) {
+      est.terminal = true;
+      est.fim = agora();
+    }
+    this.salvar();
+    const resumo = est.unidades.map((u) => `#${u.card} ${u.resultado || u.estacao}${u.motivo ? ` (${u.motivo})` : ""}`).join("; ");
+    log(`fim${todas ? "" : " (há unidades sem decisão)"}: ${resumo}`);
+  }
+}
+
+// A sessão deixou saída (o JSON do `claude -p`, não vazio)?
+function temSaida(s) {
+  try {
+    return Boolean(s.saida) && readFileSync(s.saida, "utf8").trim() !== "";
+  } catch {
+    return false;
+  }
+}
+
+// Procura a filha de uma intenção sem PID: o processo cujo stdout é o arquivo de saída gravado, ou cuja
+// linha de comando traz o prompt gravado (`-p <prompt>`). Só onde há `/proc` (Linux); sem ele, null, e a
+// sessão vale como perdida.
+function procurarFilha(s) {
+  if (!existsSync("/proc")) return null;
+  let saida = null;
+  try {
+    saida = s.saida ? realpathSync(s.saida) : null;
+  } catch {}
+  let prompt = null;
+  try {
+    prompt = s.prompt ? readFileSync(s.prompt, "utf8") : null;
+  } catch {}
+  if (!saida && !prompt) return null;
+  let nomes = [];
+  try {
+    nomes = readdirSync("/proc");
+  } catch {
+    return null;
+  }
+  for (const nome of nomes) {
+    if (!/^\d+$/.test(nome) || Number(nome) === process.pid) continue;
+    try {
+      if (saida && readlinkSync(`/proc/${nome}/fd/1`) === saida) return Number(nome);
+    } catch {}
+    try {
+      if (prompt && readFileSync(`/proc/${nome}/cmdline`, "utf8").includes(`-p\0${prompt}\0`)) return Number(nome);
+    } catch {}
+  }
+  return null;
+}
+
+function matarGrupo(pid, sinal) {
+  try {
+    process.kill(-pid, sinal);
+  } catch {
+    try {
+      process.kill(pid, sinal);
+    } catch {}
+  }
+}
+
+// Acha planning/<n>-*/spec.md dentro de uma pasta planning.
+function achar(planning, n) {
+  if (!existsSync(planning)) return null;
+  for (const nome of readdirSync(planning).sort()) {
+    if (new RegExp(`^${n}-`).test(nome) && existsSync(join(planning, nome, "spec.md"))) return join(planning, nome, "spec.md");
+  }
+  return null;
+}
+
+// ── main ────────────────────────────────────────────────────────────────────
+export async function principal(argv) {
+  const [cmd, ...resto] = argv;
+  const o = lerOpcoes(resto);
+  if (cmd === "iniciar") return iniciar(o);
+  if (cmd === "estado") return estadoCmd(o);
+  if (cmd === "conduzir") {
+    if (!o.dir || o.dir === true) return erroArg("falta --dir");
+    let c;
+    try {
+      c = new Condutor(o.dir);
+    } catch (e) {
+      return erroArg(e.message);
+    }
+    await c.conduzir();
+    return 0;
+  }
+  return erroArg("uso: condutor.mjs iniciar|conduzir|estado …");
+}
+
+// Só roda como comando; importado (pelos testes) não. realpath dos dois lados.
+const ehScript = () => {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(ESTE_ARQUIVO);
+  } catch {
+    return false;
+  }
+};
+if (process.argv[1] && ehScript()) {
+  principal(process.argv.slice(2)).then((c) => process.exit(c));
+}

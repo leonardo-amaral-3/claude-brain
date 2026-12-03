@@ -1,0 +1,17 @@
+{
+  "name": "brain",
+  "version": "0.1.0",
+  "description": "Memória e contexto do produto inteiro para o Claude Code: hooks de briefing, contexto por prompt e diário, mais as skills diario, mapear e defuddle. O servidor MCP vem do pacote brain-for-work (brain install-mcp).",
+  "license": "MIT",
+  "author": {
+    "name": "Leonardo Amaral",
+    "url": "https://github.com/leonardo-amaral-3"
+  },
+  "repository": "https://github.com/leonardo-amaral-3/claude-brain",
+  "keywords": [
+    "memory",
+    "context",
+    "mcp",
+    "search"
+  ]
+}
