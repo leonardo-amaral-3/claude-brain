@@ -529,9 +529,12 @@ console.log("\ncasa temporária do qa.mjs");
       git(r5.dir, "mv", "original.txt", "x");
       git(r5.dir, "reset", "-q");
       git(r5.dir, "add", "-N", "x");
+      // O qa.mjs lê o status com a config do repo: a detecção de renomeação vai ligada nele, para o caso existir.
+      git(r5.dir, "config", "status.renames", "true");
       const st = git(r5.dir, "status", "--porcelain=v1", "-z").stdout;
+      afirmar(st.startsWith(" R"), `o git mostra a renomeação só na worktree como " R" (senão o caso abaixo não exercita nada): ${JSON.stringify(st)}`);
       q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }]);
-      afirmar(!st.startsWith(" R") || (q.status === 3 && /alterações não commitadas \(original\.txt -> x\)/.test(q.saida?.parada?.motivo ?? "")), `renomeação na worktree: o motivo cita origem e destino, sem caminho cortado (${JSON.stringify(st)} → ${q.saida?.parada?.motivo})`);
+      afirmar((q.status === 3 && /alterações não commitadas \(original\.txt -> x\)/.test(q.saida?.parada?.motivo ?? "")), `renomeação na worktree: o motivo cita origem e destino, sem caminho cortado (${JSON.stringify(st)} → ${q.saida?.parada?.motivo})`);
       git(r5.dir, "reset", "-q");
       rmSync(join(r5.dir, "x"), { force: true });
       git(r5.dir, "checkout", "--", ".");
