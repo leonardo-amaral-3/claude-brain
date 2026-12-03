@@ -60,10 +60,12 @@ front). The worst case is **12 dispatched fronts** per front the human launched 
 own budget, competing for slots **with no priority** over the human's front: while dispatched fronts
 run, the human's may move slower. The file `<CLAUDE_HOME>/esteira/sem-despacho` turns dispatching off
 for every front on the machine at the next scan, killing nothing (findings stay in 📥 Triagem with the
-reason `desligado`); deleting it turns it back on. A dispatched front runs as usual up to an open PR
-with green CI and stops there with `caso=c`, without opening the merge: its merge on `dev` is the
-human's, because everything a session publishes comes out as OWNER and no author filter tells a card
-a human read from one an induced session created. Each finding is handled once (restarting the
+reason `desligado`); deleting it turns it back on. A dispatched front follows the same merge rule as
+any front: it merges on `dev` when `merge-dev.mjs` returns `pode: true` and stops with `caso=c` when it
+refuses (sensitive spec, a check, G4). The accepted risk is that everything a session publishes comes
+out as OWNER, and no author filter tells a card a human read from one an induced session created; the
+brakes are the two ceilings, `sem-despacho` and the sensitive spec, which `merge-dev.mjs` refuses.
+Each finding is handled once (restarting the
 conductor neither relaunches nor re-comments), and a failure handling it goes to the log and never
 stops the origin front. `condutor.mjs estado` shows the front's `cadeia` and its `achados`, each with
 `card`, `resultado`, `caso`, `cadeia` and the dispatched front's `orcamento`.

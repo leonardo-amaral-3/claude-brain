@@ -1591,8 +1591,9 @@ console.log("G4 da F4a: um condutor por frente, gm:tasks só de quem escreve, pa
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Achado vira frente (#161): flags do iniciar, campos do estado e a frente despachada que não mergeia (R3b).
-console.log("achado vira frente (#161): flags, estado com cadeia e achados, frente despachada não mergeia");
+// Achado vira frente (#161): flags do iniciar, campos do estado e a frente despachada, que mergeia pela regra de
+// sempre (Emenda 1: sem trava por cadeia; quem recusa é o merge-dev.mjs do passo entregar).
+console.log("achado vira frente (#161): flags, estado com cadeia e achados, frente despachada chega ao --merge");
 {
   const mu = mundoSolo();
   for (const [flag, valor] of [["--cadeia", "-1"], ["--teto-cadeia", "x"], ["--teto-achados", "-2"], ["--origem", "lixo"]]) {
@@ -1634,7 +1635,8 @@ console.log("achado vira frente (#161): flags, estado com cadeia e achados, fren
   );
 }
 {
-  // Critério 5: frente despachada (cadeia 1) com a PR aberta e o CI verde para com caso=c, sem abrir o --merge.
+  // Critério 5 (Emenda 1): frente despachada (cadeia 1) com a PR aberta e o CI verde abre o entregar --merge como
+  // qualquer frente, e a PR mergeada conclui a unidade.
   const mu = mundoSolo({ prs: [{ number: 101, state: "OPEN" }] });
   escreverJson(join(mu.falso, "checks", "101.json"), [{ bucket: "pass" }]);
   const r = mu.iniciar(["--cadeia", "1", "--origem", `${OWNER}/${REPO}#4`]);
@@ -1642,27 +1644,19 @@ console.log("achado vira frente (#161): flags, estado com cadeia e achados, fren
   const est = await esperarCondutor(mu, 5);
   const u = unidade(est, 5);
   afirmar(est.cadeia === 1 && est.origem === `${OWNER}/${REPO}#4` && est.tetoCadeia === 2 && est.tetoAchados === 3 && igual(est.achados, {}), "o estado grava cadeia, origem, os tetos padrão e achados vazio");
-  afirmar(u.resultado === "parada" && u.caso === "c" && /PR #101 está pronta e o CI passou/.test(u.motivo) && /merge na dev espera o humano/.test(u.motivo), `a unidade para com caso=c citando a PR (${u.caso}: ${u.motivo})`);
-  afirmar(!mu.sessoes().some((x) => x.estacao === "ship-merge"), "nenhuma sessão ship-merge");
-  afirmar(mu.comentarios(5).some((c) => c.body.includes("<!-- gm:parada caso=c -->") && c.body.includes("PR #101")), "comentário no card com <!-- gm:parada caso=c -->");
-  // Retomar com --reabrir não muda: a regra é da cadeia.
-  const r2 = mu.iniciar(["--reabrir"]);
-  afirmar(r2.status === 0, "retomada com --reabrir");
-  const est2 = await esperarCondutor(mu, 5);
-  afirmar(est2.cadeia === 1 && unidade(est2, 5).caso === "c" && !mu.sessoes().some((x) => x.estacao === "ship-merge"), "a cadeia atravessa o reinício e a unidade para de novo, sem --merge");
-  afirmar(mu.comentarios(5).filter((c) => c.body.includes("<!-- gm:parada caso=c -->")).length === 1, "o comentário da parada não se repete");
+  afirmar(u.resultado === "concluida" && igual(intervalos(mu).map((x) => x.estacao), ["qa", "ship-merge"]), `cadeia 1: abre o qa e o entregar --merge como qualquer frente, e conclui (${u.resultado}: ${intervalos(mu).map((x) => x.estacao).join(", ")})`);
+  afirmar(!mu.comentarios(5).some((c) => c.body.includes("<!-- gm:parada caso=c -->")), "nenhuma parada caso=c no card");
 }
-
 {
-  // R3b com o CI vermelho: para igual, sem --merge, e nunca diz que o CI passou.
-  const mu = mundoSolo({ prs: [{ number: 101, state: "OPEN" }] });
-  escreverJson(join(mu.falso, "checks", "101.json"), [{ bucket: "pass" }, { bucket: "fail" }]);
+  // Critério 5 (Emenda 1): quando o merge-dev.mjs recusa, o entregar --merge fecha em PARADA caso=c e a frente
+  // despachada para com esse caso, como qualquer outra.
+  const mu = mundoSolo({ prs: [{ number: 101, state: "OPEN" }], claude: { comportamento: { "ship-merge:5": { acao: "parada", caso: "c", motivo: "merge-dev.mjs recusou: spec sensível" } } } });
+  escreverJson(join(mu.falso, "checks", "101.json"), [{ bucket: "pass" }]);
   const r = mu.iniciar(["--cadeia", "1", "--origem", `${OWNER}/${REPO}#4`]);
   afirmar(r.status === 0, `a frente despachada nasce (${r.stderr.trim()})`);
   const u = unidade(await esperarCondutor(mu, 5), 5);
-  afirmar(u.resultado === "parada" && u.caso === "c" && /CI falhou/.test(u.motivo) && !/CI passou/.test(u.motivo), `CI vermelho: caso=c dizendo que o CI falhou (${u.motivo})`);
-  afirmar(!mu.sessoes().some((x) => x.estacao === "ship-merge"), "CI vermelho: nenhuma sessão ship-merge");
-  afirmar(mu.comentarios(5).some((c) => c.body.includes("<!-- gm:parada caso=c -->") && c.body.includes("CI falhou") && !c.body.includes("CI passou")), "CI vermelho: o comentário diz que o CI falhou");
+  afirmar(u.resultado === "parada" && u.caso === "c" && /merge-dev\.mjs recusou/.test(u.motivo), `merge-dev recusa: a unidade para com caso=c e o motivo da sessão (${u.caso}: ${u.motivo})`);
+  afirmar(mu.sessoes().filter((x) => x.estacao === "ship-merge").length >= 1, "a recusa veio do entregar --merge, e não do condutor");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

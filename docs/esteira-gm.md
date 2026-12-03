@@ -180,10 +180,11 @@ frente lançada pelo humano (3 + 9), cada uma com o seu orçamento, disputando a
 prioridade** sobre a frente do humano: enquanto houver despachadas, a do humano pode andar mais
 devagar. O arquivo `<CLAUDE_HOME>/esteira/sem-despacho` desliga o despacho em todas as frentes da
 máquina na varredura seguinte, sem matar nada (os achados ficam em 📥 Triagem com o motivo
-`desligado`); apagá-lo religa. Uma frente despachada anda igual até a PR aberta com CI verde e para
-ali, com `caso=c`, sem abrir o merge: o merge na `dev` dela é do humano, porque tudo o que a sessão
-publica sai como OWNER e nenhum filtro de autor separa um card lido por um humano de um criado por
-uma sessão induzida. Cada achado é tratado uma vez (retomar o condutor não relança nem recomenta), e
+`desligado`); apagá-lo religa. Uma frente despachada segue a mesma regra de merge das outras: mergeia
+na `dev` quando o `merge-dev.mjs` devolve `pode: true` e para com `caso=c` quando ele recusa (spec
+sensível, check, G4). O risco aceito é que tudo o que a sessão publica sai como OWNER, e nenhum filtro
+de autor separa um card lido por um humano de um criado por uma sessão induzida; os freios são os dois
+tetos, o `sem-despacho` e a spec sensível, que o `merge-dev.mjs` recusa. Cada achado é tratado uma vez (retomar o condutor não relança nem recomenta), e
 falha ao tratá-lo vai ao log e nunca para a frente de origem. `condutor.mjs estado` mostra a `cadeia`
 da frente e os `achados`, cada um com `card`, `resultado`, `caso`, `cadeia` e o `orcamento` da
 despachada.

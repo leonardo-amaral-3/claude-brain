@@ -43,8 +43,9 @@
 // conduzido, desligado, fechado, autor sem escrita, fora do board, S1 (`caso=a`), teto da cadeia (padrão 2) ou
 // de achados por frente (padrão 3, os dois `caso=d`). Cada achado é tratado uma vez (`achados` no estado e o
 // marcador `gm:achado-frente` no card de origem); falha vai ao log e ao estado e nunca para a frente. O
-// arquivo `<CLAUDE_HOME>/esteira/sem-despacho` desliga o despacho em todas as frentes da máquina. Frente com
-// `cadeia >= 1` não mergeia sozinha: com a PR aberta e o CI verde, para com `caso=c` antes do `--merge`.
+// arquivo `<CLAUDE_HOME>/esteira/sem-despacho` desliga o despacho em todas as frentes da máquina. A frente
+// despachada mergeia na dev pela mesma regra das outras (o `merge-dev.mjs`); os freios são os dois tetos, o
+// `sem-despacho` e a spec sensível, que o `merge-dev.mjs` recusa.
 import { spawn, spawnSync } from "node:child_process";
 import {
   closeSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync,
@@ -1157,7 +1158,7 @@ class Condutor {
 
   // Espera de CI: quem espera é o condutor, nunca uma sessão filha. Devolve o estado em que parou de esperar:
   // "verde", "vermelho" (algum check fail/cancel), "sem-ci" (nenhum check no repo), "ilegivel" ou "pendente"
-  // (estourou o teto). O caminho normal segue igual em todos; a parada R3b diz ao humano qual foi.
+  // (estourou o teto). O caminho segue igual em todos.
   async esperarCi(u, pr) {
     const passo = Number(process.env.GM_FRENTE_CI_POLL_MS) || 60_000;
     const teto = Number(process.env.GM_FRENTE_CI_MAX_MS) || 60 * 60_000;
@@ -1222,25 +1223,9 @@ class Condutor {
       if (pr?.state === "OPEN") {
         if (++guardas.merge > 3) return this.parar(u, `a PR #${pr.number} não foi mergeada depois de 3 passadas do passo entregar --merge`);
         await this.resumirEntrega(u, pr);
-        const ci = await this.esperarCi(u, pr);
-        // R3b (#161): frente despachada por achado não mergeia sozinha; o merge na dev é onde um humano lê. A
-        // parada diz o estado real do CI: só "verde" é «pronta e o CI passou».
-        const k = this.est.cadeia ?? 0;
-        if (k >= 1) {
-          const comoCi = {
-            verde: "está pronta e o CI passou",
-            "sem-ci": "está pronta (o repo não reporta CI)",
-            vermelho: "está aberta, mas o CI falhou",
-            ilegivel: "está aberta, mas não consegui ler o CI",
-            pendente: "está aberta, mas o CI ainda estava pendente no fim da espera",
-          }[ci] || "está aberta";
-          const quem = ci === "verde" || ci === "sem-ci" ? "o merge na dev espera o humano" : "a correção e o merge na dev esperam o humano";
-          this.resumir(u, "merge", `pr-${pr.number}`, [
-            "<!-- gm:parada caso=c -->",
-            `Frente despachada por achado (cadeia ${k}): a PR #${pr.number} ${comoCi}; ${quem}.`,
-          ]);
-          return this.parar(u, `frente despachada por achado (cadeia ${k}): a PR #${pr.number} ${comoCi}; ${quem}`, "c");
-        }
+        // Emenda 1 do #161: a frente despachada por achado segue a mesma regra das outras; quem decide o merge
+        // na dev é o `merge-dev.mjs` do passo entregar (para com caso=c quando ele recusa).
+        await this.esperarCi(u, pr);
         const rodada = await this.prepararEntrega(u, pasta, guardas);
         if (!rodada) return;
         u.estacao = "ship-merge";

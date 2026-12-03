@@ -114,10 +114,10 @@ independent.
     each with its `caso`. For each front, read `condutor.mjs estado` and list its `achados` too: each
     finding's card, result and chain, with the budget of every dispatched front (`orcamento`:
     reserved of ceiling) and the sum of those budgets. What waits for the human includes the findings
-    stopped at `teto-cadeia` or `teto-achados` (`caso=d`), the S1 ones (`caso=a`), every dispatched
-    front stopped with its PR ready before the merge on `dev` (`caso=c`: the merge of a front
-    dispatched by a finding is the human's), and the `outro-repo` ones, with no `caso`, as «achado em
-    outro repo: lançar a frente de lá à mão».
+    stopped at `teto-cadeia` or `teto-achados` (`caso=d`), the S1 ones (`caso=a`), and the
+    `outro-repo` ones, with no `caso`, as «achado em outro repo: lançar a frente de lá à mão». A
+    dispatched front merges on `dev` by the same rule as any front (`merge-dev.mjs` returns
+    `pode: true`); it waits for the human only when that refuses (`caso=c`), like any other.
 
 ## Como perguntar e como aprovar
 
