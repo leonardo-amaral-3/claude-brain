@@ -164,6 +164,17 @@ function ghJson(...args) {
   return JSON.parse(r.stdout || "null");
 }
 
+// Só a varredura de achados (#161): como `gh`, com prazo, para o batimento nunca passar de BATIMENTO_VIVO_MS.
+function ghV(...args) {
+  return spawnSync("gh", args, { encoding: "utf8", timeout: GH_VARREDURA_MS });
+}
+function ghVJson(...args) {
+  const r = ghV(...args);
+  if (r.error) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${r.error.code || r.error.message}`);
+  if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${(r.stderr || r.stdout).trim()}`);
+  return JSON.parse(r.stdout || "null");
+}
+
 // Um inteiro >= 1 vindo da CLI, ou null quando a opção não veio; `false` quando veio inválida.
 function inteiroOpcional(v) {
   if (v === undefined) return null;
@@ -376,6 +387,32 @@ class Semaforo {
     else this.livres++;
   }
 }
+
+// Achado vira frente (#161): o caso de cada resultado que para algo, e onde o card do achado também ganha comentário.
+const CASO_DO_ACHADO = Object.freeze({ s1: "a", "teto-cadeia": "d", "teto-achados": "d" });
+const COMENTA_NO_ACHADO = new Set(["autor", "outro-board", "s1", "desligado", "teto-cadeia", "teto-achados"]);
+// O `## Board` de um CLAUDE.md, do cabeçalho até o próximo `## `; sem a seção, null.
+function secaoBoard(texto) {
+  const i = texto.search(/^## Board[ \t]*$/m);
+  if (i < 0) return null;
+  const resto = texto.slice(texto.indexOf("\n", i) + 1 || texto.length);
+  const j = resto.search(/^## /m);
+  return j < 0 ? resto : resto.slice(0, j);
+}
+// O resultado de um `gm:achado-frente card=<chave> ` já comentado por autor com escrita (R5), ou null.
+function resultadoRegistrado(comentarios, chave) {
+  const re = new RegExp(`<!-- gm:achado-frente card=${chave.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} resultado=([a-z0-9-]+) -->`);
+  for (const c of comentarios) {
+    const m = re.exec(c.body);
+    if (m) return m[1];
+  }
+  return null;
+}
+// `#<m>` para card do repo da frente; o de outro repo vai entre crases, para não virar referência cruzada lá.
+const chaveCurta = (chave, repo) => {
+  const c = parseCard(chave);
+  return c && c.repoCompleto === repo ? `#${c.n}` : `\`${chave}\``;
+};
 
 class Condutor {
   constructor(dir) {
@@ -1649,8 +1686,221 @@ class Condutor {
   }
 
   // ─ achado vira frente (#161) ────────────────────────────────────────────────
-  // Síncrona de propósito (invariante): duas varreduras nunca se intercalam neste processo de uma thread só.
-  varrerAchados(cards) {}
+  // `## Board` de origin/<base>:CLAUDE.md (as sessões não mudam o que conta como "no board" nem para onde o card
+  // vai); sem a seção lá, o do workspace. Devolve as coordenadas que a varredura usa; ausente → null.
+  lerBoard() {
+    const { checkout, workspace, base } = this.est;
+    const textos = [];
+    const r = git(checkout, "show", `origin/${base}:CLAUDE.md`);
+    if (r.status === 0) textos.push(r.stdout);
+    if (existsSync(join(workspace, "CLAUDE.md"))) textos.push(readFileSync(join(workspace, "CLAUDE.md"), "utf8"));
+    const secao = textos.map(secaoBoard).find((x) => x !== null) ?? "";
+    const pega = (re) => re.exec(secao)?.[1] ?? null;
+    const projeto = pega(/^- Project:\s*number\s*`?(\d+)`?/m);
+    return {
+      projeto: projeto === null ? null : Number(projeto),
+      projectId: pega(/project-id\s*`(PVT_\w+)`/),
+      statusField: pega(/\*\*Status\*\*\s*field\s*`(\w+)`/),
+      opcaoEspecificacao: pega(/Especifica[çc][ãa]o=`(\w+)`/),
+    };
+  }
+
+  // Varre os anúncios `gm:achado` dos `cards` (números do repo da frente) e trata cada achado novo pela ordem de
+  // R3: despacha (`iniciar` de uma frente própria) ou registra o motivo. Síncrona de propósito (invariante: duas
+  // varreduras nunca se intercalam neste processo de uma thread só); `this.salvar()` antes de cada chamada externa
+  // renova o batimento, e cada uma tem prazo de GH_VARREDURA_MS. Nada aqui para a unidade nem a frente (R6).
+  varrerAchados(cards) {
+    try {
+      const est = this.est;
+      est.achados ||= {};
+      const R = this.card.repoCompleto;
+      const k = est.cadeia ?? 0;
+
+      // 1. Anúncios, só de autor com escrita; os comentários válidos de cada card de origem ficam para o passo 3.
+      const validos = new Map();
+      const anuncios = [];
+      const vistos = new Set();
+      for (const o of cards) {
+        let lista;
+        try {
+          this.salvar();
+          lista = ghVJson("api", `repos/${R}/issues/${o}/comments`, "--paginate");
+        } catch (e) {
+          log(`#${o} achados: não li os comentários (${e.message}); fica para a próxima varredura`);
+          continue;
+        }
+        const deEscrita = (Array.isArray(lista) ? lista : []).filter((c) => AUTORES_DE_ESCRITA.has(c?.author_association) && typeof c.body === "string");
+        validos.set(o, deEscrita);
+        for (const c of deEscrita) {
+          for (const m of c.body.matchAll(MARCA_ACHADO)) {
+            const repo = `${m[1]}/${m[2]}`;
+            const chave = `${repo.toLowerCase() === R.toLowerCase() ? R : repo}#${Number(m[3])}`;
+            if (vistos.has(chave)) continue;
+            vistos.add(chave);
+            anuncios.push({ chave, o });
+          }
+        }
+      }
+
+      // 3 e 4. Cada achado novo: já registrado no card de origem → só o estado (R5); senão decide pela ordem de R3.
+      // Todos são decididos antes dos comentários, que saem juntos, um por card de origem.
+      const decididos = [];
+      let board = null;
+      const lerBoard = () => (board ??= this.lerBoard());
+      const despachadas = () => Object.values(est.achados).filter((a) => a.resultado === "despachada").length + decididos.filter((d) => d.resultado === "despachada").length;
+      for (const { chave, o } of anuncios) {
+        const ja = est.achados[chave];
+        if (ja && ja.resultado !== "erro") continue;
+        const marcado = resultadoRegistrado(validos.get(o) || [], chave);
+        if (marcado) {
+          est.achados[chave] = { origem: o, resultado: marcado, caso: CASO_DO_ACHADO[marcado] ?? null, cadeia: k + 1, motivo: "já registrado no card de origem", em: agora() };
+          this.salvar();
+          log(`#${o}: achado ${chave} já registrado no card de origem (${marcado}); só gravo o estado`);
+          continue;
+        }
+        let d;
+        try {
+          d = this.decidirAchado(chave, o, k, lerBoard, despachadas);
+        } catch (e) {
+          d = { resultado: "erro", caso: null, motivo: e.message };
+        }
+        log(`#${o}: achado ${chave} → ${d.resultado}${d.resultado === "erro" ? ` (${d.motivo}); tento de novo na próxima varredura` : ""}`);
+        decididos.push({ chave, o, ...d });
+      }
+      if (!decididos.length) return;
+
+      // 5. Comentários: no card do achado (só do repo da frente e só nos resultados que pedem), depois um por card
+      // de origem com as linhas de todos os achados dele.
+      for (const d of decididos) {
+        const alvo = parseCard(d.chave);
+        if (!COMENTA_NO_ACHADO.has(d.resultado) || alvo.repoCompleto !== R) continue;
+        const linhas = [marcaFrente(d.chave, d.resultado)];
+        if (d.caso) linhas.push(`<!-- gm:parada caso=${d.caso} -->`);
+        linhas.push(`${d.motivo[0].toUpperCase()}${d.motivo.slice(1)}.`, "", `Achado da frente #${d.o} (cadeia ${k + 1}).`);
+        this.comentarAchado(alvo.n, linhas, `${alvo.n}-${d.resultado}`);
+      }
+      const registrados = new Set();
+      for (const o of [...new Set(decididos.map((d) => d.o))]) {
+        const dele = decididos.filter((d) => d.o === o && d.resultado !== "erro");
+        if (!dele.length) continue;
+        const linhas = [`**[esteira] #${o} — achados desta frente**`];
+        for (const d of dele) linhas.push("", `${marcaFrente(d.chave, d.resultado)} Achado ${chaveCurta(d.chave, R)}: ${d.motivo}`);
+        if (this.comentarAchado(o, linhas, `origem-${o}-${agora()}`)) for (const d of dele) registrados.add(d.chave);
+      }
+
+      // 6. O estado, depois do comentário no card de origem (a queda entre os dois cai no passo 3 ou no `origem`
+      // do estado da frente despachada). Comentário que falhou: nada gravado, a próxima varredura refaz.
+      for (const d of decididos) {
+        if (d.resultado !== "erro" && !registrados.has(d.chave)) continue;
+        est.achados[d.chave] = { origem: d.o, resultado: d.resultado, caso: d.caso ?? null, cadeia: k + 1, motivo: d.motivo, em: agora() };
+      }
+      this.salvar();
+    } catch (e) {
+      log(`achados: a varredura falhou (${e.stack || e.message}); a frente segue`);
+    }
+  }
+
+  // A ordem de R3 para um achado; a primeira que casa vale. Despachável → despacha. Erro de gh, de parse ou do
+  // `iniciar` sobe para quem chamou, que grava `erro`.
+  decidirAchado(chave, o, k, lerBoard, despachadas) {
+    const est = this.est;
+    const R = this.card.repoCompleto;
+    const c = parseCard(chave);
+    const tetoCadeia = est.tetoCadeia ?? TETO_CADEIA_PADRAO;
+    const tetoAchados = est.tetoAchados ?? TETO_ACHADOS_PADRAO;
+    const res = (resultado, motivo, caso = null) => ({ resultado, motivo, caso });
+    if (c.repoCompleto !== R) return res("outro-repo", "card de outro repo: esta frente não o despacha nem escreve lá");
+    const pasta = pastaDeEstado(c);
+    if (existsSync(join(pasta, "estado.json"))) {
+      let dela = null;
+      try {
+        dela = carregarEstado(pasta);
+      } catch (e) {
+        log(`#${o}: estado da frente de ${chave} ilegível (${e.message}); conta como já conduzido`);
+      }
+      if (dela?.origem !== `${R}#${o}`) return res("ja-conduzido", "já tem frente própria");
+      // Queda entre o `iniciar` e o registro: o despacho já aconteceu; não relança e conta no teto.
+      return res("despachada", `frente própria despachada (cadeia ${k + 1} de ${tetoCadeia}, despacho ${despachadas() + 1} de ${tetoAchados}): #${c.n}`);
+    }
+    if (existsSync(semDespacho())) return res("desligado", "despacho desligado nesta máquina (esteira/sem-despacho): fica em Triagem");
+    this.salvar();
+    const issue = ghVJson("api", `repos/${R}/issues/${c.n}`);
+    if (issue?.state !== "open") return res("fechado", "card já fechado");
+    if (!AUTORES_DE_ESCRITA.has(issue?.author_association)) return res("autor", "card aberto por autor sem escrita no repo: é dado, não frente");
+    const b = lerBoard();
+    const q = `{repository(owner:"${c.owner}",name:"${c.repo}"){issue(number:${c.n}){projectItems(first:20){nodes{id project{number} sev:fieldValueByName(name:"Severidade"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}`;
+    this.salvar();
+    const nos = ghVJson("api", "graphql", "-f", `query=${q}`)?.data?.repository?.issue?.projectItems?.nodes || [];
+    const item = b.projeto === null ? null : nos.find((x) => x?.project?.number === b.projeto);
+    if (!item) return res("outro-board", "card fora do board desta frente");
+    if (/^S1/.test(item.sev?.name || "")) return res("s1", "S1: vai para o modo S1 do gm-release, do humano", "a");
+    if (k + 1 > tetoCadeia) return res("teto-cadeia", `passou do teto da cadeia (${k + 1} > ${tetoCadeia}): fica em Triagem para o mantenedor`, "d");
+    const d = despachadas();
+    if (d >= tetoAchados) return res("teto-achados", `esta frente já despachou ${tetoAchados} achados (teto): fica em Triagem para o mantenedor`, "d");
+    this.despacharAchado(chave, item, k, o, b);
+    return res("despachada", `frente própria despachada (cadeia ${k + 1} de ${tetoCadeia}, despacho ${d + 1} de ${tetoAchados}): #${c.n}`);
+  }
+
+  // Move o card para Especificação (com as coordenadas do `## Board`), escreve a entrega herdada e lança o
+  // `iniciar` da frente nova com a cadeia, a origem e os tetos; sem `--orcamento` (R4). Falha do `iniciar` → erro.
+  despacharAchado(chave, item, k, o, b) {
+    const est = this.est;
+    const R = this.card.repoCompleto;
+    const c = parseCard(chave);
+    const tetoCadeia = est.tetoCadeia ?? TETO_CADEIA_PADRAO;
+    const tetoAchados = est.tetoAchados ?? TETO_ACHADOS_PADRAO;
+    if (b.projectId && b.statusField && b.opcaoEspecificacao && item?.id) {
+      this.salvar();
+      const r = ghV("project", "item-edit", "--project-id", b.projectId, "--id", item.id, "--field-id", b.statusField, "--single-select-option-id", b.opcaoEspecificacao);
+      if (r.status !== 0) log(`#${c.n}: não movi para Especificação (${r.error?.code || (r.stderr || "").trim().split("\n")[0]}); o passo especificar move o card`);
+    } else {
+      log(`#${c.n}: o ## Board não dá as coordenadas do Status; o passo especificar move o card`);
+    }
+    const SEP = "--- entrega herdada ---";
+    const i = this.entrega.lastIndexOf(SEP);
+    const herdada = (i >= 0 ? this.entrega.slice(i + SEP.length) : this.entrega).trim();
+    const arq = join(this.dir, `entrega-achado-${c.n}.txt`);
+    writeFileSync(
+      arq,
+      [
+        `Frente despachada pelo condutor a partir de um achado: o card ${R}#${c.n} nasceu durante a frente ${R}#${o} (cadeia ${k + 1} de ${tetoCadeia}).`,
+        `Conduza o ${R}#${c.n} pela esteira, decidindo o que o ## Modo despachado marca como decide.`,
+        SEP,
+        herdada,
+        "",
+      ].join("\n"),
+      { mode: 0o600 },
+    );
+    const args = [
+      ESTE_ARQUIVO, "iniciar", "--card", chave, "--workspace", est.workspace, "--checkout", est.checkout, "--base", est.base,
+      "--entrega-arquivo", arq, "--cadeia", String(k + 1), "--origem", `${R}#${o}`,
+      "--teto-cadeia", String(tetoCadeia), "--teto-achados", String(tetoAchados),
+      ...(est.paralelo ? ["--paralelo", String(est.paralelo)] : []),
+    ];
+    this.salvar();
+    const r = spawnSync(process.execPath, args, { encoding: "utf8", env: process.env, timeout: GH_VARREDURA_MS });
+    let json = null;
+    try {
+      json = JSON.parse((r.stdout || "").trim().split("\n").pop());
+    } catch {}
+    if (r.status !== 0 || !json?.dir) {
+      throw new Error(`iniciar da frente de #${c.n} falhou (${r.error ? r.error.code || r.error.message : `código ${r.status}`}: ${(r.stderr || r.stdout || "").trim().split("\n")[0]})`);
+    }
+    log(`#${o}: achado #${c.n} despachado como frente própria (cadeia ${k + 1}, pid ${json.pid})`);
+  }
+
+  // Um comentário da varredura, sempre no repo da frente; corpo em arquivo na pasta de estado (molde de `resumir`).
+  comentarAchado(n, linhas, nome) {
+    const arq = join(this.dir, `achado-${String(nome).replace(/[^\w.-]/g, "_")}.md`);
+    writeFileSync(arq, `${linhas.map(saneado).join("\n")}\n`, { mode: 0o600 });
+    this.salvar();
+    const r = ghV("api", "-X", "POST", `repos/${this.card.repoCompleto}/issues/${n}/comments`, "-F", `body=@${arq}`);
+    if (r.status !== 0) {
+      log(`#${n}: não consegui comentar os achados (${r.error?.code || (r.stderr || "").trim().split("\n")[0]}); a próxima varredura refaz`);
+      return false;
+    }
+    return true;
+  }
 
   fim() {
     const est = this.est;
