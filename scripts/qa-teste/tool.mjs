@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const brain = join(raiz, "brain-mcp");
+const brain = join(raiz, "packages", "brain-mcp");
 if (!existsSync(join(brain, "dist", "index.js"))) {
   console.error("dist/ ausente: rode `npm run build` em brain-mcp/ antes deste teste.");
   process.exit(2);

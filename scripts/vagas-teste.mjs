@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const lib = join(aqui, "..", "skills", "_esteira", "lib", "vagas.mjs");
+const lib = join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "vagas.mjs");
 const { criarVagas, pastaDeVagas, inicioDoProcesso, processoVivo, tomarTravaDeProcesso } = await import(pathToFileURL(lib).href);
 
 let falhas = 0;

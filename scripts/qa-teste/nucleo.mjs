@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const qaDir = join(raiz, "skills", "_esteira", "qa");
+const qaDir = join(raiz, "plugins", "gm", "skills", "_esteira", "qa");
 const N = await import(pathToFileURL(join(qaDir, "nucleo.mjs")).href);
 const { criar: criarCli } = await import(pathToFileURL(join(qaDir, "cli.mjs")).href);
 

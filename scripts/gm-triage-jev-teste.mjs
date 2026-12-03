@@ -18,7 +18,7 @@ const require = createRequire(import.meta.url);
 
 let envSemJev;
 try {
-  ({ envSemJev } = require(join(root, "hooks", "jev.js")));
+  ({ envSemJev } = require(join(root, "plugins", "brain", "hooks", "jev.js")));
   if (typeof envSemJev !== "function") throw new Error("sem envSemJev");
 } catch {
   console.error("FALHOU: hooks/jev.js do #42 ausente (rode depois do rebase sobre a feat/42-filtro-jev)");
@@ -30,7 +30,7 @@ globalThis.fetch = () => {
 };
 
 const { USO, CAMPOS, LIMIAR_PCT, PRAZO_MS, FOLGA_MS, MAX_RESUMO, INSTRUCOES, DESCRICOES, normalizar, lerBoard, sensivel, sugerir, renderizar, principal } =
-  await import("../skills/gm-triage/jev-triagem.mjs");
+  await import("../plugins/gm/skills/triage/jev-triagem.mjs");
 
 let falhas = 0;
 function afirmar(ok, msg) {
@@ -504,7 +504,7 @@ console.log("CLI");
 {
   const base = mkdtempSync(join(tmpdir(), "jev-triagem-cli-"));
   let n = 0;
-  const SCRIPT = join(root, "skills", "gm-triage", "jev-triagem.mjs");
+  const SCRIPT = join(root, "plugins", "gm", "skills", "triage", "jev-triagem.mjs");
   // hooks: "real" copia a pasta hooks/ do repo; uma string vira o jev.js do caso; null = sem hooks/.
   // casa: string vira <tmp>/casa/hooks/jev.js; null deixa <tmp>/casa/ vazio.
   const arvore = ({ hooks = null, casa = null } = {}) => {
@@ -512,7 +512,7 @@ console.log("CLI");
     mkdirSync(join(t, "skills", "gm-triage"), { recursive: true });
     mkdirSync(join(t, "casa"), { recursive: true });
     cpSync(SCRIPT, join(t, "skills", "gm-triage", "jev-triagem.mjs"));
-    if (hooks === "real") cpSync(join(root, "hooks"), join(t, "hooks"), { recursive: true });
+    if (hooks === "real") cpSync(join(root, "plugins", "brain", "hooks"), join(t, "hooks"), { recursive: true });
     else if (hooks !== null) {
       mkdirSync(join(t, "hooks"));
       writeFileSync(join(t, "hooks", "jev.js"), hooks);
@@ -683,14 +683,14 @@ console.log("CLI");
 
 // --- R2/R3: a instrução da skill ---
 console.log("R2/R3: SKILL.md");
-const skillMd = readFileSync(join(root, "skills", "gm-triage", "SKILL.md"), "utf8");
+const skillMd = readFileSync(join(root, "plugins", "gm", "skills", "triage", "SKILL.md"), "utf8");
 for (const trecho of ["## Step 4b — Sugestão do Jev", 'jev-triagem.mjs" --estado', "--entrada"]) {
   afirmar(skillMd.includes(trecho), `SKILL.md contém ${trecho}`);
 }
 
 // --- R2 estático ---
 console.log("R2: estático");
-const fonte = readFileSync(join(root, "skills", "gm-triage", "jev-triagem.mjs"), "utf8");
+const fonte = readFileSync(join(root, "plugins", "gm", "skills", "triage", "jev-triagem.mjs"), "utf8");
 for (const proibido of ["child_process", "node:http", "node:https", "node:net", "node:tls", "fetch("]) {
   afirmar(!fonte.includes(proibido), `jev-triagem.mjs não contém ${proibido}`);
 }

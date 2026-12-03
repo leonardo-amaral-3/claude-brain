@@ -30,8 +30,10 @@ $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
 $claudeHome = $env:CLAUDE_CONFIG_DIR
 if (-not $claudeHome) { $claudeHome = Join-Path $HOME '.claude' }
-$brainDir = Join-Path $repo 'brain-mcp'
 $manifestoPath = Join-Path $repo 'manifesto.json'
+$pacoteRel = 'packages/brain-mcp'
+if (Test-Path $manifestoPath) { $mp = (Get-Content $manifestoPath -Raw | ConvertFrom-Json); if ($mp.origens -and $mp.origens.pacote) { $pacoteRel = [string]$mp.origens.pacote } }
+$brainDir = Join-Path $repo $pacoteRel
 
 function Say([string]$msg) { Write-Host $msg -ForegroundColor Gray }
 function Passo([string]$msg) { Write-Host ''; Write-Host "==> $msg" -ForegroundColor Cyan }
@@ -131,12 +133,37 @@ foreach ($lista in @('skills', 'hooks')) {
   if ($ruins.Count) { throw "nome invalido em $lista do manifesto.json: $($ruins -join ', ')" }
 }
 
+# De onde sai cada nome no repo (origens.<tipo>.<nome>): relativo a raiz, nunca absoluto nem com `..`.
+function OrigemDe([string]$tipo, [string]$nome) {
+  $o = $null
+  if ($manifesto.origens -and $manifesto.origens.$tipo) { $o = $manifesto.origens.$tipo.$nome }
+  if (-not ($o -is [string]) -or $o -eq '' -or $o -match '^([A-Za-z]:|[\\/])' -or $o -match '(^|[\\/])\.\.([\\/]|$)') { throw "origens.$tipo.$nome do manifesto.json ausente ou invalida" }
+  return $o
+}
+# O `name:` da SKILL.md acompanha o nome da pasta de destino (no repo `triage`, instalada `gm-triage`).
+function ComNome([string]$arquivo, [string]$nome) {
+  $linhas = @(Get-Content -LiteralPath $arquivo -Encoding UTF8)
+  $saida = New-Object System.Collections.Generic.List[string]
+  $fm = $false; $feito = $false
+  for ($i = 0; $i -lt $linhas.Count; $i++) {
+    $l = $linhas[$i]
+    if ($i -eq 0 -and $l -eq '---') { $fm = $true; $saida.Add($l); continue }
+    if ($fm -and $l -eq '---') { $fm = $false; $saida.Add($l); continue }
+    if ($fm -and -not $feito -and $l -match '^name:') { $saida.Add("name: $nome"); $feito = $true; continue }
+    $saida.Add($l)
+  }
+  return ($saida -join "`n") + "`n"
+}
+
 $skillsDest = Join-Path $claudeHome 'skills'
 $nSkills = 0
 foreach ($nome in @($manifesto.skills)) {
-  $origem = Join-Path (Join-Path $repo 'skills') $nome
-  if (-not (Test-Path $origem)) { Aviso "o manifesto lista a skill $nome, que nao existe em skills/"; continue }
+  $orig = OrigemDe 'skills' $nome
+  $origem = Join-Path $repo $orig
+  if (-not (Test-Path $origem)) { Aviso "o manifesto lista a skill $nome, que nao existe em $orig"; continue }
   CopiarPasta $origem (Join-Path $skillsDest $nome)
+  $skillMd = Join-Path (Join-Path $skillsDest $nome) 'SKILL.md'
+  if (-not $DryRun -and (Test-Path $skillMd)) { [System.IO.File]::WriteAllText($skillMd, (ComNome $skillMd $nome), (New-Object System.Text.UTF8Encoding($false))) }
   $nSkills++
 }
 Feito "$nSkills skills em $skillsDest"
@@ -145,8 +172,9 @@ $hooksDest = Join-Path $claudeHome 'hooks'
 $nHooks = 0
 if (-not $DryRun -and -not (Test-Path $hooksDest)) { New-Item -ItemType Directory -Force $hooksDest | Out-Null }
 foreach ($arq in @($manifesto.hooks)) {
-  $origem = Join-Path (Join-Path $repo 'hooks') $arq
-  if (-not (Test-Path $origem)) { Aviso "o manifesto lista o hook $arq, que nao existe em hooks/"; continue }
+  $orig = OrigemDe 'hooks' $arq
+  $origem = Join-Path (Join-Path $repo $orig) $arq
+  if (-not (Test-Path $origem)) { Aviso "o manifesto lista o hook $arq, que nao existe em $orig"; continue }
   if (-not $DryRun) { Copy-Item -Path $origem -Destination (Join-Path $hooksDest $arq) -Force }
   $nHooks++
 }

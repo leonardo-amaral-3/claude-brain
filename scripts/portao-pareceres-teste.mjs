@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const lib = join(aqui, "..", "skills", "_esteira", "lib");
+const lib = join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib");
 const { errosDoParecer, escolherRodada, lerPareceresDeComentarios, lerPareceresLocais, gitPadrao } = await import(join(lib, "pareceres.mjs"));
 const { lerConfig, papeisDaEtapa, qaDaConfig, autoresDaConfig, PADRAO_POR_ETAPA } = await import(join(lib, "portao-config.mjs"));
 const { autoresPermitidos } = await import(join(lib, "tratamento.mjs"));
