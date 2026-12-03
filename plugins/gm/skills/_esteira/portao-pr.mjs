@@ -325,8 +325,14 @@ function qaLocal({ a, configLida, head, git, falhas, notas, condicoes, transicao
   const c = criteriosDoPortao({ registro, extras: extras(), card: `${a.repo}#${a.card}` });
   notas.push(...c.notas);
   const naEspera = registro.viva_mudou_na_espera;
-  if (naEspera?.total > 0) {
-    notas.push(`qa: a instalação viva mudou enquanto o QA esperava a trava (${naEspera.total} arquivo(s): ${(naEspera.caminhos ?? []).join(", ")}); a rodada não parou (D9), confira se foi outra sessão`);
+  if (naEspera !== undefined && naEspera !== null) {
+    // O registro é autodeclarado: a forma do aviso é conferida, e o texto vai cortado.
+    const forma = Number.isInteger(naEspera?.total) && naEspera.total > 0 && Array.isArray(naEspera.caminhos) && naEspera.caminhos.every((c) => typeof c === "string");
+    notas.push(
+      forma
+        ? `qa: a instalação viva mudou enquanto o QA esperava a trava (${naEspera.total} arquivo(s): ${naEspera.caminhos.slice(0, 5).map((c) => c.slice(0, 200)).join(", ")}); a rodada não parou (D9), confira se foi outra sessão`
+        : "qa: o aviso viva_mudou_na_espera do registro está ilegível (forma inesperada); ignorado"
+    );
   }
   const r = avaliarQa({ criterios: c.criterios, head, qa: qaDaConfig(configLida.config), falas: falas(), base: registro.base ?? a.cwd, exigir: true });
   condicoes.qa = r.ok;

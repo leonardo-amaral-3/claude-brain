@@ -239,6 +239,9 @@ try {
     gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, v2], extra: { viva_mudou_na_espera: { total: 7, caminhos: ["skills/a.md (mtime x)"] } } });
     const comAviso = exige();
     afirmar(comAviso.r.status === 0 && comAviso.saida.notas.some((n) => /instalação viva mudou enquanto o QA esperava a trava \(7 arquivo/.test(n)), "aviso de mudança na espera: o portão segue 0 e mostra a nota com o total");
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, v2], extra: { viva_mudou_na_espera: { total: 1, caminhos: "não é lista" } } });
+    const torto = exige();
+    afirmar(torto.r.status === 0 && torto.saida.notas.some((n) => /viva_mudou_na_espera do registro está ilegível/.test(n)), "aviso com forma torta: nota de ilegível, sem erro e sem mudar o veredito");
     gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, v2] });
     writeFileSync(join(ws, "ev", "k2.txt"), "trocado");
     afirmar(recusaQa(exige()), "arquivo de evidência alterado depois → 1");
