@@ -1,23 +1,25 @@
 #!/usr/bin/env node
-// `gh` falso do teste do /gm-frente (scripts/gm-frente-teste.mjs). Nunca chama a rede.
+// `gh` falso dos testes do condutor (scripts/condutor-teste.mjs) e do ensaio (scripts/esteira-ensaio.mjs).
+// Nunca chama a rede.
 // O teste cria um shim executável chamado `gh` (na pasta temporária, à frente do PATH) que roda este arquivo.
 //
 // Estado: a pasta $FALSO_DIR, escrita pelo teste e alterada por este arquivo e pelo claude-falso.mjs:
 //   config.json              {owner, repo, origin, projeto, bloqueado: {"<n>": "texto"}}   (só leitura)
 //   issues.json              {"<n>": {number, title, state, labels: [nomes], body, parent, subs: [n]}} (só leitura)
-//   comentarios/<n>.json     [{id, body}]                                                   (mutável)
+//   comentarios/<n>.json     [{id, body, user, author, authorAssociation}]                  (mutável)
 //   prs/<pr>.json            {number, state, url, headRefName, baseRefName, mergedAt}       (mutável)
 //   checks/<pr>.json         [{bucket}]   (ausente → "no checks reported")                  (só leitura)
 //   gh-chamadas.log          uma linha JSON por chamada
 //
-// A superfície é exatamente a que o frente.mjs usa:
+// A superfície é a que o condutor usa:
 //   issue view <n> --repo R --json …
 //   api repos/R/issues/<n>/sub_issues | /parent | /comments
+//   api -X POST repos/R/issues/<n>/comments -F body=@arquivo   (o ensaio: resumos do condutor, paradas com marcador)
 //   api -X PATCH repos/R/issues/comments/<id> -F body=@arquivo
 //   api graphql -f query=…   (projectItems / ids da base e da issue / createLinkedBranch)
 //   pr list --repo R --head B --state all --json …
 //   pr checks <pr> --repo R --json bucket
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
@@ -104,7 +106,7 @@ if (cmd === "api") {
   }
 
   const m = /^repos\/[^/]+\/[^/]+\/issues\/(\d+)\/(sub_issues|parent|comments)$/.exec(alvo || "");
-  if (m && metodo === "GET") {
+  if (m && metodo === "GET" && !(m[2] === "comments" && !issues[m[1]])) {
     const i = issue(m[1]);
     if (m[2] === "sub_issues") saida((i.subs || []).map((n) => ({ number: n, state: issue(n).state, title: issue(n).title })));
     if (m[2] === "parent") {
@@ -112,6 +114,19 @@ if (cmd === "api") {
       saida({ number: i.parent });
     }
     saida(comentarios(m[1]));
+  }
+  // Comentários de um número que não é issue do estado (o de uma PR): lista o que houver, sem 404.
+  const mPr = /^repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(alvo || "");
+  if (mPr && metodo === "GET") saida(comentarios(mPr[1]));
+  if (mPr && metodo === "POST") {
+    const campo = valorDe("-F") || valorDe("-f") || "";
+    const corpo = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
+    const lista = comentarios(mPr[1]);
+    const id = 90000 + lista.length + 1 + Object.keys(issues).length * 1000;
+    lista.push({ id, body: corpo, user: { login: config.owner || "own" }, author: { login: config.owner || "own" }, author_association: "OWNER", authorAssociation: "OWNER" });
+    mkdirSync(join(dir, "comentarios"), { recursive: true });
+    writeFileSync(join(dir, "comentarios", `${mPr[1]}.json`), JSON.stringify(lista));
+    saida({ id });
   }
 
   const p = /^repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+)$/.exec(alvo || "");
@@ -131,4 +146,4 @@ if (cmd === "api") {
   }
 }
 
-falha(`gh-falso: comando fora da superfície do frente.mjs: ${args.join(" ")}`, 3);
+falha(`gh-falso: comando fora da superfície do condutor: ${args.join(" ")}`, 3);

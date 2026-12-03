@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 2
 Depende de: 1
 Toca: `scripts/esteira-ensaio.mjs`, `scripts/gh-falso.mjs`, `scripts/fixtures/esteira-ensaio/`
