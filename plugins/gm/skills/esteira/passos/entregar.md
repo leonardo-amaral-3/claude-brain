@@ -138,7 +138,7 @@ Extra scope is what the review exists to catch: never reintroduce it by "fixing"
 not a bug becomes a commit only when it closes an acceptance criterion; otherwise it is `aceito` (if `baixa`) or
 `refutado` with the reason.
 
-**The handling file** (a scratch file outside the tree, e.g. `<git-common-dir>/esteira/tratamento-<rodada>.md`):
+**The handling file** (a scratch file outside the tree, **one per card**: `<git-common-dir>/esteira/card/<n>/tratamento.md`, rewritten each round with one line per finding the gate evaluates; the `portao-pr.js` hook reads it from there, so parallel fronts of the same repo never share it):
 
 ```markdown
 <!-- gm:g4 rodada=<rodada> -->
@@ -148,6 +148,9 @@ Portão local: verde em <sha do head> (<comandos> → <resultado>)
 <id do achado>: card #<n>
 <id>, <id>: aceito: <motivo>
 ```
+
+Write the whole file on each pass (never append), and delete `<git-common-dir>/esteira/card/<n>/criterios.json` when this
+pass has no `pulado`: a file left by an earlier pass or phase of the same card must not count in this one.
 
 One line per finding `id` (`<rodada>/<papel>-<n>`). The `Portão local:` line names the head where the local gate ran
 green; `merge-dev.mjs` reads it when the workspace declares no CI (`--ci nao`), and a head different from the PR's
@@ -178,20 +181,22 @@ record:** run the command of `## O portão local` below (it carries `--exigir-qa
 
 The `criterio` tool (`acao: "listar"`) stays as a mirror and as the card comment; it is not the decision. A criterion
 `pulado` in the tool (a human's request, with its `fala_id`) is never run by the `qa` step and stays `aberto` in the
-record: write it to the `--criterios` file of the gate **before** reading `falhas`, or the gate sends it back to the
+record: write it to the `--criterios` file of the gate, `<git-common-dir>/esteira/card/<n>/criterios.json`, **before** reading `falhas`, or the gate sends it back to the
 `qa` step, which has nothing to run. A QA that cannot run is `PARADA caso=c` of the `qa` step, never a skip made here.
 
 ## O portão local
 
 With the tests green, every finding handled and the QA settled, run from the worktree:
 
-`node "<skills>/_esteira/portao-pr.mjs" --local --repo <owner>/<repo> --base <dev> --spec planning/<pasta>/spec.md --tratamento <arquivo> --card <n> --exigir-qa`
+`node "<skills>/_esteira/portao-pr.mjs" --local --repo <owner>/<repo> --base <dev> --spec planning/<pasta>/spec.md --tratamento <git-common-dir>/esteira/card/<n>/tratamento.md [--criterios <git-common-dir>/esteira/card/<n>/criterios.json] --card <n> --exigir-qa`
+
+(`--criterios` only when this pass has a `pulado`.)
 
 With `--card` and `--exigir-qa` the gate **requires** the green local validation of the head, on every path (also on
 a PR with no opinion at all): it reads the head record of the card (`<git-common-dir>/esteira/qa/<card>/<head>.json`)
 and refuses, with a failure that starts with `qa:`, when there is no record, when a criterion is not `verificado`,
 when the evidence is of another head or when an evidence file changed. The `verificado` come only from the record. A
-`pulado` enters only through `--criterios <arquivo.json>` (a JSON with `card`, `k`, `estado: "pulado"` and the
+`pulado` enters only through `--criterios <git-common-dir>/esteira/card/<n>/criterios.json` (a JSON with `card`, `k`, `estado: "pulado"` and the
 `fala_id` of the human's request); a `verificado` passed that way is ignored, with a note.
 
 Exit `0` → the verdict, tied to the head, is recorded in `<git-common-dir>/esteira/vereditos/<head>.json`. Exit `1` →
