@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 3
 Depende de: 5
 Toca: `skills/_esteira/condutor.mjs`, `scripts/gm-frente-teste.mjs`
