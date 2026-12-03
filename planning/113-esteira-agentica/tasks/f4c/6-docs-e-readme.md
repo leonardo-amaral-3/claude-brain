@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 3
 Depende de: 2, 4
 Toca: `docs/esteira-gm.md`, `README.md`
