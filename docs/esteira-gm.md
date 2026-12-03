@@ -235,7 +235,7 @@ script pode ser o status check.
 Depois de aberta a PR, o `portao-pr.mjs --publicar` publica os pareceres e o tratamento (os mesmos bytes
 que o `--local` julgou) e reexecuta o check `portao` quando a execução dele é anterior a esses
 comentários. O tratamento e os critérios que o `--local` recebe moram por card, em
-`<git-common-dir>/esteira/<card>/` (`tratamento.md` e `criterios.json`), a pasta que o hook lê.
+`<git-common-dir>/esteira/card/<card>/` (`tratamento.md` e `criterios.json`), a pasta que o hook lê.
 
 **Sem validação local verde no head, a PR do card não abre.** Com `--card` e sinal de esteira (o
 `--exigir-qa`, que o passo `entregar` sempre passa, ou as pastas `<git-common-dir>/esteira/pareceres/` ou

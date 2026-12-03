@@ -91,28 +91,31 @@ try {
   {
     let x = dispara("gh pr create --base dev");
     afirmar(JSON.stringify(x.chamadas[0]) === JSON.stringify(["--local", "--repo", "o/r", "--base", "dev"]), "create: --local com o repo do origin e a base");
-    x = dispara("gh pr create --base feat/70-outro");
-    afirmar(x.chamadas[0].includes("feat/70-outro"), "create: a base do comando vale sobre a dev");
-    // Tratamento e critérios por card (#129): <git-common-dir>/esteira/<card>/, nunca o de outro card nem o antigo compartilhado.
-    const esteira = join(repo, ".git", "esteira");
-    const valorDaFlag = (y, flag) => { const k = y.chamadas[0]?.indexOf(flag) ?? -1; return k === -1 ? null : y.chamadas[0][k + 1]; };
-    for (const [flag, arquivo] of [["--tratamento", "tratamento.md"], ["--criterios", "criterios.json"]]) {
-      mkdirSync(join(esteira, "71"), { recursive: true });
-      writeFileSync(join(esteira, arquivo), "antigo");
-      x = dispara("gh pr create --head feat/70-x --fill");
-      afirmar(valorDaFlag(x, "--card") === "70" && valorDaFlag(x, flag) === null, `create: ${arquivo} antigo (esteira/${arquivo}) com card → não repassado`);
-      writeFileSync(join(esteira, "71", arquivo), "do 71");
-      x = dispara("gh pr create --head feat/70-x --fill");
-      afirmar(valorDaFlag(x, flag) === null, `create: esteira/71/${arquivo} numa PR do card 70 → não repassado`);
-      mkdirSync(join(esteira, "70"), { recursive: true });
-      writeFileSync(join(esteira, "70", arquivo), "do 70");
-      x = dispara("gh pr create --head feat/70-x --fill");
-      afirmar(valorDaFlag(x, flag) === join(realpathSync(esteira), "70", arquivo), `create: esteira/70/${arquivo} e branch feat/70-x → repassa esse caminho`);
-      x = dispara("gh pr create --head topico --fill");
-      afirmar(valorDaFlag(x, "--card") === null && !x.chamadas[0].includes("--tratamento") && !x.chamadas[0].includes("--criterios"), `create: sem card (com esteira/${arquivo}, 70/ e 71/ presentes) → nenhum --tratamento nem --criterios`);
-      rmSync(esteira, { recursive: true, force: true });
-    }
     const cardDe = (y) => { const k = y.chamadas[0]?.indexOf("--card") ?? -1; return k === -1 ? null : y.chamadas[0][k + 1]; };
+    const valorDe = (y, flag) => { const k = y.chamadas[0]?.indexOf(flag) ?? -1; return k === -1 ? null : y.chamadas[0][k + 1]; };
+    // #162: o tratamento e os critérios vêm de <git-common-dir>/esteira/card/<n>/, nunca de <git-common-dir>/esteira/.
+    const esteira = join(realpathSync(repo), ".git", "esteira");
+    mkdirSync(esteira, { recursive: true });
+    writeFileSync(join(esteira, "tratamento.md"), "compartilhado");
+    writeFileSync(join(esteira, "criterios.json"), "{}");
+    // O repo ainda não tem commit (HEAD sem nascer): a branch do card vai no --head.
+    x = dispara("gh pr create --head feat/117-x --base feat/70-outro");
+    afirmar(cardDe(x) === "117" && !x.chamadas[0].includes("--tratamento") && !x.chamadas[0].includes("--criterios") && x.chamadas[0].includes("feat/70-outro"), "create: com card 117 e sem a pasta dele, o tratamento.md e o criterios.json compartilhados do git-common-dir não são repassados; a base do comando é");
+    const pasta117 = join(esteira, "card", "117");
+    mkdirSync(pasta117, { recursive: true });
+    x = dispara("gh pr create --head feat/117-x --fill");
+    afirmar(cardDe(x) === "117" && !x.chamadas[0].includes("--tratamento") && !x.chamadas[0].includes("--criterios"), "create: pasta do card vazia (frente nova) com o compartilhado presente → sem --tratamento nem --criterios");
+    writeFileSync(join(pasta117, "tratamento.md"), "do 117");
+    writeFileSync(join(pasta117, "criterios.json"), "{}");
+    x = dispara("gh pr create --head feat/117-x --fill");
+    afirmar(valorDe(x, "--tratamento") === join(pasta117, "tratamento.md") && valorDe(x, "--criterios") === join(pasta117, "criterios.json"), "create: repassa --tratamento e --criterios da pasta do card (esteira/card/117/)");
+    x = dispara("gh pr create --head topico --fill");
+    afirmar(cardDe(x) === null && !x.chamadas[0].includes("--tratamento") && !x.chamadas[0].includes("--criterios"), "create: sem card reconhecível, não repassa nenhum dos dois (mesmo com a pasta do 117 presente)");
+    mkdirSync(join(esteira, "card", "42"), { recursive: true });
+    writeFileSync(join(esteira, "card", "42", "tratamento.md"), "do 42");
+    x = dispara(`gh pr create --head feat/117-x --body "Card: #42"`);
+    afirmar(cardDe(x) === "42" && valorDe(x, "--tratamento") === join(esteira, "card", "42", "tratamento.md") && !x.chamadas[0].includes("--criterios"), "create: o card do corpo vale sobre a branch → repassa o tratamento.md do 42, não o do 117");
+    rmSync(esteira, { recursive: true, force: true });
     afirmar(cardDe(dispara(`gh pr create --body "**Card:** #42\n\nresto"`)) === "42", "create: --card vem da linha Card: #n do --body");
     writeFileSync(join(raiz, "corpo.md"), "Card: #43\n\nx\n");
     afirmar(cardDe(dispara(`gh pr create --body-file ${join(raiz, "corpo.md")}`)) === "43", "create: --card vem do --body-file");
@@ -189,6 +192,32 @@ try {
       afirmar(x.negou && /qa: nenhuma validação local registrada/.test(x.motivo), `create numa branch feat/<n>- de repo com <git-common-dir>/esteira/${pasta}/ e sem registro → nega, com o motivo qa:`);
       afirmar(!viaReal("gh pr create --head topico --fill").negou, `no mesmo repo (${pasta}/), create sem card → não nega`);
       rmSync(join(r2, ".git", "esteira", pasta), { recursive: true, force: true });
+    }
+    // #162 (P6): a pasta card/ não liga o sinal de esteira do portão.
+    mkdirSync(join(r2, ".git", "esteira", "card", "154"), { recursive: true });
+    writeFileSync(join(r2, ".git", "esteira", "card", "154", "tratamento.md"), "x\n");
+    afirmar(!viaReal("gh pr create --fill").negou, "create com só <git-common-dir>/esteira/card/<n>/tratamento.md (sem pareceres/ nem qa/) → não nega: card/ não liga o sinal de esteira");
+    rmSync(join(r2, ".git", "esteira", "card"), { recursive: true, force: true });
+  }
+
+  console.log("duas frentes do mesmo repo (#162)");
+  {
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base");
+    const frentes = [["70", "feat/70-a"], ["71", "feat/71-b"]];
+    const comum = join(realpathSync(repo), ".git");
+    for (const [n, branch] of frentes) {
+      git("worktree", "add", "-q", "-b", branch, join(raiz, `wt-${n}`));
+      mkdirSync(join(comum, "esteira", "card", n), { recursive: true });
+      writeFileSync(join(comum, "esteira", "card", n, "tratamento.md"), `tratamento da frente ${n}\n`);
+    }
+    for (const [n, branch] of frentes) {
+      const x = dispara("gh pr create --fill", { cwd: join(raiz, `wt-${n}`) });
+      const a = x.chamadas[0] ?? [];
+      const k = a.indexOf("--card");
+      const t = a.indexOf("--tratamento");
+      const arquivo = t === -1 ? null : a[t + 1];
+      afirmar(k !== -1 && a[k + 1] === n, `worktree ${branch} → --card ${n}`);
+      afirmar(arquivo === join(comum, "esteira", "card", n, "tratamento.md") && readFileSync(arquivo, "utf8") === `tratamento da frente ${n}\n`, `worktree ${branch} → --tratamento da própria pasta (card/${n}/), com o conteúdo da sua frente`);
     }
   }
 
