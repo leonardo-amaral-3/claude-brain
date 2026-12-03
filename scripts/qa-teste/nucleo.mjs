@@ -571,6 +571,15 @@ console.log("\ncasa temporária do qa.mjs");
       afirmar(q.status === 3 && /qa\/1\//.test(q.saida?.parada?.motivo ?? ""), "mas a qa/1/ alterada numa execução que só roda o k 2: código 3 (não é do QA desta vez)");
       git(r5.dir, "checkout", "--", ".");
       git(r5.dir, "clean", "-fdq");
+      // O k 1 dá erro no adaptador (sem bloco cli: nenhuma evidência gravada) e o k 2 mexe na pasta do k 1.
+      mkdirSync(join(r5.dir, "planning", "5-x", "qa", "1"), { recursive: true });
+      writeFileSync(join(r5.dir, "planning", "5-x", "qa", "1", "resultado.json"), "{}\n");
+      git(r5.dir, "add", "-A");
+      git(r5.dir, "commit", "-q", "-m", "evidência do k 1");
+      q = rodar(r5.dir, [{ k: 1, texto: "sem bloco" }, { k: 2, texto: "mexe no k 1", cli: sh("echo mexido > planning/5-x/qa/1/resultado.json") }], ["--config", cfgRepo, "--planning", "5-x"]);
+      afirmar(q.status === 3 && /qa\/1\/resultado\.json/.test(q.saida?.parada?.motivo ?? ""), `pasta de um k que rodou sem gravar evidência, alterada por outro critério: código 3 (${q.saida?.parada?.motivo ?? q.stderr})`);
+      git(r5.dir, "checkout", "--", ".");
+      git(r5.dir, "clean", "-fdq");
       writeFileSync(join(r5.dir, "fonte.mjs"), "export const x = 1;\n");
       git(r5.dir, "add", "-A");
       git(r5.dir, "commit", "-q", "-m", "fonte");

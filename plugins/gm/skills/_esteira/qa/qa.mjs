@@ -351,7 +351,10 @@ try {
       return;
     }
 
-    const sujouNoCaminho = foraDoHeadDe(repoDir, head, pastaDaEvidenciaNoRepo);
+    // Depois dos critérios, só a pasta de um k cuja evidência foi de fato regravada é do QA: um k sem
+    // evidência (o adaptador deu erro) não regravou nada, e uma mudança na pasta dele veio de outro lugar.
+    const evidenciaGravada = pastaDaEvidenciaNoRepo && { ...pastaDaEvidenciaNoRepo, ks: new Set(resultados.filter((r) => r.evidencia).map((r) => String(r.k))) };
+    const sujouNoCaminho = foraDoHeadDe(repoDir, head, evidenciaGravada);
     if (sujouNoCaminho) {
       motivoDaParada = `um critério alterou a worktree durante o QA: ${sujouNoCaminho}. O registro do head não é gravado`;
       return;
