@@ -47,9 +47,13 @@ criterion in the brain, and report. Everything the human reads is pt-BR; the car
      `verificado` from an older head goes back to `aberto`, because its evidence is stale. A `reprovado` or
      `inconclusivo` of an older head is reopened with `acao: "transicionar"`, `estado: "aberto"`,
      `motivo: "novo head: reexecutar"`, `publicar: false`.
-   - `listar` again. **Only the criteria in `aberto` run** — pass their `k` to `qa.mjs --k`. A `verificado` of this head
-     and a `pulado` stay as they are: running them again would only make the tool refuse the transition. No criterion in
-     `aberto` → nothing to run: go to step 6.
+   - `listar` again. **What runs is decided by the head record, not only by the tool** — the tool is a mirror, the
+     gate reads `<git-common-dir>/esteira/qa/<n>/<head>.json`. Run (`qa.mjs --k`) every criterion in `aberto`, **plus**
+     every `k` that is not `verificado` in the head record — all of them when the record does not exist yet (a
+     criterion `verificado` in the tool at this head but with no record, from before the record existed or with the
+     record deleted, runs again). A `pulado` never runs: it reaches the gate through `--criterios`, which the
+     `entregar` step passes. Only when the record exists and every non-`pulado` `k` in it is `verificado` is there
+     nothing to run: go to step 6.
 2. **Write the criteria file** for `qa.mjs`: `{ "criterios": [ { "k", "texto", "card": "<owner>/<repo>#<n>", "<superficie>": { ... } } ] }`,
    with **every** criterion `listar` returned (not only the `aberto` ones): the head record keeps exactly the set of
    `k` in this file, and a `k` left out leaves the record. `--k` only limits what runs. Each entry carries the block
@@ -86,6 +90,8 @@ criterion in the brain, and report. Everything the human reads is pt-BR; the car
 4. **Record each verdict**, one `acao: "transicionar"` per criterion with the `estado`, `motivo` and `evidencia`
    exactly as `resultados[]` gave them:
    `{ acao: "transicionar", alvo, k, estado, motivo, evidencia: { arquivos, sha256, head, executor } }`.
+   - A criterion already `verificado` at this head in the tool (it ran again only to write the record) needs no
+     call: the tool would refuse the repeated transition. Record it only if the run did not give `verificado`.
    - The tool refuses with a reason what the state does not allow (`verificado` without a full evidence, evidence of
      another head, `pulado` without `fala_id`). A refusal is a signal, not an obstacle to work around: read the
      reason; if the evidence is stale, the head moved: go back to step 1.

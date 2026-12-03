@@ -176,8 +176,10 @@ record:** run the command of `## O portão local` below (it carries `--exigir-qa
    `codigo` panel again on that head and dispatches `entregar` once more. This step **never runs `qa.mjs` itself**:
    the session that opens the PR does not produce its own evidence.
 
-The `criterio` tool (`acao: "listar"`) stays as a mirror and as the card comment; it is not the decision. A QA that
-cannot run is `PARADA caso=c` of the `qa` step, never a skip made here.
+The `criterio` tool (`acao: "listar"`) stays as a mirror and as the card comment; it is not the decision. A criterion
+`pulado` in the tool (a human's request, with its `fala_id`) is never run by the `qa` step and stays `aberto` in the
+record: write it to the `--criterios` file of the gate **before** reading `falhas`, or the gate sends it back to the
+`qa` step, which has nothing to run. A QA that cannot run is `PARADA caso=c` of the `qa` step, never a skip made here.
 
 ## O portão local
 
