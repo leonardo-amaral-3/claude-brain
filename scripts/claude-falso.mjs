@@ -12,11 +12,15 @@
 //   implementar  `… --task <arq>`          cria o arquivo do Toca:, vira o ✅ da task e commita (Card: #n)
 //   entregar     `… --card n`              abre a PR (estado em prs/)
 //   entregar     `… --card n --merge`      mergeia a PR (estado em prs/) e fecha em FIM
-//   qa           `<pasta> --card n`        fecha em FIM
+//   qa           `<pasta> --card n [--superficie cli]`  fecha em FIM (o argumento fica no prompt gravado)
 //
 // Estado: $FALSO_DIR/claude.json
 //   {duracaoMs, planning, cards: {"<n>": {pasta, fase, tasks: [{nome, onda, dep, toca}]}},
-//    comportamento: {"<chave>": {acao: "parada"|"semlinha"|"dormir"|"fora", motivo, caminho, duracaoMs}}}
+//    comportamento: {"<chave>": {acao: "parada"|"semlinha"|"dormir"|"fora"|"pedir-qa", motivo, caminho, duracaoMs,
+//                                 commitar, vezes}}}
+// `pedir-qa` (entregar): sem abrir PR, fecha em `PROXIMO: passo:qa` — com `commitar: true`, depois de commitar uma
+// correção (o head anda), como o `entregar` cujo portão recusa o head novo sem registro do QA.
+// `vezes: k` vale para as k primeiras chamadas da chave; depois ela sai do claude.json e o falso segue o de sempre.
 // chave = `<estacao>:<card>:<id da task>` | `<estacao>:<card>` | `<estacao>`, a mais específica vale;
 // estacao = spec | plan-tasks | implement | ship | ship-merge | qa. `caso` (a-e) escolhe o caso da PARADA (padrão b).
 // A resposta usa `PROXIMO: passo:<id>`, `PARADA caso=<x>:` e `FIM:`.
@@ -88,7 +92,13 @@ if (!estacao) {
 }
 const idTask = task ? task.split("/").pop().split("-")[0] : undefined;
 const chaves = [`${estacao}:${card}:${idTask}`, `${estacao}:${card}`, estacao].filter((c) => !c.endsWith(":undefined"));
-const comportamento = chaves.map((c) => (config.comportamento || {})[c]).find(Boolean) || {};
+const chave = chaves.find((c) => (config.comportamento || {})[c]);
+const comportamento = chave ? config.comportamento[chave] : {};
+if (chave && typeof comportamento.vezes === "number") {
+  if (comportamento.vezes <= 1) delete config.comportamento[chave];
+  else config.comportamento[chave] = { ...comportamento, vezes: comportamento.vezes - 1 };
+  writeFileSync(join(dir, "claude.json"), JSON.stringify(config, null, 2));
+}
 const cfgCard = (config.cards || {})[card] || {};
 
 registrar("inicio", { estacao, card, task: idTask });
@@ -162,6 +172,16 @@ if (estacao === "implement") {
   const c = git("commit", "-q", "-m", `feat: task ${idTask} (#${card})`, "-m", `Card: #${card}`);
   if (c.status !== 0) fim(`Commit falhou.\n\nPARADA caso=b: ${c.stderr.trim()}`);
   fim(`Task ${idTask} feita.\n\nPROXIMO: passo:implementar ${pasta} --card ${card}`);
+}
+
+if (estacao === "ship" && comportamento.acao === "pedir-qa") {
+  await esperar(comportamento.duracaoMs ?? 200);
+  if (comportamento.commitar) {
+    writeFileSync(join(process.cwd(), "correcao.txt"), `correção ${Date.now()} ${process.pid}\n`);
+    git("add", "correcao.txt");
+    git("commit", "-q", "-m", "fix: achado do painel", "-m", `Card: #${card}`);
+  }
+  fim(`Portão local recusou o head: qa: sem registro.\n\nPROXIMO: passo:qa ${pasta} --card ${card}`);
 }
 
 if (estacao === "ship") {
