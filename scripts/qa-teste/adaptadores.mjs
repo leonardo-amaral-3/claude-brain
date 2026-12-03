@@ -63,6 +63,7 @@ function driverFalso(cfg) {
     chromium: {
       launchPersistentContext: async (dir, op) => {
         reg.perfis.push(dir);
+        reg.opcoesWeb = [...(reg.opcoesWeb ?? []), op];
         reg.existiaAntes.push(existsSync(dir) ? readdirSync(dir).length : -1);
         reg.existiaDurante.push(existsSync(dir));
         const p = novaPagina();
@@ -79,7 +80,8 @@ function driverFalso(cfg) {
   };
 }
 
-const ctx = { repoDir: tmp, head: "abc", executor: "claude", hostsEnsaio: [] };
+// O ctx.env é o que o qa.mjs monta: a casa temporária, sem token.
+const ctx = { repoDir: tmp, head: "abc", executor: "claude", hostsEnsaio: [], env: { PATH: "/casa/bin:/usr/bin", HOME: "/casa", CLAUDE_CONFIG_DIR: "/casa/.claude", QA_CASA: "/casa" } };
 const critWeb = (url = "http://127.0.0.1:4173/") => ({
   k: 2,
   web: { url, passos: [{ acao: "clicar", seletor: "#add" }], asercao: { nome: "total de dois itens", seletor: "#total", texto: "R$ 22,40" } },
@@ -95,6 +97,14 @@ afirmar(t.print.nome === "print-total-de-dois-itens.png" && Buffer.isBuffer(t.pr
 afirmar(t.passos[0].startsWith("abrir http://127.0.0.1:4173/") && t.passos.includes("clicar #add") && t.passos.at(-1).startsWith("asserir #total"), "passos na ordem: abrir, clicar, asserir");
 afirmar(t.console.length === 2 && t.console[0].tipo === "error" && t.console[1].tipo === "pageerror", "console e erros de página capturados");
 afirmar(d.reg.paginas[0].leituras === 1, "a asserção lê o estado uma vez (sem retry)");
+afirmar(d.reg.opcoesWeb[0].env?.HOME === "/casa" && d.reg.opcoesWeb[0].env.QA_CASA === "/casa" && !("GH_TOKEN" in d.reg.opcoesWeb[0].env), "o navegador recebe o ctx.env (a casa), não o process.env");
+let semEnv = null;
+try {
+  await a.executar(critWeb(), { ...ctx, env: undefined });
+} catch (err) {
+  semEnv = err.message;
+}
+afirmar(/não recebeu ctx\.env/.test(semEnv ?? ""), "web-url sem ctx.env: recusa (falha fechada)");
 await a.executar(critWeb(), ctx);
 afirmar(d.reg.perfis.length === 2 && d.reg.perfis[0] !== d.reg.perfis[1], "cada execução abre um perfil novo");
 afirmar(d.reg.existiaAntes.every((n) => n === 0) && d.reg.perfis.every((p) => !existsSync(p)) && d.reg.fechados === 2, "o perfil nasce vazio, é apagado e o contexto fechado no fim");
@@ -158,6 +168,7 @@ t = await a.executar(critEl, ctx);
 afirmar(t.passou && t.print.nome === "print-janela-aberta.png" && t.asercao === "janela aberta", "passa, com print e asserção nomeada");
 const op = d.reg.lancamentos[0];
 afirmar(op.args[0] === tmp && op.args.some((x) => x.startsWith("--user-data-dir=")) && !op.executablePath, "lança o app com perfil limpo (--user-data-dir) e sem ponte quando há display");
+afirmar(op.env.HOME === "/casa" && op.env.CLAUDE_CONFIG_DIR === "/casa/.claude" && op.env.DISPLAY === ":0" && !("GH_TOKEN" in op.env), "o app Electron recebe o ctx.env (a casa) mais o DISPLAY, sem token");
 const perfilEl = op.args.find((x) => x.startsWith("--user-data-dir=")).split("=")[1];
 afirmar(!existsSync(perfilEl) && d.reg.fechados === 1, "o perfil é apagado e o app fechado no fim");
 d = driverFalso(cfgEl);

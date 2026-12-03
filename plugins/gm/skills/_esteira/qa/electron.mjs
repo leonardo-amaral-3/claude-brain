@@ -1,6 +1,7 @@
 // Adaptador `electron` do QA: `_electron.launch` do Playwright sobre o app do repo, em perfil limpo
 // (`--user-data-dir` numa pasta temporária nova). Interface em ./nucleo.mjs. O critério traz:
 //   electron: { app?: ".", args?: [], env?: {}, passos: [...], asercao: { nome, seletor, texto } }
+// O app roda com o `ctx.env` da casa temporária (mais as variáveis de display), nunca o process.env.
 //
 // No Linux sem display (nem DISPLAY nem WAYLAND_DISPLAY) ele precisa do `xvfb-run`: o Electron é
 // lançado por um script-ponte que faz `exec xvfb-run -a <electron> "$@"`. Sem display e sem
@@ -10,8 +11,10 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { capturarConsole, executarPassos, resolverPlaywright } from "./playwright.mjs";
+import { ambienteDoApp, capturarConsole, executarPassos, resolverPlaywright } from "./playwright.mjs";
 
+// Do ambiente do processo, só o que abre a janela; o resto vem do ctx.env (a casa temporária).
+const TELA = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR"];
 const temXvfb = () => spawnSync("sh", ["-c", "command -v xvfb-run"], { encoding: "utf8" }).status === 0;
 
 export async function criar({ repoDir, driver, resolver, importar, plataforma = process.platform, env = process.env, xvfb = temXvfb, binarioElectron } = {}) {
@@ -41,11 +44,13 @@ export async function criar({ repoDir, driver, resolver, importar, plataforma = 
     async executar(criterio, ctx) {
       const b = criterio.electron;
       if (!b) throw new Error(`critério ${criterio.k}: falta o bloco "electron"`);
+      const tela = Object.fromEntries(TELA.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
+      const envApp = ambienteDoApp(ctx, criterio, { tela, envDoCriterio: b.env ?? {} });
       const perfil = mkdtempSync(join(tmpdir(), "qa-perfil-"));
       const opcoes = {
         args: [resolve(repoDir, b.app ?? "."), `--user-data-dir=${perfil}`, ...(b.args ?? [])],
         cwd: repoDir,
-        env: { ...env, ...(b.env ?? {}) },
+        env: envApp,
       };
       if (semDisplay) {
         const ponte = join(perfil, "electron-xvfb.sh");

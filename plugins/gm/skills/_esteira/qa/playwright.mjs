@@ -10,6 +10,24 @@ import { pathToFileURL } from "node:url";
 
 const PACOTES = ["playwright", "@playwright/test", "playwright-core"];
 
+const FORCADAS = ["HOME", "CLAUDE_CONFIG_DIR", "QA_CASA"];
+
+/**
+ * O ambiente do processo que o adaptador lança (o navegador, o app Electron): o `ctx.env` que o qa.mjs
+ * monta (mínimo, com a casa temporária), o `env` do critério por cima e HOME, CLAUDE_CONFIG_DIR e
+ * QA_CASA por último, sem como sobrescrever — como o cli. `tela` são as variáveis de display que só
+ * o app gráfico precisa (DISPLAY e afins), tiradas do ambiente do processo. Sem `ctx.env`, lança:
+ * falha fechada, nunca o `process.env` com token e HOME real.
+ */
+export function ambienteDoApp(ctx, criterio, { tela = {}, envDoCriterio = {} } = {}) {
+  if (!ctx?.env || typeof ctx.env !== "object") {
+    throw new Error(`critério ${criterio?.k}: o adaptador não recebeu ctx.env (o ambiente da casa temporária); não roda com o ambiente do processo`);
+  }
+  const env = { ...tela, ...ctx.env, ...envDoCriterio };
+  for (const k of FORCADAS) if (ctx.env[k] !== undefined) env[k] = ctx.env[k];
+  return env;
+}
+
 /** `{ ok: true, driver }` ou `{ ok: false, motivo }`. `importar` e `resolver` entram por injeção nos testes. */
 export async function resolverPlaywright(repoDir, { resolver, importar } = {}) {
   const resolve = resolver ?? ((p) => createRequire(join(repoDir, "package.json")).resolve(p));
