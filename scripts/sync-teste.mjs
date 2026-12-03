@@ -67,6 +67,7 @@ console.log("manifesto.json");
   afirmar(manifesto.hooks.every((h) => existsSync(join(raiz, "hooks", h))), "todo hook do manifesto existe em hooks/");
   afirmar(lista(join(raiz, "hooks")).filter((h) => /\.(js|cjs)$/.test(h)).every((h) => manifesto.hooks.includes(h)), "todo hook de hooks/ está no manifesto (a lista fixa do sync)");
   afirmar(["falas.js", "portao-pr.js"].every((h) => manifesto.hooks.includes(h)), "falas.js e portao-pr.js entram na lista de hooks versionados");
+  afirmar(manifesto.registro.every((r) => manifesto.hooks.includes(r.arquivo)), "todo hook do `registro` está em `hooks`: o install nunca liga no settings.json um arquivo que não copia");
   // templates/settings.hooks.json diz o mesmo que o `registro` do manifesto.
   const tpl = lerJson(join(raiz, "templates", "settings.hooks.json")).hooks;
   const doTemplate = [];
@@ -169,6 +170,16 @@ console.log("manifesto com nome perigoso em `antigas` nunca vira caminho fora da
   const quebrado = rodar("sync.sh", ["status"]);
   afirmar(quebrado.status === 2, "manifesto ilegível → 2, sem copiar nada");
   writeFileSync(join(repo, "manifesto.json"), JSON.stringify(m));
+  // skills e hooks viram caminho de cópia: nome com / ou .. ou espaço recusa a rodada inteira, antes de copiar.
+  for (const [lista, nome] of [["skills", "../../nao-apague"], ["hooks", "../fora.js"], ["skills", "com espaco"]]) {
+    writeFileSync(join(repo, "manifesto.json"), JSON.stringify({ ...m, [lista]: [...m[lista], nome] }));
+    const rs = rodar("sync.sh", ["push"]);
+    afirmar(rs.status === 2 && /nome invalido em (skills|hooks) do manifesto\.json/.test(rs.saida), `sync: ${lista} com ${JSON.stringify(nome)} → 2, com a razão`);
+    const ri = rodar("install.sh", ["--skip-build"]);
+    afirmar(ri.status !== 0 && /nome invalido em (skills|hooks) do manifesto\.json/.test(ri.saida), `install: ${lista} com ${JSON.stringify(nome)} → recusa, com a razão`);
+  }
+  afirmar(existsSync(join(fora, "arq.txt")) && lista(fora).length === 1, "nada foi copiado para fora da instalação");
+  writeFileSync(join(repo, "manifesto.json"), JSON.stringify(m));
 }
 
 console.log("install.sh: registra os hooks novos uma vez só, mesmo rodando duas vezes");
@@ -210,6 +221,10 @@ console.log("os .ps1 acompanham os .sh");
   afirmar(/manifesto\.json/.test(sync) && /\[switch\]\$RemoverAntigas/.test(sync) && /antigas\.skills/.test(sync) && /antigas\.hooks/.test(sync), "sync.ps1 lê o manifesto, tem -RemoverAntigas e as duas listas de antigas");
   afirmar(!/\$hooksVersionados = @\('brain-config/.test(sync), "sync.ps1 não guarda mais a lista fixa de hooks no código");
   afirmar(/Remove-Item -LiteralPath \$a -Recurse -Force/.test(sync) && /NomeSeguro/.test(sync) && /if \(-not \$RemoverAntigas\)/.test(sync), "sync.ps1 só remove com a opção e confere o nome");
+  const trata = (/function TrataAntigas \{[\s\S]*?\n\}/.exec(sync) || [""])[0];
+  afirmar(/if \(\$DryRun\)[^\n]*return \}/.test(trata) && trata.indexOf("$DryRun") < trata.indexOf("Remove-Item"), "sync.ps1: TrataAntigas não remove nada com -DryRun (inclusive no caminho \"nada a copiar\")");
+  afirmar(/ReparsePoint/.test(trata), "sync.ps1: junction ou symlink em `antigas` sai como link, sem seguir o alvo");
+  afirmar([sync, inst].every((t) => /nome invalido em \$lista do manifesto\.json/.test(t)), "sync.ps1 e install.ps1 recusam nome inválido em skills e hooks, como os .sh");
   afirmar(/manifesto\.registro/.test(inst) && /manifesto\.skills/.test(inst) && /manifesto\.hooks/.test(inst) && /\$d\.matcher|'matcher'/.test(inst), "install.ps1 lê skills, hooks e registro (com matcher e if) do manifesto");
   afirmar(!/Get-ChildItem \(Join-Path \$repo 'skills'\) -Directory\) \{\n  CopiarPasta/.test(inst), "install.ps1 não copia mais a pasta skills/ inteira");
   const bash = (f) => spawnSync("bash", ["-n", join(raiz, f)], { encoding: "utf8" }).status;

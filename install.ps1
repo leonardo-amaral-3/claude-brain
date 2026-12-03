@@ -125,6 +125,11 @@ function CopiarPasta([string]$origem, [string]$destino) {
 if (-not (Test-Path $manifestoPath)) { throw "manifesto.json nao encontrado em $repo." }
 $manifesto = Get-Content $manifestoPath -Raw | ConvertFrom-Json
 if (-not $manifesto.skills -or -not $manifesto.hooks) { throw 'manifesto.json sem skills ou sem hooks.' }
+# skills e hooks viram caminho de copia: so nome simples, sem / nem .. nem espaco.
+foreach ($lista in @('skills', 'hooks')) {
+  $ruins = @(@($manifesto.$lista) | Where-Object { -not ($_ -is [string]) -or $_ -notmatch '^[A-Za-z0-9_][A-Za-z0-9._-]*$' })
+  if ($ruins.Count) { throw "nome invalido em $lista do manifesto.json: $($ruins -join ', ')" }
+}
 
 $skillsDest = Join-Path $claudeHome 'skills'
 $nSkills = 0

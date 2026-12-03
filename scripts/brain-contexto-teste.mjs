@@ -108,6 +108,9 @@ console.log("marcador [esteira passo=…]: resolve o card nomeado e injeta a viz
   // O repo vem do marcador, não do cwd: o mesmo prompt na raiz do workspace (cwd sem repo) resolve igual.
   const raizWs = novo({ prompt: marcador(121) }, { cwd: ws });
   afirmar(/resolveu `card:claude-brain#121`/.test(raizWs.texto || ""), "o repo vem do marcador: na raiz do workspace (cwd sem repo) resolve igual");
+  // O marcador nomeia um repo que o índice não tem: o fallback por número não pode trazer o card de outro repo.
+  const outroNoCwd = novo({ prompt: marcador(121, "own/repo-sem-indice") }, { cwd: join(ws, "outro-repo") });
+  afirmar(!/Card 121 de outro repo|Card 121 do brain/.test(outroNoCwd.texto || ""), "marcador de repo fora do índice: o #121 do repo do cwd (ou de outro) não entra");
   const slashAmbiguo = novo({ prompt: "/gm-implement #121 mais um texto qualquer" }, { cwd: ws });
   afirmar(slashAmbiguo.texto === null, "contraste: o slash `#121` na raiz do workspace é ambíguo (2 repos) e não injeta");
 }

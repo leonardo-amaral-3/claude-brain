@@ -548,15 +548,18 @@ const itensDoPasso5 = (primeiros, achados, jev) => {
     // Passos 1 a 4 — ENTIDADE. So para slash command: e o argumento de um comando que e chave de
     // grafo; prompt normal e texto corrido e vai direto para o passo 5.
     // Marcador da esteira: o card que ele nomeia (`card:<repo>#<n>`) e a chave direta; se o indice nao
-    // o tem, tenta o numero pela precedencia de sempre (repo do cwd, unicidade no workspace).
+    // o tem, tenta o numero pela precedencia de sempre (repo do cwd, unicidade no workspace), mas so
+    // aceita o que for do MESMO repo do marcador: o `#5` de outro repo e contexto de outro card.
     let ent = null;
     if (ehSlash) {
       ent = resolverEntidade(db, ws, arg, String(h.cwd || ''));
     } else if (mEst) {
       const repoDoMarcador = mEst[2].split('/').pop();
-      ent =
-        db.prepare('SELECT ' + CAMPOS_ENT + ' FROM entidades WHERE chave = ?').get('card:' + repoDoMarcador + '#' + mEst[3]) ||
-        resolverEntidade(db, ws, '#' + mEst[3], String(h.cwd || ''));
+      ent = db.prepare('SELECT ' + CAMPOS_ENT + ' FROM entidades WHERE chave = ?').get('card:' + repoDoMarcador + '#' + mEst[3]) || null;
+      if (!ent) {
+        const porNumero = resolverEntidade(db, ws, '#' + mEst[3], String(h.cwd || ''));
+        ent = porNumero && porNumero.repo === repoDoMarcador ? porNumero : null;
+      }
     }
     if (DEBUG) {
       process.stderr.write(

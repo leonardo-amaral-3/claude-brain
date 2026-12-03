@@ -41,6 +41,9 @@ manifesto() {
     const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
     let v = m;
     for (const c of process.argv[2].split(".")) v = (v || {})[c];
+    // skills e hooks viram caminho de copia: so nome simples, sem / nem .. nem espaco.
+    const ruim = (["skills", "hooks"].includes(process.argv[2]) && Array.isArray(v) ? v : []).filter((n) => typeof n !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(n));
+    if (ruim.length) { process.stderr.write("erro: nome invalido em " + process.argv[2] + " do manifesto.json: " + JSON.stringify(ruim) + "\n"); process.exit(2); }
     process.stdout.write(Array.isArray(v) ? v.join(" ") : "");' "$MANIFESTO" "$1"
 }
 
@@ -103,8 +106,8 @@ fi
 # ------------------------------------------------------------------ 4. skills e hooks
 passo 'Copiando skills e hooks para ~/.claude'
 [ -f "$MANIFESTO" ] || { echo "manifesto.json nao encontrado em $REPO." >&2; exit 1; }
-MANIFESTO_SKILLS="$(manifesto skills)"
-MANIFESTO_HOOKS="$(manifesto hooks)"
+MANIFESTO_SKILLS="$(manifesto skills)" || exit 1
+MANIFESTO_HOOKS="$(manifesto hooks)" || exit 1
 [ -n "$MANIFESTO_SKILLS" ] && [ -n "$MANIFESTO_HOOKS" ] || { echo "manifesto.json sem skills ou sem hooks." >&2; exit 1; }
 if [ "$DRY" = 1 ]; then
   diz "-> $CLAUDE_HOME/skills/  e  $CLAUDE_HOME/hooks/  (so o que o manifesto.json lista)"
