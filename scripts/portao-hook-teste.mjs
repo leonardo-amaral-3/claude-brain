@@ -5,7 +5,7 @@
 // Uso: node scripts/portao-hook-teste.mjs
 // Sai 0 se todos os cenários passam, 1 se algum falha.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,10 +91,27 @@ try {
   {
     let x = dispara("gh pr create --base dev");
     afirmar(JSON.stringify(x.chamadas[0]) === JSON.stringify(["--local", "--repo", "o/r", "--base", "dev"]), "create: --local com o repo do origin e a base");
-    mkdirSync(join(repo, ".git", "esteira"), { recursive: true });
-    writeFileSync(join(repo, ".git", "esteira", "tratamento.md"), "x");
     x = dispara("gh pr create --base feat/70-outro");
-    afirmar(x.chamadas[0].includes("--tratamento") && x.chamadas[0].includes("feat/70-outro"), "create: repassa o tratamento.md do git-common-dir e a base do comando");
+    afirmar(x.chamadas[0].includes("feat/70-outro"), "create: a base do comando vale sobre a dev");
+    // Tratamento e critérios por card (#129): <git-common-dir>/esteira/<card>/, nunca o de outro card nem o antigo compartilhado.
+    const esteira = join(repo, ".git", "esteira");
+    const valorDaFlag = (y, flag) => { const k = y.chamadas[0]?.indexOf(flag) ?? -1; return k === -1 ? null : y.chamadas[0][k + 1]; };
+    for (const [flag, arquivo] of [["--tratamento", "tratamento.md"], ["--criterios", "criterios.json"]]) {
+      mkdirSync(join(esteira, "71"), { recursive: true });
+      writeFileSync(join(esteira, arquivo), "antigo");
+      x = dispara("gh pr create --head feat/70-x --fill");
+      afirmar(valorDaFlag(x, "--card") === "70" && valorDaFlag(x, flag) === null, `create: ${arquivo} antigo (esteira/${arquivo}) com card → não repassado`);
+      writeFileSync(join(esteira, "71", arquivo), "do 71");
+      x = dispara("gh pr create --head feat/70-x --fill");
+      afirmar(valorDaFlag(x, flag) === null, `create: esteira/71/${arquivo} numa PR do card 70 → não repassado`);
+      mkdirSync(join(esteira, "70"), { recursive: true });
+      writeFileSync(join(esteira, "70", arquivo), "do 70");
+      x = dispara("gh pr create --head feat/70-x --fill");
+      afirmar(valorDaFlag(x, flag) === join(realpathSync(esteira), "70", arquivo), `create: esteira/70/${arquivo} e branch feat/70-x → repassa esse caminho`);
+      x = dispara("gh pr create --head topico --fill");
+      afirmar(valorDaFlag(x, "--card") === null && !x.chamadas[0].includes("--tratamento") && !x.chamadas[0].includes("--criterios"), `create: sem card (com esteira/${arquivo}, 70/ e 71/ presentes) → nenhum --tratamento nem --criterios`);
+      rmSync(esteira, { recursive: true, force: true });
+    }
     const cardDe = (y) => { const k = y.chamadas[0]?.indexOf("--card") ?? -1; return k === -1 ? null : y.chamadas[0][k + 1]; };
     afirmar(cardDe(dispara(`gh pr create --body "**Card:** #42\n\nresto"`)) === "42", "create: --card vem da linha Card: #n do --body");
     writeFileSync(join(raiz, "corpo.md"), "Card: #43\n\nx\n");
