@@ -40,7 +40,7 @@ esteira ─────── entende (consulta o cérebro), divide em frentes,
         🧪 Validação em Dev (itens [comando] e [humano])
      ▼
 /gm-release ─── o trem: fila no corte → G5 por trem → PR do corte → main →
-        🚂 → ✅   tag calver → notas → verificação pós-deploy (do humano)
+        🚂 → ✅   tag (calver, ou a Tag do release do CLAUDE.md) → notas → verificação pós-deploy (do humano)
 ```
 
 Os cinco gates continuam, e o que mudou foi quem os atravessa. **G1** (critérios de aceite) e **G3**
