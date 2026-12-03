@@ -162,13 +162,19 @@ console.log("electron");
 const critEl = { k: 3, electron: { app: ".", passos: [{ acao: "clicar", seletor: "#abrir" }], asercao: { nome: "janela aberta", seletor: "h1", texto: "Painel" } } };
 const cfgEl = { textos: { h1: "Painel de controle" }, cliques: {} };
 d = driverFalso(cfgEl);
-a = await E.criar({ repoDir: tmp, driver: d, plataforma: "linux", env: { DISPLAY: ":0" } });
+a = await E.criar({ repoDir: tmp, driver: d, plataforma: "linux", env: { DISPLAY: ":0", XDG_RUNTIME_DIR: "/run/user/1" } });
 afirmar((await a.preparar()).ok, "com display, preparar passa");
 t = await a.executar(critEl, ctx);
 afirmar(t.passou && t.print.nome === "print-janela-aberta.png" && t.asercao === "janela aberta", "passa, com print e asserção nomeada");
 const op = d.reg.lancamentos[0];
 afirmar(op.args[0] === tmp && op.args.some((x) => x.startsWith("--user-data-dir=")) && !op.executablePath, "lança o app com perfil limpo (--user-data-dir) e sem ponte quando há display");
-afirmar(op.env.HOME === "/casa" && op.env.CLAUDE_CONFIG_DIR === "/casa/.claude" && op.env.DISPLAY === ":0" && !("GH_TOKEN" in op.env), "o app Electron recebe o ctx.env (a casa) mais o DISPLAY, sem token");
+afirmar(op.env.HOME === "/casa" && op.env.CLAUDE_CONFIG_DIR === "/casa/.claude" && op.env.DISPLAY === ":0" && !("GH_TOKEN" in op.env) && !("XDG_RUNTIME_DIR" in op.env), "o app Electron recebe o ctx.env (a casa) mais o DISPLAY, sem token e, no X11, sem XDG_RUNTIME_DIR");
+{
+  const dw = driverFalso(cfgEl);
+  const aw = await E.criar({ repoDir: tmp, driver: dw, plataforma: "linux", env: { WAYLAND_DISPLAY: "wayland-1", XDG_RUNTIME_DIR: "/run/user/1" } });
+  await aw.executar(critEl, ctx);
+  afirmar(dw.reg.lancamentos[0].env.XDG_RUNTIME_DIR === "/run/user/1", "com Wayland, o XDG_RUNTIME_DIR passa (o socket mora nele)");
+}
 const perfilEl = op.args.find((x) => x.startsWith("--user-data-dir=")).split("=")[1];
 afirmar(!existsSync(perfilEl) && d.reg.fechados === 1, "o perfil é apagado e o app fechado no fim");
 d = driverFalso(cfgEl);

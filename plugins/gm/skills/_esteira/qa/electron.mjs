@@ -13,8 +13,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ambienteDoApp, capturarConsole, executarPassos, resolverPlaywright } from "./playwright.mjs";
 
-// Do ambiente do processo, só o que abre a janela; o resto vem do ctx.env (a casa temporária).
-const TELA = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR"];
+// Do ambiente do processo, só o que abre a janela; o resto vem do ctx.env (a casa temporária). O
+// XDG_RUNTIME_DIR só com Wayland, que precisa dele para o socket: ele também abre o D-Bus de sessão
+// (e por ele o chaveiro), que o X11 não pede.
+const TELA = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"];
 const temXvfb = () => spawnSync("sh", ["-c", "command -v xvfb-run"], { encoding: "utf8" }).status === 0;
 
 export async function criar({ repoDir, driver, resolver, importar, plataforma = process.platform, env = process.env, xvfb = temXvfb, binarioElectron } = {}) {
@@ -45,6 +47,7 @@ export async function criar({ repoDir, driver, resolver, importar, plataforma = 
       const b = criterio.electron;
       if (!b) throw new Error(`critério ${criterio.k}: falta o bloco "electron"`);
       const tela = Object.fromEntries(TELA.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
+      if (env.WAYLAND_DISPLAY && env.XDG_RUNTIME_DIR) tela.XDG_RUNTIME_DIR = env.XDG_RUNTIME_DIR;
       const envApp = ambienteDoApp(ctx, criterio, { tela, envDoCriterio: b.env ?? {} });
       const perfil = mkdtempSync(join(tmpdir(), "qa-perfil-"));
       const opcoes = {
