@@ -25,23 +25,17 @@ mkdirSync(passos);
 writeFileSync(join(passos, "qa.md"), "# Passo qa\nRoteiro.\n");
 t("prompt novo: cabeçalho, corpo do passo e argumento", () => {
   const r = montarPrompt({ passo: "qa", card: "o/r#7", fase: 2, arg: "p --card 7", contexto: "Contexto X.", passosDir: passos });
-  assert.equal(r.forma, "novo");
+  assert.equal(r.passo, "qa");
   const linhas = r.prompt.split("\n");
   assert.equal(linhas[0], "[esteira passo=qa card=o/r#7 fase=2]");
   assert.ok(r.prompt.includes("# Passo qa\nRoteiro."));
   assert.ok(r.prompt.includes("\nArgumento: p --card 7\n"));
   assert.ok(r.prompt.trimEnd().endsWith("Contexto X."));
 });
-t("passo sem arquivo cai no /gm-<skill>", () => {
-  const casos = { especificar: "gm-spec", planejar: "gm-plan-tasks", implementar: "gm-implement", entregar: "gm-ship" };
-  for (const [p, s] of Object.entries(casos)) {
-    const r = montarPrompt({ passo: p, card: "o/r#7", arg: "7-x --card 7", passosDir: passos });
-    assert.equal(r.forma, "antigo");
-    assert.equal(r.skill, s);
-    assert.equal(r.prompt.split("\n")[0], `/${s} 7-x --card 7`);
+t("passo sem arquivo é erro claro, sem cair no /gm-<skill>", () => {
+  for (const p of ["especificar", "planejar", "implementar", "entregar"]) {
+    assert.throws(() => montarPrompt({ passo: p, card: "o/r#7", arg: "7-x --card 7", passosDir: passos }), /passo sem arquivo/);
   }
-  const m = montarPrompt({ passo: "entregar", card: "o/r#7", arg: "7-x --card 7 --merge", passosDir: passos });
-  assert.equal(m.prompt.split("\n")[0], "/gm-ship 7-x --card 7 --merge");
 });
 t("passo inválido ou desconhecido é erro", () => {
   assert.throws(() => montarPrompt({ passo: "../x", card: "o/r#1", passosDir: passos }));
@@ -71,15 +65,9 @@ t("linhas válidas", () => {
     assert.equal(r.motivo, "algo parou");
   }
   assert.equal(julgarLinha("FIM: PR #1 na dev").tipo, "FIM");
-  const antigo = julgarLinha("PROXIMO: /gm-ship 7-x --card 7");
-  assert.equal(antigo.tipo, "PROXIMO");
-  assert.equal(antigo.motivo, "/gm-ship 7-x --card 7");
-  const par = julgarLinha("PARADA: sem caso");
-  assert.equal(par.tipo, "PARADA");
-  assert.equal(par.caso, undefined);
 });
 t("linhas inválidas viram erro", () => {
-  for (const l of ["PARADA caso=f: x", "PARADA caso=: x", "PARADA caso=ab: x", "PROXIMO: faça algo", "PROXIMO: passo:", "FIM:", "Terminei.", "", "parada: x"]) {
+  for (const l of ["PARADA caso=f: x", "PARADA caso=: x", "PARADA caso=ab: x", "PROXIMO: faça algo", "PROXIMO: /gm-ship 7-x --card 7", "PARADA: sem caso", "PROXIMO: passo:", "FIM:", "Terminei.", "", "parada: x"]) {
     assert.equal(julgarLinha(l).tipo, "erro", l);
   }
 });
@@ -125,10 +113,10 @@ t("falso novo: parada com caso, qa e entregar --merge", () => {
   const f = falso("[esteira passo=entregar card=o/r#7 fase=1]\n\nArgumento: 7-x --card 7 --merge\n");
   assert.equal(f.tipo, "FIM");
 });
-t("falso antigo segue igual", () => {
-  const r = falso("/gm-plan-tasks 7-x --card 7\n");
-  assert.equal(r.tipo, "PROXIMO");
-  assert.equal(r.motivo, "/gm-implement 7-x --card 7");
+t("falso: prompt na forma antiga (/gm-<skill>) é recusado", () => {
+  const r = spawnSync("node", [join(aqui, "claude-falso.mjs"), "-p", "/gm-plan-tasks 7-x --card 7\n", "--output-format", "json"], { cwd: repo, encoding: "utf8", env: { ...process.env, FALSO_DIR: falsoDir } });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /sem o marcador/);
 });
 
 rmSync(tmp, { recursive: true, force: true });

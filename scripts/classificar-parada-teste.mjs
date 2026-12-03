@@ -174,7 +174,8 @@ afirmar(renomeada?.includes(celulaNova) && renomeada?.includes(celulaVelha), "(a
 
 // (b) uma linha **para** a mais, logo depois da última linha da tabela.
 const linhaExtra = "| Linha nova que o script não conhece | qualquer | **para** |";
-const ultimaLinhaDaTabela = "| Devolver comando `/gm-*` para alguém digitar | qualquer | **não faz** — vai na linha `PROXIMO:` |";
+// Uma linha da tabela que não é **para**, achada pela 1ª célula: o resto da linha muda com o texto da fonte.
+const ultimaLinhaDaTabela = convencoes.split("\n").find((l) => l.startsWith("| Devolver comando `/gm-*` para alguém digitar |"));
 const comExtra = convencoes.replace(ultimaLinhaDaTabela, `${ultimaLinhaDaTabela}\n${linhaExtra}`);
 afirmar(comExtra !== convencoes, "(b) a linha extra entrou no texto de teste");
 const extra = divergenciaDaLista(comExtra);

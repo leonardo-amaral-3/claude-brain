@@ -75,25 +75,32 @@ dentro delas. Mudou campo ou opcao no Project? Atualize esta secao, nao a skill.
 
 As skills `gm-*` não conhecem as regras deste workspace; elas leem daqui. Declare:
 
-- **Typecheck do CI**: o comando exato que o CI roda (`<comando>`). O `/gm-ship` o executa na
-  precondição 4 e não aceita outro; com CI e sem esta linha, ele pergunta. Sem CI: `não há CI`.
+- **Typecheck do CI**: o comando exato que o CI roda (`<comando>`). O passo `entregar` o executa no
+  portão local e não aceita outro; com CI e sem esta linha, ele pergunta. Sem CI: `não há CI`.
 - **Portão de teste**: o que roda local antes de abrir a PR (`<comandos>`, sempre com o typecheck
-  do CI) e onde roda a suíte inteira: `local` ou `CI`. Com `CI`, o `/gm-ship` abre a PR com a parte
+  do CI) e onde roda a suíte inteira: `local` ou `CI`. Com `CI`, o passo `entregar` abre a PR com a parte
   local verde e "entregue" é o CI verde. Sem esta linha, ele roda a suíte inteira local.
 - **Ambiente**: espaço livre mínimo (padrão 2 GB), como prover dependências numa worktree nova
   (ex.: junction para uma que já tem) e cada serviço de teste com o comando que prova que está de
-  pé. O `/gm-ship` e o `/gm-correcao` checam na entrada e param cedo com o motivo.
+  pé. Os passos `entregar` e `implementar` checam na entrada e param cedo com o motivo.
 - **Segundo humano**: há alguém, além de você, para revisar spec sensível (uma das categorias
-  sensíveis da política)? `sim` / `não`. O `/gm-spec` dispara um revisor de IA independente em toda spec
+  sensíveis da política)? `sim` / `não`. O passo `especificar` dispara um revisor de IA independente em toda spec
   sensível; com `não`, ele é o único olhar além do seu antes do G2.
 - **Ambiente de ensaio**: existe uma cópia de produção onde migration e tratamento de dado rodam
   antes de valer? `não`, ou o comando que o `/gm-release` roda contra ela e onde lê o resultado.
   Sem esta linha, trem sensível para e pergunta — nunca assume que ensaiou.
-- **Paralelo**: quantas sessões filhas o `/gm-frente` mantém abertas ao mesmo tempo, somando todas as
+- **Paralelo**: quantas sessões filhas o condutor da `esteira` mantém abertas ao mesmo tempo, somando todas as
   fases e ondas (`- **Paralelo**: <n>`). Sem esta linha, 3. O condutor também lê daqui o `## Board`
   e a `dev` de `## Branches`.
+- **Deploy**: como um merge na `main` chega à produção — o que dispara no merge, o que roda no boot
+  (migrations incluídas) e se há passo manual entre o merge e a produção. O `gm-release` lê daqui;
+  sem esta linha, ele trata o merge como deploy de produção imediato, sem passo manual, e para
+  pedindo que você declare.
+- **Migrations**: os caminhos das migrations e do arquivo de schema (`<globs>`). O `gm-release` os
+  usa para decidir se o trem é sensível; sem esta linha, ele procura no diff nomes com `migrat` ou
+  `schema`, avisa que a lista é palpite e pede a sua confirmação.
 - **Despacho**: se sessões headless (`claude -p`) rodam a esteira, lembre que a última linha da
-  resposta é `PROXIMO: /gm-<skill> <argumento>` ou `PARADA: <motivo>`. E se uma sessão orquestradora
+  resposta é `PROXIMO: passo:<id> [args]`, `PARADA caso=<a-e>: <motivo>` ou `FIM: <resumo>`. E se uma sessão orquestradora
   despacha as outras, as instruções dela — como despachar, os freios, o que decide sozinha — ficam
   num arquivo que só ela lê, **não neste `CLAUDE.md`**: ele é carregado por toda sessão despachada,
   e cada parágrafo aqui é pago em cada uma delas. O que a sessão decide sozinha e onde para está no

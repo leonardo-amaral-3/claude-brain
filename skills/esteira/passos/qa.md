@@ -3,6 +3,7 @@
 Read by a dispatched session (`[esteira passo=qa card=<repo>#<n> fase=<k>]`), in the card's worktree. The step is
 not a skill. You run the card's acceptance criteria through the surface adapter, record one verdict per
 criterion in the brain, and report. Everything the human reads is pt-BR; the card is `<repo>#<n>`.
+`<skills>` below is the **absolute, already expanded** path of the folder that holds `esteira/` (installed: the expansion of `$HOME/.claude/skills`, e.g. `/home/<user>/.claude/skills`; in a `claude-brain` checkout: `<repo>/skills` as an absolute path). Never write `~` inside the quoted commands (the shell does not expand it there), and never run a path relative to this file.
 
 ## Rules that do not bend
 
@@ -34,12 +35,12 @@ criterion in the brain, and report. Everything the human reads is pt-BR; the car
      `aberto` → nothing to run: go to step 6.
 2. **Write the criteria file** for `qa.mjs`: `{ "criterios": [ { "k", "texto", "<superficie>": { ... } } ] }`, the block
    named after the surface (`cli`, `web` or `electron`) with the steps and the assertion. The shape of each block is
-   in `skills/_esteira/qa/cli.mjs`, `web-url.mjs` and `electron.mjs`; a worked example is
-   `examples/qa-bug/criterios.json` (its `{{URL}}` placeholder is yours to replace with the app's URL; `qa.mjs` does not
+   in `<skills>/_esteira/qa/cli.mjs`, `web-url.mjs` and `electron.mjs`; a worked example, only in the `claude-brain`
+   repo (it is not installed), is `examples/qa-bug/criterios.json` (its `{{URL}}` placeholder is yours to replace with the app's URL; `qa.mjs` does not
    substitute anything). A `web` URL points to the local or rehearsal app (start it first, stop it after).
 3. **Run the QA.** The surface (`web-url`, `electron` or `cli`) is the `qa.superficie` of the repo's effective config.
    ```
-   node skills/_esteira/qa/qa.mjs --repo <dir> --card <n> --criterios <arquivo.json> --config <qa.json> \
+   node "<skills>/_esteira/qa/qa.mjs" --repo <dir> --card <n> --criterios <arquivo.json> --config <qa.json> \
         --workspace <WS> --repo-nome <repo> --head <sha> [--superficie <s>] [--planning <pasta>] \
         [--executor claude] [--k 1,3] [--saida <arquivo>]
    ```

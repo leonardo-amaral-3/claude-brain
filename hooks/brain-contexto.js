@@ -61,6 +61,13 @@ const candidatosDe = (arg) => {
   return saida;
 };
 
+// Prompt despachado pelo condutor da esteira (#113): a primeira linha e o marcador do protocolo
+//   [esteira passo=<id> card=<owner>/<repo>#<n> fase=<k>]
+// e o que vem depois e o ROTEIRO do passo, nao uma pergunta. Por isso o marcador so resolve a
+// ENTIDADE (o card nomeado nele) e nunca cai na busca aberta: buscar o texto de um roteiro de 300
+// linhas devolveria lixo com cara de relevante.
+const MARCADOR_ESTEIRA = /^\[esteira passo=([a-z][a-z0-9-]*) card=([^\s\]#]+)#(\d{1,6})(?: fase=\S+)?\]/;
+
 // Os passos 1 a 4 da precedencia: o argumento do slash command vira CHAVE do grafo. A query util
 // de um slash command nao e o nome do comando, e o ARGUMENTO — buscar "/gm-spec #11" por texto
 // devolve lixo (os tokens viram `gm`, `spec`, `11`), mas `#11` e a chave `card:claude-brain#11`.
@@ -495,12 +502,17 @@ const itensDoPasso5 = (primeiros, achados, jev) => {
     const arg = mSlash ? mSlash[1].trim() : '';
     // Telemetria: so o NOME do comando, e so se for um nome de verdade ('/home/x' tambem comeca com
     // barra e o hook o trata como slash, mas nao pode gravar caminho). Nunca o argumento.
-    reg.tipo = ehSlash ? 'slash' : 'texto';
+    // O marcador da esteira nunca e slash (comeca com `[`); o `passo=` e `[a-z0-9-]`, entao pode ir
+    // para a telemetria como nome do comando. O resto da primeira linha (repo, numero) nao vai.
+    const mEst = ehSlash ? null : prompt.match(MARCADOR_ESTEIRA);
+    reg.tipo = ehSlash ? 'slash' : mEst ? 'esteira' : 'texto';
     if (ehSlash) {
       const nome = prompt.match(/^\/\S+/)[0];
       reg.comando = /^\/[a-z0-9:_-]+$/i.test(nome) ? nome : '(outro)';
+    } else if (mEst) {
+      reg.comando = '[esteira passo=' + mEst[1] + ']';
     }
-    reg.alvo_chars = ehSlash ? arg.length : prompt.length;
+    reg.alvo_chars = ehSlash ? arg.length : mEst ? 0 : prompt.length;
 
     // Sem argumento nao ha o que resolver, e injetar ali e desperdicio puro: medido, 82 dos 373
     // slash commands (22%) nao tem argumento e 62 deles sao `/clear` — o contexto injetado seria
@@ -515,7 +527,7 @@ const itensDoPasso5 = (primeiros, achados, jev) => {
     // adiciona ruido, e ruido que reprova: `gm` e `explore` de `/gm-explore como funciona o
     // indexador` nao aparecem em resultado nenhum, e o filtro de relevancia la embaixo exige
     // metade dos tokens presentes — com a linha inteira, o passo 5 nunca injetaria.
-    const alvo = ehSlash ? arg : prompt;
+    const alvo = ehSlash ? arg : mEst ? '' : prompt;
 
     const ws = cfg.doCwd(String(h.cwd || ''));
     if (ws && ws.nome != null) reg.ws = String(ws.nome);
@@ -535,7 +547,20 @@ const itensDoPasso5 = (primeiros, achados, jev) => {
 
     // Passos 1 a 4 — ENTIDADE. So para slash command: e o argumento de um comando que e chave de
     // grafo; prompt normal e texto corrido e vai direto para o passo 5.
-    const ent = ehSlash ? resolverEntidade(db, ws, arg, String(h.cwd || '')) : null;
+    // Marcador da esteira: o card que ele nomeia (`card:<repo>#<n>`) e a chave direta; se o indice nao
+    // o tem, tenta o numero pela precedencia de sempre (repo do cwd, unicidade no workspace), mas so
+    // aceita o que for do MESMO repo do marcador: o `#5` de outro repo e contexto de outro card.
+    let ent = null;
+    if (ehSlash) {
+      ent = resolverEntidade(db, ws, arg, String(h.cwd || ''));
+    } else if (mEst) {
+      const repoDoMarcador = mEst[2].split('/').pop();
+      ent = db.prepare('SELECT ' + CAMPOS_ENT + ' FROM entidades WHERE chave = ?').get('card:' + repoDoMarcador + '#' + mEst[3]) || null;
+      if (!ent) {
+        const porNumero = resolverEntidade(db, ws, '#' + mEst[3], String(h.cwd || ''));
+        ent = porNumero && porNumero.repo === repoDoMarcador ? porNumero : null;
+      }
+    }
     if (DEBUG) {
       process.stderr.write(
         '[brain-contexto] arg=' + JSON.stringify(arg) + ' candidatos=' + JSON.stringify(candidatosDe(arg)) +
@@ -583,7 +608,7 @@ const itensDoPasso5 = (primeiros, achados, jev) => {
             ? 'abaixo, ela e ' + quantos
             : 'ela nao tem documento proprio; abaixo, ' + quantos;
         const texto =
-          'Cerebro (o argumento do comando resolveu `' + ent.chave + '` no grafo do indice; ' +
+          'Cerebro (' + (mEst ? 'o marcador da esteira' : 'o argumento do comando') + ' resolveu `' + ent.chave + '` no grafo do indice; ' +
           oQue + ' — voce nao gastou tool call nenhuma):\n\n' +
           slots.join('\n\n') +
           '\n\nIsto e a vizinhanca de UMA entidade, nao uma busca. ' +
@@ -607,6 +632,12 @@ const itensDoPasso5 = (primeiros, achados, jev) => {
           })
         );
       }
+    }
+
+    // Marcador sem entidade no indice: o resto do prompt e roteiro, nao pergunta. Nada de busca aberta.
+    if (mEst) {
+      reg.desfecho = 'sem_candidatos';
+      return fim();
     }
 
     // Passo 5 da precedencia — TEXTO. Argumento curto demais nao da busca: `#5` acha o mundo.

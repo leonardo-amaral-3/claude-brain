@@ -10,7 +10,7 @@ As três peças resolvem o mesmo problema — o de sempre começar do zero:
 | Peça | O que resolve |
 |---|---|
 | **[brain-mcp](brain-mcp/)** | O Claude não sabe por que aquele código existe. Indexa specs, docs, decisões, cards, PRs, commits e código-fonte num índice híbrido (BM25 + embeddings) e devolve isso em uma busca, em vez de dez `Grep`. |
-| **[skills `gm-*`](docs/esteira-gm.md)** | Cada dev conduz uma feature de um jeito. A esteira dá uma estação por vez, com portão explícito entre elas e o board do GitHub como fonte da verdade. |
+| **[a esteira](docs/esteira-gm.md)** | Cada dev conduz uma feature de um jeito. Você passa o contexto e o Claude conduz a esteira, um passo por sessão, com portão explícito entre eles e o board do GitHub como fonte da verdade. |
 | **[hooks](hooks/)** | O que se decide numa sessão morre com ela, e o que já está no índice só chega ao modelo se alguém lembrar de perguntar. O `SessionStart` injeta o briefing do que mudou; o `UserPromptSubmit` responde cada prompt com o contexto que ele pede, sem gastar chamada de ferramenta; o `SessionEnd` escreve a nota da sessão no cofre Obsidian. |
 
 Tudo roda **local**. O índice é um SQLite na sua máquina; os embeddings são gerados na CPU por um
@@ -76,12 +76,12 @@ cofre do Obsidian, e os repos ficam dentro dela:**
 
 ```
 ~/meu-workspace/              ← raiz do workspace = cofre do Obsidian
-├── CLAUDE.md                 ← as 2 regras + a seção ## Board que as skills gm-* leem
+├── CLAUDE.md                 ← as 2 regras + a seção ## Board que a esteira lê
 ├── claude/
 │   ├── diario/               ← notas de sessão      (hook SessionEnd + /diario)
 │   ├── decisoes/             ← decisões             (tool lembrar)
 │   └── mapas/                ← mapas de arquitetura (/mapear)
-├── planning/<card>-<slug>/   ← spec.md + tasks/     (gm-spec, gm-plan-tasks)
+├── planning/<card>-<slug>/   ← spec.md + tasks/     (passos `especificar` e `planejar`)
 ├── meu-repo/                 ← os REPOS ficam dentro do cofre
 └── outro-repo/
 ```
@@ -172,11 +172,11 @@ moram todos sob `data/` do brain, então precisam ser separados pelo nome do rep
 
 ### 3. O `CLAUDE.md` do workspace
 
-As skills `gm-*` **não têm ID de board escrito dentro delas** — leem tudo da seção `## Board` do
+A esteira e as skills `gm-*` **não têm ID de board escrito dentro delas** — leem tudo da seção `## Board` do
 `CLAUDE.md` do workspace. Copie [`templates/CLAUDE.example.md`](templates/CLAUDE.example.md) para a
 raiz do workspace e preencha; o próprio template traz os comandos `gh` que descobrem cada ID.
 
-Sem essa seção, as skills `gm-*` param e pedem — escrever card no board errado é pior que não
+Sem essa seção, a esteira para e pede — escrever card no board errado é pior que não
 escrever.
 
 ---
@@ -231,29 +231,27 @@ específico, e é isso que a passada semântica cobre.
 
 Detalhes de ranking, grafo e frescor do índice: [`brain-mcp/README.md`](brain-mcp/README.md).
 
-### A esteira `gm-*`
+### A esteira
 
-Uma estação por vez, cada uma com um portão explícito. Detalhe completo em
-[`docs/esteira-gm.md`](docs/esteira-gm.md).
+Você **não digita** `/gm-...`: passa o contexto (um pedido, um resumo, uma conversa colada) e o
+Claude conduz pela skill `esteira`, um passo por sessão, até a PR na `dev`. Ele só para para você nos
+cinco casos de [`docs/esteira-gm.md`](docs/esteira-gm.md) (release, escolha de produto, teste ou QA que
+não roda, orçamento, ação irreversível), sempre com o marcador `gm:parada`. Detalhe completo no doc.
 
-| Skill | Estação |
+| Entrada | O que faz |
 |---|---|
+| `esteira` | conduz o que você passou: divide em frentes, abre um card por frente e anda cada uma pelos passos `especificar`, `planejar`, `implementar`, `qa` e `entregar`, em ondas e frentes paralelas |
 | `/gm-triage` | 📥 relato bruto → demanda qualificada, deduplicada e tipada |
 | `/gm-card` | 📋 direção vira card com **critérios de aceite** (portão G1) |
-| `/gm-spec` | 🎯 a especificação única — requisitos + técnica, com crítica adversarial e aprovação humana |
-| `/gm-plan-tasks` | 🎯 spec vira 6-8 tasks independentes, cada uma um prompt completo |
-| `/gm-implement` | 🔨 executa **uma** task: branch certo, testes antes de apresentar, commit só após aprovação |
-| `/gm-ship` | 👀 fecha o loop: suíte completa, G4 de IA, PR com o contrato de aceite e, com as condições verdes, merge na dev |
-| `/gm-correcao` | 👀 parecer do review vira decisão registrada — corrigido, refutado ou promovido a card |
-| `/gm-release` | 🚂 o trem: fila no corte → G5 por trem → PR do corte → main → tag calver → notas de release |
-| `/gm-frente` | conduz um card ou épico pela esteira inteira, em ondas e fases paralelas, até a PR na dev (`<owner>/<repo>#<n>` + a entrega em palavras) |
-| `/gm-hotfix` | 🔴 trilho expedite para S1 real, com branch a partir de `main` |
-| `/gm-explore` | investigação read-only: "como isso funciona hoje?", com evidência `arquivo:linha` |
+| `/gm-release` | 🚂 o trem: fila no corte → G5 por trem → PR do corte → main → tag calver → notas de release; e o modo S1 do hotfix. É a única que o humano dispara |
+
+As estações antigas (`gm-spec`, `gm-plan-tasks`, `gm-implement`, `gm-ship`, `gm-correcao`, `gm-hotfix`,
+`gm-explore`, `gm-prd`, `gm-tech-spec`) e o `gm-frente` saíram no #113: viraram passos da `esteira` e o
+condutor. `./sync.sh status` lista o que ficou instalado de antes, e `./sync.sh push --remover-antigas`
+o remove.
 
 E fora da esteira: `/mapear` (mapa de arquitetura de um repo), `/diario` (nota da sessão),
 `/defuddle` (ler página web limpa).
-
-> `gm-tech-spec` está no repo apenas como redirecionamento — foi substituída por `/gm-spec`.
 
 ---
 
