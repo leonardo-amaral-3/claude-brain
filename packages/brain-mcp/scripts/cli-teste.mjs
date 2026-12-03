@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Testa a CLI `brain` (src/brain.ts -> dist/brain.js), sem rede e sem o `claude` de verdade: um `claude` falso no
-// PATH que grava o que recebeu e, no `mcp add`, escreve `mcpServers.brain` no ~/.claude.json do HOME temporário.
+// PATH que grava o que recebeu e, no `mcp add`, escreve `mcpServers.brain` no .claude.json de $CLAUDE_CONFIG_DIR (ou do HOME), como o Claude Code real.
 // Precisa de `npm run build`. Sai 0 se tudo passa, 1 se algo falha.
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -33,10 +33,10 @@ try {
 echo "$@" >> "${log}"
 if [ "$1 $2" = "mcp add" ]; then
   shift 6   # mcp add --scope user brain --
-  node -e 'const fs=require("fs"),p=process.env.HOME+"/.claude.json";const c=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")):{};c.mcpServers=c.mcpServers||{};c.mcpServers.brain={command:process.argv[1],args:process.argv.slice(2)};fs.writeFileSync(p,JSON.stringify(c))' "$@"
+  node -e 'const fs=require("fs"),p=(process.env.CLAUDE_CONFIG_DIR||process.env.HOME)+"/.claude.json";const c=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")):{};c.mcpServers=c.mcpServers||{};c.mcpServers.brain={command:process.argv[1],args:process.argv.slice(2)};fs.writeFileSync(p,JSON.stringify(c))' "$@"
 fi
 if [ "$1 $2" = "mcp remove" ]; then
-  node -e 'const fs=require("fs"),p=process.env.HOME+"/.claude.json";const c=JSON.parse(fs.readFileSync(p,"utf8"));delete c.mcpServers.brain;fs.writeFileSync(p,JSON.stringify(c))'
+  node -e 'const fs=require("fs"),p=(process.env.CLAUDE_CONFIG_DIR||process.env.HOME)+"/.claude.json";const c=JSON.parse(fs.readFileSync(p,"utf8"));delete c.mcpServers.brain;fs.writeFileSync(p,JSON.stringify(c))'
 fi
 exit 0
 `,
