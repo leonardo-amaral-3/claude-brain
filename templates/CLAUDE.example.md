@@ -86,6 +86,12 @@ As skills `gm-*` não conhecem as regras deste workspace; elas leem daqui. Decla
 - **Segundo humano**: há alguém, além de você, para revisar spec sensível (uma das categorias
   sensíveis da política)? `sim` / `não`. O passo `especificar` dispara um revisor de IA independente em toda spec
   sensível; com `não`, ele é o único olhar além do seu antes do G2.
+- **Validação local**: o comando que builda ou instala a branch para os critérios de aceite rodarem contra ela
+  (`- **Validação local**: \`<comando>\``). O passo `qa` roda sempre, antes da PR, e o `qa.mjs` executa este comando
+  na casa temporária que ele mesmo impõe (`HOME`, `CLAUDE_CONFIG_DIR` e `QA_CASA` apontados para ela; `claude`,
+  `codex` e `gh` bloqueados; a instalação viva conferida por hash antes e depois). Ele é lido do `CLAUDE.md` da
+  **base** (`origin/<dev>`), nunca da branch sob teste: a PR que muda este item só o usa depois de mergeada. Sem
+  esta linha, os critérios rodam contra a worktree, na mesma casa temporária.
 - **Ambiente de ensaio**: existe uma cópia de produção onde migration e tratamento de dado rodam
   antes de valer? `não`, ou o comando que o `/gm-release` roda contra ela e onde lê o resultado.
   Sem esta linha, trem sensível para e pergunta — nunca assume que ensaiou.

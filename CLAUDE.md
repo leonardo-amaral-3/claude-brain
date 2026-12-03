@@ -149,6 +149,9 @@ As skills `gm-*` leem daqui o que é deste repo:
   `packages/brain-mcp/node_modules` faltando → parar com o motivo; prover fora do passo `entregar` (junction ao
   checkout principal ou `npm ci`).
 - **Segundo humano**: não.
+- **Validação local**: `./install.sh --skip-build` — o `qa.mjs` já roda numa casa temporária, com `claude`,
+  `codex` e `gh` bloqueados; a instalação viva nunca é tocada. O `install.sh` grava
+  `packages/brain-mcp/brain.config.json` na worktree (ignorado pelo git).
 
 ## Branches
 
