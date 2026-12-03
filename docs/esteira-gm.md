@@ -180,7 +180,8 @@ frente lançada pelo humano (3 + 9), cada uma com o seu orçamento, disputando a
 prioridade** sobre a frente do humano: enquanto houver despachadas, a do humano pode andar mais
 devagar. O arquivo `<CLAUDE_HOME>/esteira/sem-despacho` desliga o despacho em todas as frentes da
 máquina na varredura seguinte, sem matar nada (os achados ficam em 📥 Triagem com o motivo
-`desligado`); apagá-lo religa. Uma frente despachada segue a mesma regra de merge das outras: mergeia
+`desligado`); apagá-lo religa o despacho para os achados seguintes, e os que já ficaram `desligado`
+seguem em Triagem até alguém lançar a frente deles. Uma frente despachada segue a mesma regra de merge das outras: mergeia
 na `dev` quando o `merge-dev.mjs` devolve `pode: true` e para com `caso=c` quando ele recusa (spec
 sensível, check, G4). O risco aceito é que tudo o que a sessão publica sai como OWNER, e nenhum filtro
 de autor separa um card lido por um humano de um criado por uma sessão induzida; os freios são os dois
