@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // O condutor da esteira (F4a do #113): conduz um card ou épico em ondas e fases paralelas, abrindo cada
 // passo como uma sessão headless (`claude -p`). É um processo à parte, como um CI: quem o lança só o
-// acompanha. Nasceu do `skills/gm-frente/frente.mjs`, que agora é um shim que delega para cá (a F4b ainda
-// chama o `gm-frente`; a F4c o remove). Node >= 20, só módulos nativos, ESM.
+// acompanha. Nasceu do `frente.mjs` da skill `gm-frente`, que saiu na F4c do #113. Node >= 20, só módulos nativos, ESM.
 //
 //   node condutor.mjs iniciar  --card <owner>/<repo>#<n> --workspace <dir> --checkout <dir> --base <dev>
 //                              --entrega-arquivo <arquivo> [--paralelo <n>] [--orcamento <n>] [--spec <caminho>]
@@ -14,8 +13,8 @@
 // Estado: ${CLAUDE_CONFIG_DIR:-~/.claude}/gm-frente/<owner>-<repo>-<n>/estado.json (troca atômica, `lib/frente-estado.mjs`).
 //
 // O que mudou em relação ao frente.mjs (task 5 da F4a, emendas E1–E5 da spec do #113):
-//   - cada sessão é montada e julgada por `lib/despacho.mjs`: protocolo novo (`[esteira passo=…]`) quando
-//     o passo tem arquivo em `skills/esteira/passos/`, `/gm-<skill>` quando não tem (E3);
+//   - cada sessão é montada e julgada por `lib/despacho.mjs`: protocolo `[esteira passo=…]` com o arquivo do
+//     passo em `skills/esteira/passos/` (passo sem arquivo é erro, F4c);
 //   - toda sessão toma uma vaga do semáforo global `lib/vagas.mjs` (`<CLAUDE_HOME>/esteira/vagas/`), que
 //     vale para todos os condutores da máquina (um por frente); o semáforo do ship, um por repo, segue local;
 //   - toda sessão reserva uma unidade do orçamento da frente antes do disparo, gravada no estado (E5);
@@ -693,12 +692,12 @@ class Condutor {
 
   // ─ sessão filha ──────────────────────────────────────────────────────────
   // Molde fixo: nada de freio, trailer nem suíte — isso mora no `## Modo despachado` das skills e no CLAUDE.md.
-  // O passo vai pelo `lib/despacho.mjs` (marcador e arquivo do passo, ou `/gm-<skill>` na transição da E3);
+  // O passo vai pelo `lib/despacho.mjs` (marcador e arquivo do passo);
   // este bloco é o contexto do despacho, que vem depois do argumento.
   montarPrompt({ estacao, arg, u, cwd, branchTxt, spec, task }) {
     const fase = u.pai ? `, fase do épico #${u.pai}` : "";
     const linhas = [
-      "Argumento do despacho (gerado pelo /gm-frente; o card é o da primeira linha):",
+      "Argumento do despacho (gerado pelo condutor; o card é o da primeira linha):",
       `- Card ${this.card.repoCompleto}#${u.card}${fase}. Spec: ${spec}.`,
       `- Onde trabalhar: ${cwd}, branch ${branchTxt}, base ${this.est.base}.${task ? ` Task: ${task} — só ela.` : ""}`,
       "- Outras sessões desta frente correm ao mesmo tempo em worktrees irmãs: não toque nelas nem no checkout principal.",
@@ -727,7 +726,7 @@ class Condutor {
     const prefixo = `${u.card}-${estacao}${taskId ? `-t${taskId}` : ""}`;
     const k = u.sessoes.filter((x) => x.id.startsWith(`${prefixo}-`) && /^\d+$/.test(x.id.slice(prefixo.length + 1))).length + 1;
     const id = `${prefixo}-${k}`;
-    const { prompt, forma } = this.montarPrompt({ estacao, arg, u, cwd, branchTxt, spec: this.caminhoSpec(u), task });
+    const { prompt } = this.montarPrompt({ estacao, arg, u, cwd, branchTxt, spec: this.caminhoSpec(u), task });
     const arqPrompt = join(this.dir, `prompt-${id}.txt`);
     writeFileSync(arqPrompt, prompt, { mode: 0o600 });
 
@@ -759,7 +758,7 @@ class Condutor {
         soltar.trocarPid(filho.pid);
       }
       this.salvar();
-      log(`#${u.card} abriu ${id} (pid ${filho.pid}, vaga ${soltar.vaga}, ${forma === "novo" ? `passo ${PASSO_DA_ESTACAO[estacao]}` : prompt.split("\n")[0]}): ${arg}`);
+      log(`#${u.card} abriu ${id} (pid ${filho.pid}, vaga ${soltar.vaga}, passo ${PASSO_DA_ESTACAO[estacao]}): ${arg}`);
 
       const limiteMs = this.est.limiteMin * 60 * 1000;
       let estourou = false;
@@ -1652,7 +1651,7 @@ export async function principal(argv) {
   return erroArg("uso: condutor.mjs iniciar|conduzir|estado …");
 }
 
-// Só roda como comando; importado (pelo shim do gm-frente, pelos testes) não. realpath dos dois lados.
+// Só roda como comando; importado (pelos testes) não. realpath dos dois lados.
 const ehScript = () => {
   try {
     return realpathSync(process.argv[1]) === realpathSync(ESTE_ARQUIVO);

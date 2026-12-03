@@ -208,7 +208,6 @@ function erroArg(msg) {
   return 2;
 }
 
-// Exportada para o shim do caminho antigo (`skills/gm-frente/ondas.mjs`) rodar a mesma CLI.
 export function main() {
   process.exit(principal(process.argv.slice(2)));
 }

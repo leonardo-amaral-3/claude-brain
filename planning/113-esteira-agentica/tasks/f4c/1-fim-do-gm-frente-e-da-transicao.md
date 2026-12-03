@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 1
 Depende de: —
 Toca: `skills/gm-frente/`, `skills/_esteira/condutor.mjs`, `skills/_esteira/lib/despacho.mjs`, `skills/_esteira/lib/ondas.mjs`, `scripts/gm-frente-teste.mjs`, `scripts/condutor-teste.mjs`, `scripts/esteira-lib-teste.mjs`, `scripts/claude-falso.mjs`, `scripts/despacho-teste.mjs`
