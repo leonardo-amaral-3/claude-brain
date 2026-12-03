@@ -512,6 +512,29 @@ console.log("\ncasa temporária do qa.mjs");
       afirmar(!existsSync(reg5), "e nenhum registro do head");
     }
 
+    console.log("sinal no meio do QA");
+    {
+      // A trava do repo presa por este processo (vivo): o qa.mjs fica esperando, num laço assíncrono.
+      const trava = join(r0.comum, "esteira", "qa.lock");
+      mkdirSync(dirname(trava), { recursive: true });
+      writeFileSync(trava, `${process.pid} teste`);
+      const arq = join(tmp, `crit-${nArq++}.json`);
+      writeFileSync(arq, JSON.stringify({ criterios: [{ k: 1, texto: "x", cli: sh("true") }] }));
+      const filho = spawn(process.execPath, [join(qaDir, "qa.mjs"), "--repo", r0.dir, "--card", "7", "--criterios", arq, "--superficie", "cli", "--workspace", ws, "--repo-nome", "r"], {
+        env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: claudeVivo, TMPDIR: tmpDoQa },
+        stdio: "ignore",
+      });
+      const saiu = new Promise((r) => filho.on("exit", (c) => r(c)));
+      const inicio = Date.now();
+      while (casasNoTmp().length === 0 && Date.now() - inicio < 10000) await new Promise((r) => setTimeout(r, 50));
+      const viuCasa = casasNoTmp().length > 0;
+      await new Promise((r) => setTimeout(r, 300));
+      filho.kill("SIGTERM");
+      const codigo = await saiu;
+      rmSync(trava, { force: true });
+      afirmar(viuCasa && codigo === 143 && casasNoTmp().length === 0, `SIGTERM no meio: sai 143 e a casa não fica para trás (código ${codigo})`);
+    }
+
     console.log("--manter-casa e argumentos");
     q = rodar(r0.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--manter-casa"]);
     afirmar(q.status === 0 && q.saida.casa && existsSync(join(q.saida.casa, "bin", "claude")), "--manter-casa deixa a casa e diz onde está");

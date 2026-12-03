@@ -175,10 +175,12 @@ try {
 // ---------------------------------------------------------------- casa temporária imposta
 const casa = mkdtempSync(join(tmpdir(), "qa-casa-"));
 const manterCasa = o["manter-casa"] === true;
-// `exit` cobre todas as saídas (uso, parada, fim normal): a casa nunca fica para trás.
+// `exit` cobre todas as saídas (uso, parada, fim normal): a casa nunca fica para trás. Um sinal sem
+// handler mata o Node sem `exit`, então SIGINT e SIGTERM (a sessão abortada pelo condutor) viram saída.
 process.on("exit", () => {
   if (!manterCasa) rmSync(casa, { recursive: true, force: true });
 });
+for (const [sinal, codigo] of [["SIGINT", 130], ["SIGTERM", 143]]) process.on(sinal, () => process.exit(codigo));
 mkdirSync(join(casa, "bin"));
 mkdirSync(join(casa, ".claude"));
 for (const nome of BLOQUEADOS) {
