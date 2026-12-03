@@ -69,7 +69,8 @@ quebrados e que nenhuma outra fase pega antes do merge. Tocados, só no que o ac
   blocos carimbados passa a ser `<skills>/esteira`.
 - `skills/esteira/passos/entregar.md`: o arquivo de tratamento ganha a linha `Portão local: verde em <sha>`, que o
   `merge-dev.mjs` lê com `--ci nao` e que o `gm-ship` antigo escrevia; o `atualizar` e a `## PR já aberta`
-  republicam o `gm:g4 rodada=`; o `PROXIMO` para task pendente nomeia o arquivo da task.
+  abrem uma rodada nova do painel sobre a faixa nova e publicam o `gm:g4 rodada=<nova>` (o `escolherRodada` não aceita
+  a rodada antiga depois de um merge da `dev`); o `PROXIMO` para task pendente nomeia o arquivo da task.
 - `skills/esteira/passos/especificar.md`: o card `gm:fase` vai ao item *Promotion* do passo 11, não ao 9.
 - `skills/esteira/passos/implementar.md`: o `PROXIMO` para o `entregar` leva `--card <n>`.
 - `skills/gm-card/SKILL.md`: o fechamento pelo protocolo prevalece sobre o item 1 do bloco carimbado, e o S1 é
