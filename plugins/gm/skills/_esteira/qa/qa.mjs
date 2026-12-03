@@ -104,12 +104,15 @@ const foraDoHeadDe = (dir, head, ignorar = null) => {
     if (!e) continue;
     const xy = e.slice(0, 2);
     const caminho = e.slice(3);
-    if (/[RC]/.test(xy)) i++; // a origem da renomeação (no índice ou na worktree), que não importa aqui
+    // Renomeação ou cópia (no índice ou na worktree): a origem vem na entrada seguinte, e também conta.
+    // Um `git mv` de fora para dentro de qa/<k>/ não pode esconder o arquivo que sumiu da origem.
+    const origem = /[RC]/.test(xy) ? entradas[++i] : null;
+    const doQa = (c) => c.startsWith(ignorar.prefixo) && ignorar.ks.has(c.slice(ignorar.prefixo.length).split("/")[0]);
     if (ignorar && caminho.startsWith(ignorar.prefixo)) {
       if (xy === "??") continue;
-      if (ignorar.ks.has(caminho.slice(ignorar.prefixo.length).split("/")[0])) continue;
+      if (doQa(caminho) && (!origem || doQa(origem))) continue;
     }
-    caminhos.push(caminho);
+    caminhos.push(origem ? `${origem} -> ${caminho}` : caminho);
   }
   if (caminhos.length === 0) return null;
   return `alterações não commitadas (${caminhos.slice(0, 5).join(", ")}${caminhos.length > 5 ? ` e mais ${caminhos.length - 5}` : ""})`;

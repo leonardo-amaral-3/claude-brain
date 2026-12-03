@@ -531,7 +531,7 @@ console.log("\ncasa temporária do qa.mjs");
       git(r5.dir, "add", "-N", "x");
       const st = git(r5.dir, "status", "--porcelain=v1", "-z").stdout;
       q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }]);
-      afirmar(!st.startsWith(" R") || (q.status === 3 && /alterações não commitadas \(x\)/.test(q.saida?.parada?.motivo ?? "")), `renomeação na worktree: o motivo cita só o destino, sem caminho cortado (${JSON.stringify(st)} → ${q.saida?.parada?.motivo})`);
+      afirmar(!st.startsWith(" R") || (q.status === 3 && /alterações não commitadas \(original\.txt -> x\)/.test(q.saida?.parada?.motivo ?? "")), `renomeação na worktree: o motivo cita origem e destino, sem caminho cortado (${JSON.stringify(st)} → ${q.saida?.parada?.motivo})`);
       git(r5.dir, "reset", "-q");
       rmSync(join(r5.dir, "x"), { force: true });
       git(r5.dir, "checkout", "--", ".");
@@ -566,6 +566,15 @@ console.log("\ncasa temporária do qa.mjs");
       afirmar(q.status === 0, `e de novo no mesmo head, com qa/1/ regravada e não commitada: código 0 (${q.saida?.parada?.motivo ?? q.stderr})`);
       q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }, { k: 2, texto: "y", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x", "--k", "2"]);
       afirmar(q.status === 3 && /qa\/1\//.test(q.saida?.parada?.motivo ?? ""), "mas a qa/1/ alterada numa execução que só roda o k 2: código 3 (não é do QA desta vez)");
+      git(r5.dir, "checkout", "--", ".");
+      git(r5.dir, "clean", "-fdq");
+      writeFileSync(join(r5.dir, "fonte.mjs"), "export const x = 1;\n");
+      git(r5.dir, "add", "-A");
+      git(r5.dir, "commit", "-q", "-m", "fonte");
+      git(r5.dir, "mv", "fonte.mjs", "planning/5-x/qa/1/fonte.mjs");
+      q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x"]);
+      afirmar(q.status === 3 && /fonte\.mjs -> planning\/5-x\/qa\/1\/fonte\.mjs/.test(q.saida?.parada?.motivo ?? ""), `git mv de fora para dentro de qa/<k>/: código 3, citando a origem (${q.saida?.parada?.motivo})`);
+      git(r5.dir, "reset", "-q", "--hard");
     }
 
     console.log("sinal no meio do QA");
