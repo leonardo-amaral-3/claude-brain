@@ -231,6 +231,85 @@ const CONDUTOR = join(raiz, "skills", "_esteira", "condutor.mjs");
 const OWNER = "own";
 const REPO = "repo";
 
+// Falsos da reta final (task 7), escritos uma vez numa pasta temporária. Todos leem $FALSO_DIR do mundo.
+//  - painel: o `BRAIN_PAINEL_FALSO` do painel.mjs (`node <script> <binário> <args>`, prompt no stdin). Responde
+//    pelo papel com a fila de `$FALSO_DIR/painel.json` ({"<papel>": [resposta, …]}; vazia → ok sem achados) e
+//    registra início e fim em `$FALSO_DIR/painel.jsonl`.
+//  - gh: na frente do gh-falso, cuida do que ele não tem: comentar (`api -X POST …/issues/<n>/comments`, com
+//    autor dono e associação OWNER) e ler os comentários de uma PR (número fora de issues.json).
+//  - claude: na frente do claude-falso. Com `$FALSO_DIR/corrigir` presente, o `entregar` sem `--merge` primeiro
+//    commita uma correção (o head anda), apaga o arquivo e segue como o falso de sempre.
+const falsosDir = mkdtempSync(join(tmpdir(), "frente-falsos-"));
+temporarios.push(falsosDir);
+const PAINEL_FALSO = join(falsosDir, "painel-falso.mjs");
+writeFileSync(PAINEL_FALSO, `
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const dir = process.env.FALSO_DIR;
+let stdin = "";
+for await (const c of process.stdin) stdin += c;
+const papel = (/papel=([a-z0-9-]+)/.exec(stdin.split("\\n")[0]) || [])[1] || "?";
+const inicio = Date.now();
+const arq = join(dir, "painel.json");
+const filas = existsSync(arq) ? JSON.parse(readFileSync(arq, "utf8")) : {};
+const resposta = (filas[papel] || []).shift() || { estado: "ok", motivo: null, resumo: "sem achados", achados: [] };
+writeFileSync(arq, JSON.stringify(filas));
+await new Promise((r) => setTimeout(r, 150));
+appendFileSync(join(dir, "painel.jsonl"), JSON.stringify({ papel, inicio, fim: Date.now(), cwd: process.cwd() }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(resposta), modelUsage: { "modelo-falso": { inputTokens: 1 } } }));
+`);
+const GH_COMENTA = join(falsosDir, "gh-comenta.mjs");
+writeFileSync(GH_COMENTA, `
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const dir = process.env.FALSO_DIR;
+const a = process.argv.slice(2);
+const alvo = a.find((x) => /^repos\\//.test(x)) || "";
+const m = /^repos\\/[^/]+\\/[^/]+\\/issues\\/(\\d+)\\/comments$/.exec(alvo);
+const arq = (n) => join(dir, "comentarios", n + ".json");
+const ler = (n) => (existsSync(arq(n)) ? JSON.parse(readFileSync(arq(n), "utf8")) : []);
+const i = a.indexOf("-X");
+const metodo = i >= 0 ? a[i + 1] : "GET";
+if (a[0] === "api" && m && metodo === "POST") {
+  const campo = a[a.indexOf("-F") + 1] || "";
+  const body = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
+  const lista = ler(m[1]);
+  const id = 90000 + Math.floor(Math.random() * 9999) + lista.length;
+  lista.push({ id, body, user: { login: "own" }, author: { login: "own" }, authorAssociation: "OWNER" });
+  mkdirSync(join(dir, "comentarios"), { recursive: true });
+  writeFileSync(arq(m[1]), JSON.stringify(lista));
+  process.stdout.write(JSON.stringify({ id }) + "\\n");
+  process.exit(0);
+}
+const issues = JSON.parse(readFileSync(join(dir, "issues.json"), "utf8"));
+if (a[0] === "api" && m && metodo === "GET" && !issues[m[1]]) {
+  process.stdout.write(JSON.stringify(ler(m[1])) + "\\n");
+  process.exit(0);
+}
+const r = spawnSync(process.execPath, [${JSON.stringify(join(aqui, "gh-falso.mjs"))}, ...a], { stdio: "inherit" });
+process.exit(r.status ?? 1);
+`);
+const CLAUDE_CORRIGE = join(falsosDir, "claude-corrige.mjs");
+writeFileSync(CLAUDE_CORRIGE, `
+import { spawnSync } from "node:child_process";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const dir = process.env.FALSO_DIR;
+const a = process.argv.slice(2);
+const prompt = a[a.indexOf("-p") + 1] || "";
+const ship = /^\\/gm-ship |^\\[esteira passo=entregar /.test(prompt) && !/--merge/.test(prompt.split("\\n")[0] + (/^Argumento: (.*)$/m.exec(prompt)?.[1] || ""));
+if (ship && existsSync(join(dir, "corrigir"))) {
+  const g = (...x) => spawnSync("git", ["-c", "user.name=falso", "-c", "user.email=falso@falso", "-c", "commit.gpgsign=false", ...x], { encoding: "utf8" });
+  writeFileSync("correcao.txt", "achado corrigido\\n");
+  g("add", "correcao.txt");
+  g("commit", "-q", "-m", "fix: achado do painel");
+  rmSync(join(dir, "corrigir"));
+}
+// No mesmo processo (o PID que o condutor grava é o que o falso registra): o falso lê o mesmo argv.
+await import(${JSON.stringify(pathToFileURL(join(aqui, "claude-falso.mjs")).href)});
+`);
+
 const escreverJson = (arq, obj) => {
   mkdirSync(dirname(arq), { recursive: true });
   writeFileSync(arq, JSON.stringify(obj, null, 2));
@@ -272,7 +351,7 @@ function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd
   git(checkout, "commit", "-q", "-m", "base");
   git(checkout, "push", "-q", "origin", "dev");
 
-  for (const [nome, alvo] of [["claude", CLAUDE_FALSO], ["gh", GH_FALSO]]) {
+  for (const [nome, alvo] of [["claude", CLAUDE_CORRIGE], ["gh", GH_COMENTA]]) {
     writeFileSync(join(bin, nome), `#!/bin/sh\nexec "${process.execPath}" "${alvo}" "$@"\n`);
     chmodSync(join(bin, nome), 0o755);
   }
@@ -296,6 +375,8 @@ function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd
     PATH: `${bin}:${process.env.PATH}`,
     CLAUDE_CONFIG_DIR: cfg,
     ESTEIRA_PASSOS_DIR: passos,
+    BRAIN_PAINEL_FALSO: PAINEL_FALSO,
+    BRAIN_PAINEL_TIMEOUT_MS: "20000",
     GM_FRENTE_VAGA_PASSO_MS: "50",
     FALSO_DIR: falso,
     GIT_AUTHOR_NAME: "t",
@@ -716,7 +797,10 @@ console.log("épico: duas cadeias andam ao mesmo tempo, cada uma até a sua PR (
   const primeiras = (re) => todos.map((t) => t.split("\n")[0]).filter((l) => re.test(l)).length;
   afirmar(primeiras(/^\/gm-plan-tasks 78-epico --card (79|80)$/) === 2, "gramática: /gm-plan-tasks <pasta> --card <n>");
   afirmar(primeiras(/^\/gm-implement 78-epico --card 79 --branch feat\/79-fase-um --task planning\/78-epico\/tasks\/f1\/[12]-[a-z]+\.md$/) === 2, "gramática: /gm-implement <pasta> --card <n> --branch <b> --task <arquivo relativo à raiz>");
-  afirmar(primeiras(/^\/gm-ship 78-epico --card (79|80)$/) === 2 && primeiras(/^\/gm-ship 78-epico --card (79|80) --merge$/) === 2, "gramática: /gm-ship <pasta> --card <n> [--merge]");
+  afirmar(
+    primeiras(/^\/gm-ship 78-epico --card (79|80) rodada=codigo-[0-9a-f]{12}-\d{8}T\d{6}$/) === 2 && primeiras(/^\/gm-ship 78-epico --card (79|80) --merge rodada=codigo-[0-9a-f]{12}-\d{8}T\d{6}$/) === 2,
+    "gramática: /gm-ship <pasta> --card <n> [--merge] rodada=<rodada do painel codigo no head> (E4)",
+  );
   const extras = readdirSync(mu.estadoDir(78)).filter((f) => /\.sh$|^base|^cadeia|^comum/.test(f));
   afirmar(extras.length === 0, "nenhum arquivo de despacho escrito à mão: a pasta de estado só tem o que o condutor gerou (R1.3)");
 }
@@ -1033,7 +1117,7 @@ console.log("F4a: o condutor chamado direto leva um card solo até a PR mergeada
   const ini = iniciarFrente(mu, 5, [], { script: CONDUTOR });
   const est = await esperarCondutor(mu, 5);
   afirmar(ini.status === 0 && unidade(est, 5).resultado === "concluida", `concluida (${unidade(est, 5).motivo || ""})`);
-  afirmar(est.versao === 2 && est.orcamento.reservado === 4 && est.orcamento.teto === 40, `estado v2 conta 4 sessões no orçamento padrão de 40 (${JSON.stringify(est.orcamento)})`);
+  afirmar(est.versao === 2 && est.orcamento.reservado === 7 && est.orcamento.teto === 40, `estado v2 conta 7 sessões (4 da cadeia e 3 papéis do painel) no orçamento padrão de 40 (${JSON.stringify(est.orcamento)})`);
   afirmar(unidade(est, 5).sessoes.every((x) => typeof x.intencao === "number" && typeof x.pid === "number"), "cada sessão gravou a intenção e depois o PID");
   const vagas = join(mu.cfg, "esteira", "vagas");
   afirmar(existsSync(vagas) && readdirSync(vagas).length === 0, "as vagas ficam em <CLAUDE_HOME>/esteira/vagas/ e saem todas soltas no fim");
@@ -1099,7 +1183,7 @@ console.log("F4a: orçamento da frente (E5, R9 d)");
   // Teto maior na retomada: segue de onde estava.
   mu.iniciar(["--reabrir", "--orcamento", "10"]);
   const est3 = await esperarCondutor(mu, 5);
-  afirmar(unidade(est3, 5).resultado === "concluida" && est3.orcamento.reservado === 4, `com teto 10 a frente conclui, e a conta continua (${est3.orcamento.reservado})`);
+  afirmar(unidade(est3, 5).resultado === "concluida" && est3.orcamento.reservado === 7, `com teto 10 a frente conclui, e a conta continua (${est3.orcamento.reservado})`);
 }
 
 console.log("F4a: protocolo de despacho — passo com arquivo no formato novo, sem arquivo no /gm-<skill> (E3)");
@@ -1114,7 +1198,7 @@ console.log("F4a: protocolo de despacho — passo com arquivo no formato novo, s
   const impl = ler("prompt-5-implement-t1-1.txt").split("\n");
   afirmar(impl[0] === "[esteira passo=implementar card=own/repo#5 fase=1]" && impl.includes("# Passo implementar"), "implementar sai com o marcador e o conteúdo do passo");
   afirmar(impl.includes("Argumento: 5-solo --card 5 --branch feat/5-solo --task planning/5-solo/tasks/1-a.md"), "o argumento vai na linha Argumento:");
-  afirmar(/^\/gm-plan-tasks 5-solo --card 5$/.test(ler("prompt-5-plan-tasks-1.txt").split("\n")[0]) && /^\/gm-ship 5-solo --card 5$/.test(ler("prompt-5-ship-1.txt").split("\n")[0]), "planejar e entregar, sem arquivo, caem no /gm-<skill>");
+  afirmar(/^\/gm-plan-tasks 5-solo --card 5$/.test(ler("prompt-5-plan-tasks-1.txt").split("\n")[0]) && /^\/gm-ship 5-solo --card 5 rodada=codigo-\S+$/.test(ler("prompt-5-ship-1.txt").split("\n")[0]), "planejar e entregar, sem arquivo, caem no /gm-<skill>");
   afirmar(/^PROXIMO: passo:implementar /.test(JSON.parse(ler("saida-5-implement-t1-1.json")).result.trim().split("\n").pop()), "a sessão do passo novo fechou em PROXIMO: passo:… e o condutor seguiu");
 }
 {
@@ -1218,6 +1302,123 @@ console.log("F4a retomada: queda entre o merge da task e a remoção da worktree
 // Seções seguintes (tasks 2 a 5 da F1): `falsos`, `iniciar`/`estado`/unidades/trava, estações,
 // prompt gerado, onda paralela, conflito, retomada. Entram aqui, antes do fecho abaixo.
 // ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// F4a (#113, task 7): reta final — QA, painel `codigo` no próprio condutor (E4), `entregar` e o resumo por
+// etapa no card (R10). O painel roda pelo `BRAIN_PAINEL_FALSO` do mundo; nada chama executor de verdade.
+const lerJsonl = (arq) => (existsSync(arq) ? readFileSync(arq, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+const papeisDoPainel = (mu) => lerJsonl(join(mu.falso, "painel.jsonl"));
+const rodadasCodigo = (u) => (u.rodadas || []).filter((r) => r.etapa === "codigo");
+function comQa(mu) {
+  escreverJson(join(mu.cfg, "brain-workspaces.json"), { workspaces: [{ nome: "t", prefixo: mu.ws, qa: { superficie: "cli" } }] });
+  writeFileSync(join(mu.passos, "qa.md"), "# Passo qa\n\nExecute os critérios.\n");
+}
+const marcadores = (mu, n) => mu.comentarios(n).map((c) => /<!-- gm:resumo card=\d+ etapa=(\S+) chave=(\S+) -->/.exec(c.body)).filter(Boolean).map((m) => `${m[1]}:${m[2]}`);
+const semRepetir = (lista) => new Set(lista).size === lista.length;
+
+console.log("F4a reta final: painel com achado → entregar corrige → rodada nova no head novo → PR (E4, R2, R3)");
+{
+  const mu = mundoSolo();
+  const achado = { estado: "ok", motivo: null, resumo: "um achado", achados: [{ severidade: "media", arquivo: "README.md", linha: 1, titulo: "um achado", evidencia: "README.md:1", sugestao: "corrigir" }] };
+  escreverJson(join(mu.falso, "painel.json"), { revisor: [achado] });
+  writeFileSync(join(mu.falso, "corrigir"), "");
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `concluida (${u.motivo || ""})`);
+  const rodadas = rodadasCodigo(u);
+  afirmar(rodadas.length === 2 && rodadas[0].head !== rodadas[1].head, `duas rodadas codigo, uma por head (${rodadas.length})`);
+  const dir = mu.estadoDir(5);
+  const primeira = (f) => readFileSync(join(dir, f), "utf8").split("\n")[0];
+  afirmar(primeira("prompt-5-ship-1.txt").endsWith(` rodada=${rodadas[0]?.rodada}`), "o entregar recebe a rodada do head em que o painel achou");
+  afirmar(primeira("prompt-5-ship-merge-1.txt").endsWith(` --merge rodada=${rodadas[1]?.rodada}`), "o entregar --merge recebe a rodada nova, do head corrigido");
+  afirmar(git(u.worktree, "log", "-1", "--format=%s %H").trim() === `fix: achado do painel ${rodadas[1]?.head}`, "a rodada nova é a do head com a correção do entregar");
+  const parecer = join(mu.checkout, ".git", "esteira", "pareceres", rodadas[0]?.rodada ?? "x", "revisor.json");
+  afirmar(existsSync(parecer) && lerJson(parecer).achados.length === 1 && lerJson(parecer).head_revisado === rodadas[0]?.head, "o achado está no parecer da primeira rodada, em <git-common-dir>/esteira/pareceres/, com o head revisado");
+  afirmar(papeisDoPainel(mu).length === 6, `dois painéis de três papéis (revisor, arquiteto, seguranca?) (${papeisDoPainel(mu).length})`);
+}
+
+console.log("F4a reta final: repo com qa → o passo qa roda antes do painel");
+{
+  const mu = mundoSolo();
+  comQa(mu);
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `concluida (${u.motivo || ""})`);
+  const qa = mu.sessoes().filter((x) => x.estacao === "qa");
+  const fimQa = qa.find((x) => x.evento === "fim")?.t ?? Infinity;
+  const inicioPainel = Math.min(...papeisDoPainel(mu).map((x) => x.inicio));
+  afirmar(qa.filter((x) => x.evento === "inicio").length === 1 && fimQa < inicioPainel, "uma sessão de qa, terminada antes do primeiro papel do painel");
+  afirmar(readFileSync(join(mu.estadoDir(5), "prompt-5-qa-1.txt"), "utf8").split("\n")[0] === "[esteira passo=qa card=own/repo#5 fase=1]", "o qa sai pelo protocolo novo, com o passo da F3");
+  afirmar(u.qa?.head === rodadasCodigo(u)[0]?.head, "o qa vale para o head que o painel revisou");
+}
+{
+  const mu = mundoSolo({ claude: { comportamento: { "qa:5": { acao: "parada", motivo: "sem fixture de login", caso: "c" } } } });
+  comQa(mu);
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.estacao === "qa" && /sem fixture de login/.test(u.motivo), `qa em PARADA caso=c para a unidade (${u.caso} ${u.estacao} ${u.motivo})`);
+  afirmar(papeisDoPainel(mu).length === 0 && !mu.sessoes().some((x) => x.estacao === "ship"), "nem painel nem entregar depois da parada do qa");
+}
+
+console.log("F4a reta final: cada papel do painel ocupa vaga e conta no orçamento (E4, E5)");
+{
+  const mu = mundoSolo();
+  mu.iniciar(["--paralelo", "1"]);
+  const est = await esperarCondutor(mu, 5);
+  afirmar(unidade(est, 5).resultado === "concluida", "teto 1: concluida");
+  const todos = [
+    ...papeisDoPainel(mu).map((x) => ({ ini: x.inicio, fim: x.fim })),
+    ...intervalos(mu).filter((x) => x.fim !== null),
+  ];
+  const cruzam = todos.some((a, i) => todos.some((b, j) => i < j && sobrepoe(a, b)));
+  afirmar(papeisDoPainel(mu).length === 3 && !cruzam, "teto global 1: os três papéis e as sessões da cadeia nunca se sobrepõem");
+  afirmar(est.orcamento.motivos.filter((m) => /^5-painel-/.test(m)).length === 3, `três unidades do orçamento para os papéis (${JSON.stringify(est.orcamento.motivos)})`);
+}
+{
+  const mu = mundoSolo();
+  mu.iniciar(["--orcamento", "3"]);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "d" && u.estacao === "painel" && /5-painel-/.test(u.motivo), `o orçamento estoura num papel → PARADA caso=d no painel (${u.caso} ${u.estacao} ${u.motivo})`);
+  afirmar(est.orcamento.reservado === 3 && !mu.sessoes().some((x) => x.estacao === "ship"), "nada passa do teto e o entregar não abre");
+}
+
+console.log("F4a resumo por etapa no card (R10)");
+{
+  const mu = mundoSolo();
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  const noCard = marcadores(mu, 5);
+  const naPr = marcadores(mu, u.pr);
+  afirmar(igual(noCard.map((m) => m.split(":")[0]), ["implement", "painel", "entregar"]), `um comentário por etapa no card, na ordem (${noCard.join(", ")})`);
+  afirmar(igual(naPr, [`final:pr-${u.pr}`]), `o resumo final vai na PR (${naPr.join(", ")})`);
+  const painel = mu.comentarios(5).find((c) => c.body.includes("etapa=painel"))?.body || "";
+  afirmar(/Divergências: nenhuma\./.test(painel) && /Custo até aqui: \d+ de 40 sessões/.test(painel) && painel.includes(rodadasCodigo(u)[0]?.rodada), "o resumo do painel traz a rodada, as divergências e o custo em sessões");
+}
+{
+  // Queda com a sessão de qa no ar e os resumos apagados do estado (como se o condutor caísse entre comentar e
+  // gravar): a retomada adota o qa, não o roda de novo, e nenhum resumo se repete no card.
+  const mu = mundoSolo({ claude: { comportamento: { "qa:5": { duracaoMs: 1500 } } } });
+  comQa(mu);
+  const r1 = comQueda(mu, "pid:qa", () => mu.iniciar());
+  afirmar(await ate(() => !pidVivo(r1.json.pid), 30000, 50), "o condutor caiu com o qa no ar");
+  const dir = mu.estadoDir(5);
+  const e = lerJson(join(dir, "estado.json"));
+  afirmar((unidade(e, 5).resumos || []).includes("implement:tasks"), "antes da queda, o resumo do implement já tinha saído");
+  for (const x of e.unidades) x.resumos = [];
+  escreverJson(join(dir, "estado.json"), e);
+  await relancar(mu, 5, r1);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `a unidade termina (${u.motivo || "concluida"})`);
+  afirmar(mu.sessoes().filter((x) => x.evento === "inicio" && x.estacao === "qa").length === 1, "o qa adotado não roda de novo");
+  const noCard = marcadores(mu, 5);
+  afirmar(semRepetir(noCard) && noCard.filter((m) => m.startsWith("implement:")).length === 1, `nenhum resumo duplicado depois da retomada (${noCard.join(", ")})`);
+  afirmar(semRepetir(marcadores(mu, u.pr)), "nem na PR");
+}
 
 console.log(falhas === 0 ? "\ntudo verde" : `\n${falhas} falha(s)`);
 process.exit(falhas === 0 ? 0 : 1);
