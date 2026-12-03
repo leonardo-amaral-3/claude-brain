@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "..");
-const E = await import(pathToFileURL(join(raiz, "skills", "_esteira", "lib", "frente-estado.mjs")).href);
+const E = await import(pathToFileURL(join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "frente-estado.mjs")).href);
 let falhas = 0;
 const afirmar = (ok, msg) => {
   console.log(`  ${ok ? "ok  " : "FALHA"} ${msg}`);

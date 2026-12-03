@@ -8,7 +8,7 @@ montadas** para o brain, as skills e os hooks se encontrarem.
 > **A raiz do workspace é o cofre do Obsidian. Os repos ficam dentro dela.**
 
 Não são duas coisas: você abre a raiz do workspace no Obsidian, e ela contém tanto as notas quanto
-os repositórios de código. É isso que faz uma nota poder citar `processos-core/src/aih.ts` e o
+os repositórios de código. É isso que faz uma nota poder citar `loja-api/src/estornoParcial.ts` e o
 brain saber que aquele arquivo existe — os dois vivem sob a mesma raiz.
 
 Um workspace é qualquer pasta que tenha uma subpasta `claude/`. É por ela que os hooks reconhecem
@@ -30,7 +30,7 @@ onde estão.
 │   └── brain-mcp/                  ← opcional: o servidor pode morar aqui ou fora
 │
 ├── planning/                       ← specs de feature, uma pasta por feature
-│   ├── 1072-gestao-aihs-fragmento/
+│   ├── 214-estorno-parcial/
 │   │   ├── spec.md                 ← a spec única (gm-spec)
 │   │   └── tasks/                  ← uma task por arquivo (gm-plan-tasks)
 │   └── _arquivo/                   ← features encerradas → indexadas como status=arquivado

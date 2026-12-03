@@ -1,0 +1,21 @@
+{
+  "name": "brain-for-work",
+  "owner": {
+    "name": "Leonardo Amaral",
+    "url": "https://github.com/leonardo-amaral-3"
+  },
+  "plugins": [
+    {
+      "name": "brain",
+      "source": "./plugins/brain",
+      "description": "Memória e contexto do produto para o Claude Code",
+      "version": "0.1.0"
+    },
+    {
+      "name": "gm",
+      "source": "./plugins/gm",
+      "description": "Esteira de entrega agêntica conduzida pelo Claude",
+      "version": "0.2.0"
+    }
+  ]
+}

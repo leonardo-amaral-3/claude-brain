@@ -1,13 +1,13 @@
 # Configuracao pessoal — cada maquina tem a sua, criada pelo instalador a partir do .example
-brain-mcp/brain.config.json
-brain-mcp/brain.config.json.bak*
+packages/brain-mcp/brain.config.json
+packages/brain-mcp/brain.config.json.bak*
 
 # Gerado
-brain-mcp/node_modules/
-brain-mcp/dist/
-brain-mcp/data/
+packages/brain-mcp/node_modules
+packages/brain-mcp/dist/
+packages/brain-mcp/data/
 # O ref base que o `eval --base` compila na hora; nasce e morre na rodada
-brain-mcp/dist-base/
+packages/brain-mcp/dist-base/
 
 # Rascunho local
 *.bak
@@ -16,3 +16,7 @@ brain-mcp/dist-base/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Dado do consumidor: mora na instalacao e na pasta privada, nunca aqui (o sync tambem os pula; manifesto.json > privados)
+packages/brain-mcp/scripts/golden.json
+packages/brain-mcp/scripts/smoke-casos.json

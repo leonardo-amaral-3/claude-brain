@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
-const painelMjs = join(raiz, "skills", "_esteira", "painel.mjs");
+const painelMjs = join(raiz, "plugins", "gm", "skills", "_esteira", "painel.mjs");
 let P;
 try {
   P = await import(painelMjs);

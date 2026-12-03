@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Testa hooks/config-efetiva.cjs (o resolvedor da config efetiva) sem rede, sem `gh` e sem `claude`.
+// Testa plugins/brain/hooks/config-efetiva.cjs (o resolvedor da config efetiva) sem rede, sem `gh` e sem `claude`.
 // Uso: node scripts/config-efetiva-teste.mjs
 // Sai 0 se tudo passa, 1 se algum caso falha (vermelho: a PR não abre), 2 se o ambiente não deixa medir.
 // Modo privado (só na máquina do mantenedor): `--pack <pasta do pack> --referencia <pasta congelada>`
@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
-const caminhoModulo = join(raiz, "hooks", "config-efetiva.cjs");
+const caminhoModulo = join(raiz, "plugins", "brain", "hooks", "config-efetiva.cjs");
 const require = createRequire(import.meta.url);
 let M;
 try {
@@ -559,7 +559,7 @@ console.log("fachada hooks/brain-config.js: com o .cjs, sem o .cjs (cai no legad
 {
   const copiar = (comResolvedor) => {
     const d = mkdtempSync(join(tmp, "fachada-"));
-    writeFileSync(join(d, "brain-config.js"), readFileSync(join(raiz, "hooks", "brain-config.js")));
+    writeFileSync(join(d, "brain-config.js"), readFileSync(join(raiz, "plugins", "brain", "hooks", "brain-config.js")));
     if (comResolvedor) writeFileSync(join(d, "config-efetiva.cjs"), readFileSync(caminhoModulo));
     return join(d, "brain-config.js");
   };
@@ -600,7 +600,7 @@ console.log("cópias de hooks para pasta temporária e listas do sync levam o co
 {
   const le = (...p) => readFileSync(join(raiz, ...p), "utf8");
   for (const f of ["injecao.mjs", "jev.mjs", "telemetria.mjs"]) {
-    afirmar(le("brain-mcp", "scripts", f).includes("config-efetiva.cjs"), `brain-mcp/scripts/${f} copia o config-efetiva.cjs`);
+    afirmar(le("packages", "brain-mcp", "scripts", f).includes("config-efetiva.cjs"), `packages/brain-mcp/scripts/${f} copia o config-efetiva.cjs`);
   }
   // Desde a F4c do #113 a lista de hooks versionados mora em manifesto.json; os dois sync leem de lá.
   const manifesto = JSON.parse(le("manifesto.json"));
@@ -714,11 +714,16 @@ console.log("painel, qa e autores: padrão do preset, pack, workspace, listas e 
   afirmar(cli(["painel", "--cwd"]).status === 2, "CLI painel: opção sem valor → código 2");
 }
 
-console.log("a cópia do resolvedor no MCP é idêntica à dos hooks (R1.3)");
+console.log("as três cópias do resolvedor (hooks do plugin brain, MCP, lib do plugin gm) e as duas do helper de caminhos são idênticas (R1.3, F5)");
 {
-  const a = readFileSync(join(raiz, "hooks", "config-efetiva.cjs"));
-  const b = readFileSync(join(raiz, "brain-mcp", "src", "config-efetiva.cjs"));
-  afirmar(a.equals(b), "hooks/config-efetiva.cjs e brain-mcp/src/config-efetiva.cjs são iguais byte a byte");
+  const a = readFileSync(join(raiz, "plugins", "brain", "hooks", "config-efetiva.cjs"));
+  const b = readFileSync(join(raiz, "packages", "brain-mcp", "src", "config-efetiva.cjs"));
+  const c = readFileSync(join(raiz, "plugins", "gm", "lib", "config-efetiva.cjs"));
+  afirmar(a.equals(b), "plugins/brain/hooks/config-efetiva.cjs e packages/brain-mcp/src/config-efetiva.cjs são iguais byte a byte");
+  afirmar(a.equals(c), "plugins/brain/hooks/config-efetiva.cjs e plugins/gm/lib/config-efetiva.cjs são iguais byte a byte");
+  const h1 = readFileSync(join(raiz, "plugins", "gm", "lib", "caminhos.mjs"));
+  const h2 = readFileSync(join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "caminhos.mjs"));
+  afirmar(h1.equals(h2), "plugins/gm/lib/caminhos.mjs e plugins/gm/skills/_esteira/lib/caminhos.mjs são iguais byte a byte");
 }
 
 // ---- modo privado: só na máquina do mantenedor ----
@@ -734,7 +739,7 @@ if (packPrivado || referencia) {
     console.error("modo privado: use --pack <pasta do pack> --referencia <pasta congelada>, as duas existentes");
     process.exit(2);
   }
-  const dist = join(raiz, "brain-mcp", "dist", "descricoes.js");
+  const dist = join(raiz, "packages", "brain-mcp", "dist", "descricoes.js");
   if (!existsSync(dist)) {
     console.error("modo privado: falta brain-mcp/dist (rode `npm run build` em brain-mcp/)");
     process.exit(2);
@@ -743,7 +748,7 @@ if (packPrivado || referencia) {
   const cfg = lerRef("brain.config.json");
   cfg.pack = packPrivado;
   const arqCfg = gravar("privado/brain.config.json", cfg);
-  const { efetiva } = M.resolverMcp({ arquivo: arqCfg, builtins: { HOME: process.env.HOME, CLAUDE_HOME: join(process.env.HOME, ".claude"), BRAIN_ROOT: join(raiz, "brain-mcp") } });
+  const { efetiva } = M.resolverMcp({ arquivo: arqCfg, builtins: { HOME: process.env.HOME, CLAUDE_HOME: join(process.env.HOME, ".claude"), BRAIN_ROOT: join(raiz, "packages", "brain-mcp") } });
   // (a) sinônimos como mapa de conjuntos
   const conjuntos = (m) => Object.fromEntries(Object.keys(m).sort().map((k) => [k, [...new Set(m[k])].sort()]));
   const esperado = conjuntos(lerRef("sinonimos.json"));

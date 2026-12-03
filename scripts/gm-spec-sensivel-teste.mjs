@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const caminhoModulo = join(aqui, "..", "skills", "_esteira", "lib", "sensivel.mjs");
+const caminhoModulo = join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "sensivel.mjs");
 const modulo = await import(pathToFileURL(caminhoModulo).href);
 const { carregarJev, politicaDaSpec, lerArgumentos, EXTENSO } = modulo;
 
@@ -40,7 +40,8 @@ function instalar(casa, { comPack = true, comResolvedor = true } = {}) {
   mkdirSync(join(casa, "hooks"), { recursive: true });
   const script = join(casa, "skills", "_esteira", "lib", "sensivel.mjs");
   copyFileSync(caminhoModulo, script);
-  if (comResolvedor) copyFileSync(join(aqui, "..", "hooks", "config-efetiva.cjs"), join(casa, "hooks", "config-efetiva.cjs"));
+  copyFileSync(join(dirname(caminhoModulo), "caminhos.mjs"), join(dirname(script), "caminhos.mjs")); // o helper que acha o resolvedor
+  if (comResolvedor) copyFileSync(join(aqui, "..", "plugins", "brain", "hooks", "config-efetiva.cjs"), join(casa, "hooks", "config-efetiva.cjs"));
   const pack = { schemaVersion: 1, id: "loja-teste", version: "1.0.0", politica: {
     categoriasSensiveis: [{ id: "precificacao", rotulo: "precificação", pergunta: PERGUNTAS.precificacao }],
     ordemCategorias: ["dado", "precificacao", "deploy", "migration"] } };
@@ -613,6 +614,7 @@ console.log("CLI --consultar: só lê o registro, sem Jev e sem escrever (R3.1, 
     mkdirSync(pasta, { recursive: true });
     const script = join(casa, "sensivel.mjs");
     copyFileSync(caminhoModulo, script);
+    copyFileSync(join(dirname(caminhoModulo), "caminhos.mjs"), join(casa, "caminhos.mjs"));
     // Um cliente do Jev que deixa rastro se for sequer carregado, com o opt-in ligado: se o modo
     // consultar o tocasse, o marcador apareceria.
     const marcador = join(casa, "jev-foi-carregado");
@@ -930,7 +932,7 @@ console.log("strings: deploy nas listas de categorias da Fase 4 e dos docs (CA7)
 {
   const raizRepo = join(aqui, "..");
   const ler = (relativo) => readFileSync(join(raizRepo, relativo), "utf8");
-  const fase4 = ler("skills/esteira/passos/especificar.md"); // o passo `especificar` herdou a Fase 4 do antigo gm-spec (F4b do #113)
+  const fase4 = ler("plugins/gm/skills/esteira/passos/especificar.md"); // o passo `especificar` herdou a Fase 4 do antigo gm-spec (F4b do #113)
   const doc = ler("docs/esteira-gm.md");
   // O template quebra a linha no meio da lista: normaliza os espaços antes de procurar.
   const template = ler("templates/CLAUDE.example.md").replace(/\s+/g, " ");
@@ -944,10 +946,10 @@ console.log("strings: deploy nas listas de categorias da Fase 4 e dos docs (CA7)
   afirmar(template.includes("(uma das categorias sensíveis da política)"), "o template: spec sensível (uma das categorias sensíveis da política)");
   // Achado 10 do G4: a linha da Verificação pós-deploy do template da spec cita as quatro, como a Fase 4.
   const linhaVerificacao = fase4.split("\n").find((l) => l.startsWith("[query/checagem que prova que funcionou"));
-  afirmar(linhaVerificacao?.includes("toca uma das ⟨categorias sensíveis⟩ (Fase 4)") && !linhaVerificacao.includes("dados ou regra de faturamento"), "o template da spec: Verificação pós-deploy obrigatória nas categorias sensíveis da política");
+  afirmar(linhaVerificacao?.includes("toca uma das ⟨categorias sensíveis⟩ (Fase 4)") && !/dados ou regra de \w+/.test(linhaVerificacao), "o template da spec: Verificação pós-deploy obrigatória nas categorias sensíveis da política");
   for (const [nome, texto] of [["a Fase 4", fase4], ["docs/esteira-gm.md", doc], ["o template", template]]) {
-    for (const velha of ["data, faturamento rules or migrations", "(data, faturamento, migration)", "(dado, faturamento, migration)"]) {
-      afirmar(!texto.includes(velha), `${nome} não tem mais a lista de três: ${velha}`);
+    for (const velha of [/data, \w+ rules or migrations/, /\(data, \w+, migration\)/, /\(dado, \w+, migration\)/]) {
+      afirmar(!velha.test(texto), `${nome} não tem mais a lista de três: ${velha}`);
     }
   }
 }

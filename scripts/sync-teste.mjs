@@ -40,16 +40,16 @@ const repo = join(ws, "repo");
 const home = join(tmp, "home");
 const cfg = join(tmp, "cfg");
 const bin = join(tmp, "bin");
-for (const d of [repo, home, cfg, bin, join(repo, "brain-mcp")]) mkdirSync(d, { recursive: true });
+for (const d of [repo, home, cfg, bin, join(repo, "packages", "brain-mcp")]) mkdirSync(d, { recursive: true });
 for (const f of ["manifesto.json", "sync.sh", "install.sh"]) cpSync(join(raiz, f), join(repo, f));
-for (const d of ["skills", "hooks", "templates"]) cpSync(join(raiz, d), join(repo, d), { recursive: true });
-for (const f of ["brain.config.example.json", "package.json"]) cpSync(join(raiz, "brain-mcp", f), join(repo, "brain-mcp", f));
+for (const d of ["plugins", "templates"]) cpSync(join(raiz, d), join(repo, d), { recursive: true });
+for (const f of ["brain.config.example.json", "package.json"]) cpSync(join(raiz, "packages", "brain-mcp", f), join(repo, "packages", "brain-mcp", f));
 const logClaude = join(tmp, "claude-falso.log");
 writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" >> "${logClaude}"\nexit 0\n`);
 chmodSync(join(bin, "claude"), 0o755);
 
 const manifesto = lerJson(join(repo, "manifesto.json"));
-const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, CLAUDE_CONFIG_DIR: cfg, BRAIN_DIR: join(repo, "brain-mcp"), LC_ALL: "C" };
+const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, CLAUDE_CONFIG_DIR: cfg, BRAIN_DIR: join(repo, "packages", "brain-mcp"), LC_ALL: "C" };
 const rodar = (script, args) => {
   const r = spawnSync("bash", [join(repo, script), ...args], { cwd: repo, encoding: "utf8", env, input: "", timeout: 120000 });
   return { status: r.status, saida: r.stdout + r.stderr, stdout: r.stdout };
@@ -57,16 +57,20 @@ const rodar = (script, args) => {
 
 console.log("manifesto.json");
 {
-  const pastas = lista(join(raiz, "skills")).filter((n) => existsSync(join(raiz, "skills", n)) && readdirSync(join(raiz, "skills", n)).length > 0);
-  afirmar(pastas.every((n) => manifesto.skills.includes(n)), `toda pasta de skills/ está no manifesto (${pastas.join(", ")})`);
-  afirmar(manifesto.skills.every((n) => existsSync(join(raiz, "skills", n))), "toda skill do manifesto existe em skills/");
+  // Skills e hooks saem de plugins/<plugin>/...; `origens` do manifesto faz o de-para com o nome instalado.
+  const pastasDeSkills = lista(join(raiz, "plugins")).flatMap((p) => existsSync(join(raiz, "plugins", p, "skills")) ? lista(join(raiz, "plugins", p, "skills")).map((n) => `plugins/${p}/skills/${n}`) : []).filter((rel) => readdirSync(join(raiz, rel)).length > 0);
+  const origensSkills = Object.values(manifesto.origens.skills);
+  afirmar(pastasDeSkills.every((rel) => origensSkills.includes(rel)), `toda pasta de skills de plugin está em origens.skills (${pastasDeSkills.length})`);
+  afirmar(manifesto.skills.every((n) => typeof manifesto.origens.skills[n] === "string" && existsSync(join(raiz, manifesto.origens.skills[n]))), "toda skill do manifesto tem origem que existe no repo");
+  afirmar(JSON.stringify(Object.keys(manifesto.origens.skills).sort()) === JSON.stringify([...manifesto.skills].sort()), "origens.skills e skills têm os mesmos nomes");
+  afirmar(["esteira", "gm-triage", "gm-card", "gm-release"].every((n) => manifesto.skills.includes(n)), "a instalação legada segue com os nomes esteira, gm-triage, gm-card e gm-release");
   const antigasSkills = manifesto.antigas.skills;
-  afirmar(antigasSkills.every((n) => !existsSync(join(raiz, "skills", n))), "nenhuma skill de `antigas` existe em skills/");
   afirmar(antigasSkills.every((n) => !manifesto.skills.includes(n)), "nenhuma skill de `antigas` está também em `skills`");
   afirmar(["gm-frente", "gm-hotfix", "gm-spec", "gm-implement", "gm-ship"].every((n) => antigasSkills.includes(n)), "`antigas` traz o gm-frente, o gm-hotfix e as skills que a F4b removeu");
-  afirmar(manifesto.hooks.every((h) => existsSync(join(raiz, "hooks", h))), "todo hook do manifesto existe em hooks/");
-  afirmar(lista(join(raiz, "hooks")).filter((h) => /\.(js|cjs)$/.test(h)).every((h) => manifesto.hooks.includes(h)), "todo hook de hooks/ está no manifesto (a lista fixa do sync)");
-  afirmar(["falas.js", "portao-pr.js"].every((h) => manifesto.hooks.includes(h)), "falas.js e portao-pr.js entram na lista de hooks versionados");
+  afirmar(manifesto.hooks.every((h) => existsSync(join(raiz, manifesto.origens.hooks[h], h))), "todo hook do manifesto existe na pasta de origens.hooks");
+  const hooksDosPlugins = lista(join(raiz, "plugins")).flatMap((p) => existsSync(join(raiz, "plugins", p, "hooks")) ? lista(join(raiz, "plugins", p, "hooks")).filter((h) => /\.(js|cjs)$/.test(h)) : []);
+  afirmar(hooksDosPlugins.every((h) => manifesto.hooks.includes(h)), "todo hook de plugins/*/hooks está no manifesto (a lista fixa do sync)");
+  afirmar(["falas.js", "portao-pr.js"].every((h) => manifesto.hooks.includes(h) && manifesto.origens.hooks[h] === "plugins/gm/hooks"), "falas.js e portao-pr.js entram na lista de hooks versionados, saindo de plugins/gm/hooks");
   afirmar(manifesto.registro.every((r) => manifesto.hooks.includes(r.arquivo)), "todo hook do `registro` está em `hooks`: o install nunca liga no settings.json um arquivo que não copia");
   // templates/settings.hooks.json diz o mesmo que o `registro` do manifesto.
   const tpl = lerJson(join(raiz, "templates", "settings.hooks.json")).hooks;
@@ -125,7 +129,7 @@ console.log("sync push sem a flag: copia, avisa e não remove");
   afirmar(antigas.every((n) => existsSync(join(cfg, "skills", n))), "todas as antigas continuam instaladas");
   afirmar(manifesto.skills.every((n) => existsSync(join(cfg, "skills", n, n === "_comum" || n === "_esteira" || n === "_papeis" ? "" : "SKILL.md"))), "as skills do manifesto foram instaladas");
   afirmar(manifesto.hooks.every((h) => existsSync(join(cfg, "hooks", h))), "os hooks do manifesto foram instalados (inclui falas.js e portao-pr.js)");
-  afirmar(readFileSync(join(cfg, "hooks", "brain-contexto.js"), "utf8") === readFileSync(join(raiz, "hooks", "brain-contexto.js"), "utf8"), "o hook velho foi trocado pelo do repo");
+  afirmar(readFileSync(join(cfg, "hooks", "brain-contexto.js"), "utf8") === readFileSync(join(raiz, "plugins", "brain", "hooks", "brain-contexto.js"), "utf8"), "o hook velho foi trocado pelo do repo");
   afirmar(existsSync(join(cfg, "skills", "skill-de-terceiro", "SKILL.md")) && existsSync(join(cfg, "hooks", "hook-de-terceiro.js")) && existsSync(join(cfg, "hooks", "brain-contexto.js.bak")), "skill, hook de terceiro e .bak intactos");
   afirmar(!existsSync(join(ws, "CLAUDE.md")), "fora de uma pasta de workspace: o CLAUDE.md do workspace não é montado");
 }
@@ -152,7 +156,7 @@ console.log("sync push --remover-antigas junto com uma cópia (o caminho do fim 
   writeFileSync(join(cfg, "hooks", "falas.js"), "// editado a mao\n");
   const r = rodar("sync.sh", ["push", "--remover-antigas"]);
   afirmar(r.status === 0 && /arquivo\(s\) copiados/.test(r.saida) && !existsSync(join(cfg, "skills", "gm-ship")), "copia o que difere e remove a antiga no mesmo push");
-  afirmar(readFileSync(join(cfg, "hooks", "falas.js"), "utf8") === readFileSync(join(raiz, "hooks", "falas.js"), "utf8"), "o hook editado a mão foi reposto");
+  afirmar(readFileSync(join(cfg, "hooks", "falas.js"), "utf8") === readFileSync(join(raiz, "plugins", "gm", "hooks", "falas.js"), "utf8"), "o hook editado a mão foi reposto");
 }
 
 console.log("manifesto com nome perigoso em `antigas` nunca vira caminho fora da instalação");
@@ -201,7 +205,7 @@ console.log("install.sh: registra os hooks novos uma vez só, mesmo rodando duas
   const r2 = rodar("install.sh", ["--skip-build"]);
   afirmar(r2.status === 0 && JSON.stringify(lerJson(join(cfg, "settings.json"))) === JSON.stringify(s1), "2ª rodada: settings.json idêntico, nada duplicado");
   afirmar(/falas\.js ja estava ligado/.test(r2.saida) && /portao-pr\.js \[Bash\(gh pr merge \*\)\] ja estava ligado/.test(r2.saida), "a 2ª rodada diz que já estava ligado");
-  afirmar(existsSync(join(cfg, "brain-workspaces.json")) && existsSync(join(repo, "brain-mcp", "brain.config.json")), "criou a configuração pessoal na pasta temporária");
+  afirmar(existsSync(join(cfg, "brain-workspaces.json")) && existsSync(join(repo, "packages", "brain-mcp", "brain.config.json")), "criou a configuração pessoal na pasta temporária");
   afirmar(existsSync(logClaude) && /mcp add --scope user brain/.test(readFileSync(logClaude, "utf8")), "o registro do MCP foi no `claude` falso");
   afirmar(manifesto.skills.every((n) => existsSync(join(cfg, "skills", n))) && manifesto.hooks.every((h) => existsSync(join(cfg, "hooks", h))), "instalou só o que o manifesto lista, completo");
   // Uma antiga que voltou: o install avisa, não remove.
@@ -210,6 +214,33 @@ console.log("install.sh: registra os hooks novos uma vez só, mesmo rodando duas
   afirmar(/saiu do manifesto e continua em .*skills\/gm-spec/.test(r3.saida) && /sync\.sh push --remover-antigas/.test(r3.saida) && existsSync(join(cfg, "skills", "gm-spec")), "o install avisa da antiga que continua instalada e não a remove");
   const dry = rodar("install.sh", ["--dry-run", "--skip-build"]);
   afirmar(dry.status === 0 && /portao-pr\.js/.test(dry.saida), "--dry-run descreve o registro novo");
+}
+
+console.log("sync: os `privados` do manifesto (golden set, casos do smoke) nunca voltam ao repo público");
+{
+  afirmar(["golden.json", "smoke-casos.json"].every((n) => (manifesto.privados || []).includes(n)), "o manifesto lista golden.json e smoke-casos.json em `privados`");
+  const vivo = join(tmp, "brain-vivo");
+  mkdirSync(join(vivo, "scripts"), { recursive: true });
+  writeFileSync(join(vivo, "scripts", "golden.json"), "[\"dado do consumidor\"]\n");
+  writeFileSync(join(vivo, "scripts", "smoke-casos.json"), "{}\n");
+  writeFileSync(join(vivo, "scripts", "so-na-maquina.mjs"), "// script novo\n");
+  const envVivo = { ...env, BRAIN_DIR: vivo };
+  const rodarVivo = (args) => {
+    const r = spawnSync("bash", [join(repo, "sync.sh"), ...args], { cwd: repo, encoding: "utf8", env: envVivo, input: "", timeout: 120000 });
+    return { status: r.status, saida: r.stdout + r.stderr };
+  };
+  const st = rodarVivo(["status"]);
+  afirmar(st.status === 0 && /so-na-maquina\.mjs/.test(st.saida), "o status ainda vê o script novo da instalação (o par scripts/ funciona)");
+  afirmar(!/golden\.json|smoke-casos\.json/.test(st.saida), "o status não lista golden.json nem smoke-casos.json");
+  const pl = rodarVivo(["pull"]);
+  const scriptsRepo = join(repo, "packages", "brain-mcp", "scripts");
+  afirmar(pl.status === 0 && existsSync(join(scriptsRepo, "so-na-maquina.mjs")), `o pull traz o script novo (${pl.status})`);
+  afirmar(!existsSync(join(scriptsRepo, "golden.json")) && !existsSync(join(scriptsRepo, "smoke-casos.json")), "o pull NÃO traz golden.json nem smoke-casos.json para o repo");
+  const ps = rodarVivo(["push"]);
+  afirmar(ps.status === 0 && existsSync(join(vivo, "scripts", "golden.json")), "o push não apaga o golden.json da instalação");
+  rmSync(join(scriptsRepo, "so-na-maquina.mjs"), { force: true });
+  const gi = readFileSync(join(raiz, ".gitignore"), "utf8");
+  afirmar(/packages\/brain-mcp\/scripts\/golden\.json/.test(gi) && /packages\/brain-mcp\/scripts\/smoke-casos\.json/.test(gi), "o .gitignore também barra os dois, como segunda trava");
 }
 
 console.log("os .ps1 acompanham os .sh");
@@ -223,7 +254,8 @@ console.log("os .ps1 acompanham os .sh");
   afirmar(/Remove-Item -LiteralPath \$a -Recurse -Force/.test(sync) && /NomeSeguro/.test(sync) && /if \(-not \$RemoverAntigas\)/.test(sync), "sync.ps1 só remove com a opção e confere o nome");
   const trata = (/function TrataAntigas \{[\s\S]*?\n\}/.exec(sync) || [""])[0];
   afirmar(/if \(\$DryRun\)[^\n]*return \}/.test(trata) && trata.indexOf("$DryRun") < trata.indexOf("Remove-Item"), "sync.ps1: TrataAntigas não remove nada com -DryRun (inclusive no caminho \"nada a copiar\")");
-  afirmar(/ReparsePoint/.test(trata), "sync.ps1: junction ou symlink em `antigas` sai como link, sem seguir o alvo");
+  afirmar(/\$manifesto\.privados/.test(sync) && /\$privados -notcontains/.test(sync), "sync.ps1 pula os `privados` do manifesto, como o sync.sh");
+  afirmar(/ReparsePoint/.test(trata),"sync.ps1: junction ou symlink em `antigas` sai como link, sem seguir o alvo");
   afirmar([sync, inst].every((t) => /nome invalido em \$lista do manifesto\.json/.test(t)), "sync.ps1 e install.ps1 recusam nome inválido em skills e hooks, como os .sh");
   afirmar(/manifesto\.registro/.test(inst) && /manifesto\.skills/.test(inst) && /manifesto\.hooks/.test(inst) && /\$d\.matcher|'matcher'/.test(inst), "install.ps1 lê skills, hooks e registro (com matcher e if) do manifesto");
   afirmar(!/Get-ChildItem \(Join-Path \$repo 'skills'\) -Directory\) \{\n  CopiarPasta/.test(inst), "install.ps1 não copia mais a pasta skills/ inteira");
