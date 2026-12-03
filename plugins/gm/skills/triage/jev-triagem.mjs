@@ -101,7 +101,7 @@ const PADROES_SENSIVEIS = [
   ["e-mail", /[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b/],
   ["URL", /\bhttps?:\/\/|\bwww\./i],
   // ~/, as raízes conhecidas e o drive do Windows; e, em qualquer raiz, três segmentos ou mais, ou um
-  // arquivo com extensão. Rota de API (/api/aih) e nome de skill (/gm-triage/jev) continuam passando.
+  // arquivo com extensão. Rota de API (/api/pedidos) e nome de skill (/gm-triage/jev) continuam passando.
   [
     "caminho absoluto",
     /(^|[\s("'=])(~\/|\/(?:home|Users|tmp|var|etc|opt|mnt|srv|root)\/)|\b[A-Za-z]:[\\/]|(^|[\s("'=])\/[\p{L}\p{N}_.\-]+\/[\p{L}\p{N}_.\-]+\/|(^|[\s("'=])\/(?:[\p{L}\p{N}_.\-]+\/)*[\p{L}\p{N}_\-]+\.[\p{L}\p{N}]{1,6}(?![\p{L}\p{N}])/u,

@@ -18,7 +18,7 @@ Look at:
   blocker.
 - **Credentials and access.** Least privilege, read-only where reading is enough, no long-lived
   keys, no secret in code, diff, prompt, print or log.
-- **Attack surface.** New endpoints, new permissions, prompt injection from text the agent reads
+- **Attack surface.** New endpoints, new privileges, prompt injection from text the agent reads
   (issues, comments, pages), commands an agent can run unattended.
 - **Controls that can be bypassed.** A rule that lives only in an instruction, a hook that another
   command path skips, a record anyone can forge.

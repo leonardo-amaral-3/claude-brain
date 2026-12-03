@@ -79,6 +79,15 @@ if (cmd === "api") {
   const metodo = valorDe("-X") || "GET";
   const alvo = args.find((a, k) => k > 0 && !a.startsWith("-") && args[k - 1] !== "-X" && args[k - 1] !== "-F" && args[k - 1] !== "-f");
 
+  // A varredura de domínio (scripts/sem-dominio.mjs --github): `api --paginate --slurp repos/R/issues|issues/comments|pulls/comments`.
+  // Lê $FALSO_DIR/github-lista.json {issues, comentarios, comentariosPr}; devolve uma página só, no formato do --slurp.
+  const lista = /^repos\/[^/]+\/[^/?]+\/(issues\/comments|pulls\/comments|issues)(\?|$)/.exec(alvo || "");
+  if (lista && metodo === "GET" && args.includes("--paginate")) {
+    const dados = lerJson("github-lista.json", {});
+    const chave = { issues: "issues", "issues/comments": "comentarios", "pulls/comments": "comentariosPr" }[lista[1]];
+    saida([dados[chave] ?? []]);
+  }
+
   if (alvo === "graphql") {
     const q = valorDe("-f") && valorDe("-f").startsWith("query=") ? valorDe("-f").slice(6) : args.find((a) => a.startsWith("query="))?.slice(6) || "";
     const numero = /issue\(number:\s*(\d+)\)/.exec(q)?.[1];

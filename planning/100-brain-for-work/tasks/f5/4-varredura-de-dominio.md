@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 2
 Depende de: 1
 Toca: `scripts/sem-dominio.mjs`, `scripts/sem-dominio-teste.mjs`, `packages/brain-mcp/scripts/golden.json`, `packages/brain-mcp/scripts/smoke.mjs`, `packages/brain-mcp/scripts/eval.mjs`, `packages/brain-mcp/scripts/painel-prova-teste.mjs`, `packages/brain-mcp/scripts/fixtures/telemetria/prova/`, `packages/brain-mcp/src/vigia.ts`, `plugins/brain/hooks/brain-contexto.js`, `plugins/brain/hooks/custo-contexto.js`, `plugins/brain/hooks/obsidian-diario-titulo.js`, `plugins/brain/skills/diario/SKILL.md`, `plugins/brain/skills/mapear/SKILL.md`, `plugins/gm/skills/_papeis/seguranca.md`, `plugins/gm/skills/triage/jev-triagem.mjs`, `scripts/gm-ship-merge-teste.mjs`, `scripts/gm-spec-sensivel-teste.mjs`, `scripts/gm-triage-jev-teste.mjs`, `scripts/brain-contexto-teste.mjs`, `docs/workspace-e-obsidian.md`, `templates/mapas-README.md`, `.github/workflows/portao.yml`, `CLAUDE.md`, `sync.sh`, `sync.ps1`

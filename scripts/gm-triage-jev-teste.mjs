@@ -102,8 +102,8 @@ const casam = [
   ["arquivo /home/u/a.txt", "caminho absoluto"],
   ["C:/Users/x", "caminho absoluto"],
   // achado 4 do G4 (medidos na PR #50): qualquer raiz, e caminho relativo; nomes inventados
-  ["em /data/clientes/hospital-x/aih.csv", "caminho absoluto"],
-  ["ver /dados/aih.csv", "caminho absoluto"],
+  ["em /data/clientes/loja-x/pedidos.csv", "caminho absoluto"],
+  ["ver /dados/pedidos.csv", "caminho absoluto"],
   ["/srv2/x/y", "caminho absoluto"],
   ["arquivo ./logs/x.txt", "caminho relativo"],
   ["em ../dados/x", "caminho relativo"],
@@ -111,7 +111,7 @@ const casam = [
   ["relatórios/clínica/março.csv", "caminho relativo"],
   ["CPF 123.456.789-09", "número longo"],
   ["CNS 898001234567890", "número longo"],
-  ["AIH 3524100012345", "número longo"],
+  ["pedido 3524100012345", "número longo"],
   // achado 2 do G4 (medidos na PR #50), e as outras grafias dos mesmos números; todos inventados
   ["CNPJ 12.345.678/0001-90", "número longo"],
   ["CNPJ 12345678/0001-90", "número longo"],
@@ -130,7 +130,7 @@ for (const [texto, padrao] of casam) afirmar(sensivel(texto) === padrao, `casa $
 const naoCasam = [
   "x".repeat(795) + "😀😀😀😀😀",
   "atualizar better-sqlite3@11.5.0 quebra o build",
-  "a rota /api/aih retorna 500",
+  "a rota /api/pedidos retorna 500",
   "o slash /gm-triage/jev",
   "competências 202610 202611 e 202612",
   "período 10/2026-11/2026",
@@ -142,7 +142,7 @@ const naoCasam = [
   "caiu em 2026-11-10 10:30:15",
   "versões 1.2.3 e 4.5.6",
   "S1 S2 S3, 70% e 10 s",
-  "a rota /api/aih.",
+  "a rota /api/pedidos.",
   "e/ou, entrada/saída, S1/S2/S3",
 ];
 for (const texto of naoCasam) afirmar(sensivel(texto) === null, `não casa: ${texto.slice(0, 50)}`);

@@ -23,7 +23,7 @@ on:
     branches: [dev]
     types: [opened, synchronize, reopened, edited]
 
-permissions:
+permissions: # sem-dominio:ignorar (chave do GitHub Actions)
   contents: read
   pull-requests: read
   issues: read
@@ -45,11 +45,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Base sem o portão (transição)
-        if: hashFiles('skills/_esteira/portao-pr.mjs') == ''
-        run: echo "::warning::a base ainda não tem skills/_esteira/portao-pr.mjs; o check não julga esta PR"
+        if: hashFiles('plugins/gm/skills/_esteira/portao-pr.mjs') == ''
+        run: echo "::warning::a base ainda não tem plugins/gm/skills/_esteira/portao-pr.mjs; o check não julga esta PR"
       - name: Portão de achados
-        if: hashFiles('skills/_esteira/portao-pr.mjs') != ''
-        run: node skills/_esteira/portao-pr.mjs --so-comentarios --repo "$GITHUB_REPOSITORY" --base "$BASE_REF" --pr "$PR_NUMBER" --cwd "$GITHUB_WORKSPACE/pr"
+        if: hashFiles('plugins/gm/skills/_esteira/portao-pr.mjs') != ''
+        run: node plugins/gm/skills/_esteira/portao-pr.mjs --so-comentarios --repo "$GITHUB_REPOSITORY" --base "$BASE_REF" --pr "$PR_NUMBER" --cwd "$GITHUB_WORKSPACE/pr"
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}

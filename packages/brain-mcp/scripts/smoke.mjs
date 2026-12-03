@@ -13,14 +13,14 @@ if (limpeza.erro) {
 }
 // BRAIN_SMOKE_CASOS=<json> troca as consultas fixas e o mínimo de features por um corpus que não é o
 // do mantenedor: {busca, buscaCodigo, buscaGithub, vizinhanca, buscaNatural, minFeatures}. Chave ausente
-// no arquivo = o literal de sempre; sem a variável, o smoke é o de sempre.
+// no arquivo = o padrão genérico daqui (palavras que qualquer índice com decisões, código e cards tem); o domínio do mantenedor mora num arquivo fora do repo.
 const casos = { ...{
-  busca: "subfaturamento",
-  buscaCodigo: "GUARDA_CHUVA_PERCENTUAIS",
-  buscaGithub: "porta unica designacao",
-  vizinhanca: "1072",
-  buscaNatural: "por que a AIH consolidada aparece duas vezes na tela?",
-  minFeatures: 5,
+  busca: "decisão",
+  buscaCodigo: "export",
+  buscaGithub: "card",
+  vizinhanca: "1",
+  buscaNatural: "o que foi decidido sobre isto e por quê?",
+  minFeatures: 1,
 } };
 if (process.env.BRAIN_SMOKE_CASOS) {
   try {

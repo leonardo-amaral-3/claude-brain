@@ -946,10 +946,10 @@ console.log("strings: deploy nas listas de categorias da Fase 4 e dos docs (CA7)
   afirmar(template.includes("(uma das categorias sensíveis da política)"), "o template: spec sensível (uma das categorias sensíveis da política)");
   // Achado 10 do G4: a linha da Verificação pós-deploy do template da spec cita as quatro, como a Fase 4.
   const linhaVerificacao = fase4.split("\n").find((l) => l.startsWith("[query/checagem que prova que funcionou"));
-  afirmar(linhaVerificacao?.includes("toca uma das ⟨categorias sensíveis⟩ (Fase 4)") && !linhaVerificacao.includes("dados ou regra de faturamento"), "o template da spec: Verificação pós-deploy obrigatória nas categorias sensíveis da política");
+  afirmar(linhaVerificacao?.includes("toca uma das ⟨categorias sensíveis⟩ (Fase 4)") && !/dados ou regra de \w+/.test(linhaVerificacao), "o template da spec: Verificação pós-deploy obrigatória nas categorias sensíveis da política");
   for (const [nome, texto] of [["a Fase 4", fase4], ["docs/esteira-gm.md", doc], ["o template", template]]) {
-    for (const velha of ["data, faturamento rules or migrations", "(data, faturamento, migration)", "(dado, faturamento, migration)"]) {
-      afirmar(!texto.includes(velha), `${nome} não tem mais a lista de três: ${velha}`);
+    for (const velha of [/data, \w+ rules or migrations/, /\(data, \w+, migration\)/, /\(dado, \w+, migration\)/]) {
+      afirmar(!velha.test(texto), `${nome} não tem mais a lista de três: ${velha}`);
     }
   }
 }

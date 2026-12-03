@@ -76,7 +76,7 @@ try {
   const registro = join(pasta, "sensibilidade.json");
   const textoSpec = "# Spec\n\n## Execution\n- Repo: x\n- Base branch: dev\n\n## Fases\n";
   const comMotivo = "# Spec\n\n## Execution\n- Repo: x\n- Motivo da base: depende do #70, que ainda não entrou na dev\n\n## Fases\n";
-  const vazia = { dado: [], faturamento: [], deploy: [], migration: [] };
+  const vazia = { dado: [], precificacao: [], deploy: [], migration: [] };
   const gravarSpec = (texto, uniao = vazia) => {
     writeFileSync(spec, texto);
     writeFileSync(registro, JSON.stringify({ rodadas: [{ sha256: createHash("sha256").update(texto).digest("hex") }], uniao }));
@@ -350,7 +350,7 @@ try {
   console.log("o comando do workflow `portao.yml`, extraído do próprio arquivo, roda verde e vermelho");
   {
     const yml = readFileSync(join(aqui, "..", ".github", "workflows", "portao.yml"), "utf8");
-    const comando = yml.match(/^\s*run:\s*(node skills\/_esteira\/portao-pr\.mjs .+)$/m)?.[1];
+    const comando = yml.match(/^\s*run:\s*(node plugins\/gm\/skills\/_esteira\/portao-pr\.mjs .+)$/m)?.[1];
     afirmar(!!comando && comando.includes("--so-comentarios") && comando.includes('--cwd "$GITHUB_WORKSPACE/pr"'), "o portao.yml roda `portao-pr.mjs --so-comentarios` da raiz, com a PR só como --cwd pr/");
     const passos = yml.split(/\n\s*- name: /).slice(1);
     const checkoutBase = passos.find((p) => /^Checkout da base/.test(p)) ?? "";
@@ -358,7 +358,7 @@ try {
     afirmar(/ref:\s*\$\{\{\s*github\.base_ref\s*\}\}/.test(checkoutBase) && !/path:/.test(checkoutBase), "a raiz (de onde o script roda) é o checkout da base");
     afirmar(/path:\s*pr\b/.test(checkoutPr) && !/ref:/.test(checkoutPr), "a PR vai para pr/, só como dado");
     afirmar(!/node pr\//.test(yml), "nenhum passo roda o script da PR");
-    afirmar(/fetch-depth:\s*0/.test(yml) && /^permissions:\n  contents: read\n  pull-requests: read\n  issues: read\n/m.test(yml) && !/write/.test(yml.replace(/^#.*$/gm, "")), "checkout com histórico e permissões só de leitura");
+    afirmar(/fetch-depth:\s*0/.test(yml) && /^permissions:[^\n]*\n  contents: read\n  pull-requests: read\n  issues: read\n/m.test(yml) && !/write/.test(yml.replace(/^#.*$/gm, "")), "checkout com histórico e permissões só de leitura"); // sem-dominio:ignorar (a chave `permissions:` do YAML)
     afirmar(/branches:\s*\[dev\]/.test(yml) && /^\s*pull_request:/m.test(yml), "dispara em pull_request para a dev");
     const RODADA = "codigo-aaaaaaaaaaaa-20261202T100000";
     const parecerDe = (papel, achados = []) => ({ versao: 1, rodada: RODADA, id_parecer: `${RODADA}/${papel}`, papel, etapa: "codigo", executor: "claude", executor_pedido: "claude", modelo: "m", head_revisado: head2, estado: "ok", motivo: null, envio_sha256: null, achados, divergencias: [], resumo: "r", ms: 1 });
@@ -367,7 +367,7 @@ try {
     const achado = { id: `${RODADA}/revisor-1`, severidade: "media", arquivo: "a.mjs", linha: 3, titulo: "t", evidencia: "e", sugestao: "s" };
     const noCi = (comentarios) => {
       writeFileSync(arquivoCenario, JSON.stringify({ pr: { state: "OPEN", baseRefName: "dev", mergeable: "MERGEABLE", headRefOid: head2, comments: comentarios }, checks: [] }));
-      const r = spawnSync("bash", ["-c", comando.replace("skills/_esteira/portao-pr.mjs", script.replace("lib/merge-dev.mjs", "portao-pr.mjs")).replace('"$GITHUB_WORKSPACE/pr"', JSON.stringify(clone))], {
+      const r = spawnSync("bash", ["-c", comando.replace("plugins/gm/skills/_esteira/portao-pr.mjs", script.replace("lib/merge-dev.mjs", "portao-pr.mjs")).replace('"$GITHUB_WORKSPACE/pr"', JSON.stringify(clone))], {
         cwd: raiz, encoding: "utf8", timeout: 60000,
         env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: arquivoCenario, GITHUB_REPOSITORY: "o/r", BASE_REF: "dev", PR_NUMBER: "7", CLAUDE_CONFIG_DIR: join(raiz, "ci-sem-claude-home"), ...ambienteGit },
       });

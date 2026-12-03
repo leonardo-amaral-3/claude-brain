@@ -13,7 +13,7 @@ Objetivo: manter em `<workspace>/claude/mapas/<repo>.md` (ou `<repo>-<modulo>.md
 
 1. Identifique o alvo pelo argumento (`/mapear <repo>`) ou pergunte se ambíguo. Os repos do workspace atual estao no `CLAUDE.md` dele (secao `## Board`, campo **repos**) e nas raizes `kind: "code"` do `brain.config.json`; se nao achar o repo em nenhum dos dois, pergunte em vez de adivinhar o caminho.
 2. Se já existe mapa em `<workspace>/claude/mapas/`, leia-o primeiro — a tarefa é ATUALIZAR (preservando pegadinhas ainda válidas), não reescrever do zero.
-3. Explore o repo (um agente Explore resolve; para o modulo-processos, um por módulo grande: api, web, infra). Levante: propósito, stack/como rodar, entrypoints, estrutura de pastas (só as que importam), fluxos principais (fim a fim, com nomes de arquivos), integrações (filas SQS, APIs externas, banco, outros repos), arquivos-chave, pegadinhas conhecidas.
+3. Explore o repo (um agente Explore resolve; para um repo grande como o loja-api, um por módulo grande: api, web, infra). Levante: propósito, stack/como rodar, entrypoints, estrutura de pastas (só as que importam), fluxos principais (fim a fim, com nomes de arquivos), integrações (filas SQS, APIs externas, banco, outros repos), arquivos-chave, pegadinhas conhecidas.
 4. Escreva o mapa seguindo o template abaixo. Alvo: 60–150 linhas — denso, sem prosa vazia; caminhos de arquivo sempre relativos à raiz do repo. Termine com `Atualizado em: AAAA-MM-DD`.
 5. Rode a tool `reindex` do MCP brain (ou avise que o índice pega sozinho em até 5 min).
 

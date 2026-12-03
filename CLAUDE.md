@@ -3,7 +3,8 @@
 O setup que este repo **distribui**: o servidor MCP `brain` (índice híbrido sobre specs, docs,
 diário, decisões, cards, PRs, commits e código), as skills `gm-*` da esteira (e mais `/mapear`,
 `/diario` e `/defuddle`), os hooks de briefing, contexto e diário e os templates. Público, de
-Leonardo, e é o que roda nos dois workspaces desta máquina — `pessoal` e `notoria`.
+Leonardo, e é o que roda nos dois workspaces desta máquina — `pessoal` e o outro, que este repo público chama de
+`<WS>` (o `prefixo` do workspace de `~/.claude/brain-workspaces.json` que não é `pessoal`).
 
 Este arquivo governa **este repo**. O `../CLAUDE.md` governa o workspace `pessoal` inteiro e traz o
 board do `operations-center`; quando o diretório de trabalho for aqui, **vale a seção `## Board`
@@ -15,7 +16,7 @@ Esta pasta é o **repositório**. O que o Claude Code carrega é a **instalaçã
 
 - skills e hooks → `~/.claude/skills/`, `~/.claude/hooks/`
 - servidor MCP → o caminho registrado em `~/.claude.json` (`mcpServers.brain.args[0]`), hoje
-  `~/notoria/claude/brain-mcp/` — que **não é repositório git**, é alvo de instalação
+  `<WS>/claude/brain-mcp/` — que **não é repositório git**, é alvo de instalação
 
 Editar direto na instalação é o erro fácil: funciona na hora e não vira commit nunca. O fluxo é
 `sync.sh`/`sync.ps1`, que descobre o destino sozinho lendo o `args[0]` do MCP registrado:
@@ -163,4 +164,4 @@ principal — a regra e o porquê estão em `docs/esteira-gm.md`, `## Uma worktr
 - Diário: cofre do workspace `pessoal`, em `../claude/diario/` — o hook acha o cofre pelo `doCwd`,
   que resolve por prefixo de caminho, e esta pasta está sob `~/pessoal`
 - Decisões do `lembrar`: **não** seguem o `doCwd`. Vão para o primeiro root `source: "decisao"` do
-  `brain.config.json` da instalação, que hoje é o cofre da Notoria (`~/notoria/claude/decisoes/`)
+  `brain.config.json` da instalação, que hoje é o cofre de `<WS>` (`<WS>/claude/decisoes/`)

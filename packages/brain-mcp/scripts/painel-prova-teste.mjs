@@ -77,7 +77,7 @@ async function caso(nome, fn) {
 
 // O universo válido da fixture, contado à mão (ver o gerador das fixtures): E1 tem 5 itens com prob
 // (3 acima do limiar, 2 abaixo), E2 tem 2 (o chunk 998 achado pelo caminho, o 9 descartado por SHA),
-// o p-sem-par tem 2 (pareado por horário), o notoria tem 2; a sessão sem transcript, o prompt sem turno
+// o p-sem-par tem 2 (pareado por horário), o loja tem 2; a sessão sem transcript, o prompt sem turno
 // no transcript, o `jev` indisponível e o item sem chunk não entram.
 const VALIDOS = 11;
 const VALIDOS_PESSOAL = 9;
@@ -194,7 +194,7 @@ await caso("item com chunk nulo fica fora do universo", async () => {
 });
 
 await caso("--ws restringe o universo ao workspace (lista crua e objeto)", async () => {
-  for (const args of [["--ws", "notoria"], { ws: "notoria" }]) {
+  for (const args of [["--ws", "loja"], { ws: "loja" }]) {
     const ctx = novoCtx({ args });
     const itens = amostra(ctx, prova.amostrar(ctx, 30, "s"));
     assert.equal(itens.length, 2);

@@ -51,7 +51,7 @@ export class Vigia {
       if (raiz.kind === "code") continue; // ver comentário do topo
       if (!existsSync(raiz.path)) continue;
       // Várias raízes de "notas" apontam para a raiz de um repo — ou para uma pasta que
-      // CONTÉM repos (notoria/faturamento). Vigiar isso recursivamente arrastaria
+      // CONTÉM repos (workspace/repo). Vigiar isso recursivamente arrastaria
       // node_modules junto, que é exatamente o custo que este desenho existe para evitar.
       if (pesada(raiz.path)) continue;
       try {
