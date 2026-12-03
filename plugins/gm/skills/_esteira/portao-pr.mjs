@@ -508,7 +508,20 @@ function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas, editadoEm = 
     falhas.push(`check: gh pr view falhou antes de reexecutar o check: ${v.stderr.trim()}; rode --publicar de novo (idempotente)`);
     return { acao: "erro" };
   }
-  const relidos = jsonDe(v.stdout, "gh pr view")?.comments;
+  // Depois das escritas, resposta que não é JSON também é falha `check:` (repetir é seguro), não erro de uso.
+  const json = (texto, rotulo) => {
+    try {
+      return { valor: JSON.parse(texto) };
+    } catch {
+      return { erro: `${rotulo}: resposta que não é JSON` };
+    }
+  };
+  const pv = json(v.stdout, "gh pr view");
+  if (pv.erro !== undefined) {
+    falhas.push(`check: ${pv.erro}; rode --publicar de novo (idempotente)`);
+    return { acao: "erro" };
+  }
+  const relidos = pv.valor?.comments;
   // Um PATCH não muda o `createdAt`: a edição deste --publicar entra pelo `updated_at` que o GitHub devolveu, e
   // a de uma execução anterior (que morreu antes do rerun, ou saiu 1) pelo `updated_at` do REST do comentário
   // marcado `includesCreatedEdit`: o `gh pr view` não traz a data da edição.
@@ -533,7 +546,9 @@ function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas, editadoEm = 
   const listar = () => {
     const r = gh(["run", "list", "--repo", a.repo, "--workflow", WORKFLOW_PORTAO, "--commit", head, "--json", "databaseId,status,conclusion,event,headBranch,startedAt,createdAt", "--limit", "20"]);
     if (r.status !== 0) return { erro: r.stderr.trim() };
-    const linhas = jsonDe(r.stdout, "gh run list");
+    const rl = json(r.stdout, "gh run list");
+    if (rl.erro !== undefined) return { erro: rl.erro, naoJson: true };
+    const linhas = rl.valor;
     const doHead = (Array.isArray(linhas) ? linhas : []).filter((x) => x?.event === "pull_request" && x?.headBranch === pr.headRefName);
     doHead.sort((x, y) => (Date.parse(x.createdAt) || 0) - (Date.parse(y.createdAt) || 0));
     return { run: doHead.at(-1) ?? null };
@@ -544,7 +559,7 @@ function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas, editadoEm = 
   for (;;) {
     const l = listar();
     if (l.erro !== undefined) {
-      if (/HTTP 404|not found/i.test(l.erro)) {
+      if (!l.naoJson && /HTTP 404|not found/i.test(l.erro)) {
         notas.push(`o repo não tem o workflow ${WORKFLOW_PORTAO} na branch padrão: nada a reexecutar`);
         return { acao: "sem-workflow" };
       }

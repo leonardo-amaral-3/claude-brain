@@ -80,6 +80,7 @@ if (grupo === "api" && /^repos\\/[^/]+\\/[^/]+\\/issues\\/comments\\/\\d+$/.test
   process.stdout.write(e.editados[n] + "\\n"); process.exit(0);
 }
 if (grupo === "run" && acao === "list") {
+  if (e.runsLixo) { process.stdout.write("<html>not json</html>"); process.exit(0); }
   if (e.runsErro) { process.stderr.write((e.runsErro === true ? "HTTP 404: workflow portao.yml not found on the default branch" : e.runsErro) + "\\n"); process.exit(1); }
   const runs = e.runs ?? [[]];
   const atual = runs[0] ?? [];
@@ -568,6 +569,10 @@ try {
     novoEstado({ runsErro: "HTTP 502: Bad Gateway" });
     const c12b = pub();
     afirmar(c12b.r.status === 1 && c12b.saida.check?.acao === "erro" && c12b.saida.falhas.some((f) => f.startsWith("check: gh run list falhou: HTTP 502")), "outra falha do run list → 1, `erro`, rodar de novo");
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]] });
+    comEstado((e) => { e.runsLixo = true; });
+    const c12d = pub();
+    afirmar(c12d.r.status === 1 && c12d.saida?.check?.acao === "erro" && c12d.saida.falhas.some((f) => f.startsWith("check: gh run list falhou: gh run list: resposta que não é JSON") && f.includes("rode --publicar de novo")), "run list que não responde JSON depois das escritas → 1 com `check:`, rodar de novo (não código 2)");
     novoEstado({ runs: [[corrida("completed", "failure", ANTES)]], rerunErro: "HTTP 403: forbidden" });
     const c12c = pub();
     afirmar(c12c.r.status === 1 && c12c.saida.check?.acao === "erro" && c12c.saida.falhas.some((f) => f.startsWith("check: gh run rerun falhou: HTTP 403")), "run rerun que falha → 1, `erro`, rodar de novo");
