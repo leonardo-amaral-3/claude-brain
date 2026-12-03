@@ -94,8 +94,9 @@ const foraDoHeadDe = (dir, head, ignorar = null) => {
   const h = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" });
   if (h.status !== 0) return "git rev-parse HEAD falhou";
   if (h.stdout.trim() !== head) return `o HEAD é ${h.stdout.trim().slice(0, 12)}`;
-  // `-z`: caminho com espaço ou acento sai cru (sem aspas), e a renomeação traz a origem na entrada seguinte.
-  const st = spawnSync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], { cwd: dir, encoding: "utf8" });
+  // `-z`: caminho com espaço ou acento sai cru (sem aspas). `--no-renames`: origem e destino de uma renomeação
+  // vêm sempre como entradas separadas (a origem apagada também conta), seja qual for a config do repo.
+  const st = spawnSync("git", ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], { cwd: dir, encoding: "utf8" });
   if (st.status !== 0) return "git status falhou";
   const entradas = st.stdout.split("\0");
   const caminhos = [];
@@ -104,15 +105,13 @@ const foraDoHeadDe = (dir, head, ignorar = null) => {
     if (!e) continue;
     const xy = e.slice(0, 2);
     const caminho = e.slice(3);
-    // Renomeação ou cópia (no índice ou na worktree): a origem vem na entrada seguinte, e também conta.
-    // Um `git mv` de fora para dentro de qa/<k>/ não pode esconder o arquivo que sumiu da origem.
-    const origem = /[RC]/.test(xy) ? entradas[++i] : null;
-    const doQa = (c) => c.startsWith(ignorar.prefixo) && ignorar.ks.has(c.slice(ignorar.prefixo.length).split("/")[0]);
     if (ignorar && caminho.startsWith(ignorar.prefixo)) {
+      // Não rastreado no prefixo: não muda o conteúdo do head (se for commitado, o head muda e o registro deixa
+      // de valer), e é o que a primeira rodada do QA deixa ali.
       if (xy === "??") continue;
-      if (doQa(caminho) && (!origem || doQa(origem))) continue;
+      if (ignorar.ks.has(caminho.slice(ignorar.prefixo.length).split("/")[0])) continue;
     }
-    caminhos.push(origem ? `${origem} -> ${caminho}` : caminho);
+    caminhos.push(caminho);
   }
   if (caminhos.length === 0) return null;
   return `alterações não commitadas (${caminhos.slice(0, 5).join(", ")}${caminhos.length > 5 ? ` e mais ${caminhos.length - 5}` : ""})`;
