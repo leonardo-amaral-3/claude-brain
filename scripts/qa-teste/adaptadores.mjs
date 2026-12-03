@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const qaDir = join(raiz, "skills", "_esteira", "qa");
+const qaDir = join(raiz, "plugins", "gm", "skills", "_esteira", "qa");
 const imp = (n) => import(pathToFileURL(join(qaDir, n)).href);
 const N = await imp("nucleo.mjs");
 const P = await imp("playwright.mjs");

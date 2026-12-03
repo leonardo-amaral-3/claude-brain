@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const script = join(aqui, "..", "skills", "_esteira", "lib", "merge-dev.mjs");
+const script = join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "merge-dev.mjs");
 
 let falhas = 0;
 function afirmar(ok, msg) {

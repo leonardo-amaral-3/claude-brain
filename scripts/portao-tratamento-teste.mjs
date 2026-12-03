@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const { autoresPermitidos, lerTratamento, validarTratamento, avaliarAchado } = await import(
-  join(aqui, "..", "skills", "_esteira", "lib", "tratamento.mjs")
+  join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "tratamento.mjs")
 );
 
 let falhas = 0;
@@ -87,14 +87,14 @@ afirmar(/não existe/.test(julga(media, "card #99").motivo ?? ""), "card inexist
 afirmar(/card da própria PR/.test(avaliarAchado(media, "card #10", { ...ctx, cardDaPr: 10 }).motivo ?? ""), "card #n com o card da própria PR é recusado: não adia nada");
 afirmar(avaliarAchado(media, "card #10", { ...ctx, cardDaPr: 117 }).ok, "outro card, com o card da PR conhecido, vale");
 {
-  const { cardDaIssue, cardDoCorpoDaPr } = await import(join(aqui, "..", "skills", "_esteira", "lib", "tratamento.mjs"));
+  const { cardDaIssue, cardDoCorpoDaPr } = await import(join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "tratamento.mjs"));
   const aut = new Set(["dono"]);
   const de = (login, assoc, body) => ({ author: { login }, authorAssociation: assoc, body });
   afirmar(cardDaIssue({ state: "OPEN", author: { login: "dono" }, body: "vem da PR #7", comments: [] }, { pr: "7", autores: aut }).citaPr, "corpo do card aberto pelo autor permitido cita a PR");
   afirmar(!cardDaIssue({ state: "OPEN", author: { login: "estranho" }, body: "vem da PR #7", comments: [] }, { pr: "7", autores: aut }).citaPr, "corpo de card aberto por terceiro não conta como citação");
   afirmar(!cardDaIssue({ state: "OPEN", author: { login: "dono" }, body: "", comments: [de("estranho", "NONE", "#7")] }, { pr: "7", autores: aut }).citaPr, "comentário de terceiro citando a PR não conta");
   afirmar(cardDaIssue({ state: "OPEN", author: { login: "dono" }, body: "", comments: [de("dono", "OWNER", "/pull/7")] }, { pr: "7", autores: aut }).citaPr, "comentário do autor permitido citando a PR conta");
-  const { cardDaPrConferido } = await import(join(aqui, "..", "skills", "_esteira", "lib", "tratamento.mjs"));
+  const { cardDaPrConferido } = await import(join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "tratamento.mjs"));
   afirmar(cardDaPrConferido("Card: #9", "feat/9-x") === 9 && cardDaPrConferido("", "fix/9-x") === 9 && cardDaPrConferido("Card: #9", "topico") === 9, "card da PR: corpo e branch concordam, ou só um existe → ele");
   afirmar(cardDaPrConferido("Card: #10", "feat/9-x") === null, "card da PR: o corpo diverge da branch → desconhecido (null), e card #n é recusado");
   afirmar(cardDoCorpoDaPr("**Card:** #117\n\nresto") === 117 && cardDoCorpoDaPr("Card: #9") === 9 && cardDoCorpoDaPr("x\nCard: #9") === null, "o card da PR vem só da primeira linha do corpo");

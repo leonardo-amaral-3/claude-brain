@@ -15,12 +15,12 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const qaDir = join(raiz, "skills", "_esteira", "qa");
-if (!existsSync(join(raiz, "brain-mcp", "dist", "criterio.js"))) {
+const qaDir = join(raiz, "plugins", "gm", "skills", "_esteira", "qa");
+if (!existsSync(join(raiz, "packages", "brain-mcp", "dist", "criterio.js"))) {
   console.error("dist/ ausente: rode `npm run build` em brain-mcp/ antes deste teste.");
   process.exit(2);
 }
-const C = await import(pathToFileURL(join(raiz, "brain-mcp", "dist", "criterio.js")).href);
+const C = await import(pathToFileURL(join(raiz, "packages", "brain-mcp", "dist", "criterio.js")).href);
 const P = await import(pathToFileURL(join(qaDir, "playwright.mjs")).href);
 
 let falhas = 0;

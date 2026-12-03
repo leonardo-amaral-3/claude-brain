@@ -3,12 +3,13 @@
 // Sem rede, sem `claude` nem `gh` de verdade.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { argsClaude, julgarLinha, julgarSaida, montarPrompt } from "../skills/_esteira/lib/despacho.mjs";
-import { PROIBIDOS } from "../skills/_esteira/lib/proibidos.mjs";
+import { montarCasa } from "./instalacao-falsa.mjs";
+import { argsClaude, julgarLinha, julgarSaida, montarPrompt } from "../plugins/gm/skills/_esteira/lib/despacho.mjs";
+import { PROIBIDOS } from "../plugins/gm/skills/_esteira/lib/proibidos.mjs";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), "despacho-"));
@@ -118,6 +119,26 @@ t("falso: prompt na forma antiga (/gm-<skill>) é recusado", () => {
   assert.equal(r.status, 2);
   assert.match(r.stderr, /sem o marcador/);
 });
+
+// ---- os passos nos dois layouts: o condutor lança por caminho (`passosDir`), relativo à própria lib
+n++;
+console.log("ok - layout do plugin: PASSOS_PADRAO é plugins/gm/skills/esteira/passos");
+{
+  const { PASSOS_PADRAO } = await import("../plugins/gm/skills/_esteira/lib/despacho.mjs");
+  assert.equal(PASSOS_PADRAO, join(aqui, "..", "plugins", "gm", "skills", "esteira", "passos"));
+  assert.ok(existsSync(join(PASSOS_PADRAO, "entregar.md")));
+  assert.match(montarPrompt({ passo: "entregar", card: "o/r#7" }).prompt, /^\[esteira passo=entregar card=o\/r#7/);
+}
+{
+  // Layout instalado (`<casa>/skills/_esteira/lib` e `<casa>/skills/esteira/passos`): o mesmo despacho.mjs, copiado.
+  const casa = montarCasa(join(aqui, ".."), join(tmp, "casa"));
+  const dele = await import(join(casa, "skills", "_esteira", "lib", "despacho.mjs"));
+  assert.equal(dele.PASSOS_PADRAO, join(casa, "skills", "esteira", "passos"));
+  assert.ok(existsSync(join(dele.PASSOS_PADRAO, "especificar.md")));
+  assert.match(dele.montarPrompt({ passo: "especificar", card: "o/r#7" }).prompt, /^\[esteira passo=especificar card=o\/r#7/);
+  n++;
+  console.log("ok - layout instalado: PASSOS_PADRAO é <casa>/skills/esteira/passos");
+}
 
 rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${n} grupos ok`);

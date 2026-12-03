@@ -59,6 +59,28 @@ manifesto() {
     if (ruim.length) { process.stderr.write("erro: nome invalido em " + process.argv[2] + " do manifesto.json: " + JSON.stringify(ruim) + "\n"); process.exit(2); }
     process.stdout.write(Array.isArray(v) ? v.join(" ") : "");' "$MANIFESTO" "$1"
 }
+
+# De onde sai no repo um nome do manifesto (origens.<tipo>.<nome>): pasta relativa a raiz do repo,
+# nunca absoluta nem com `..` (e caminho de copia).
+origem_de() {
+  node -e '
+    const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const o = ((m.origens || {})[process.argv[2]] || {})[process.argv[3]];
+    if (typeof o !== "string" || o === "" || o.startsWith("/") || /(^|[\\/])\.\.([\\/]|$)/.test(o) || /^[A-Za-z]:/.test(o)) {
+      process.stderr.write("erro: origens." + process.argv[2] + "." + process.argv[3] + " do manifesto.json ausente ou invalida\n"); process.exit(2);
+    }
+    process.stdout.write(o);' "$MANIFESTO" "$1" "$2"
+}
+
+# O `name:` da SKILL.md e o nome da pasta onde ela esta: no repo a pasta e `triage`, na instalacao e
+# `gm-triage`. Escreve no stdout o arquivo com o `name:` do frontmatter trocado por $2.
+com_nome() {
+  awk -v n="$2" '
+    NR == 1 && $0 == "---" { fm = 1; print; next }
+    fm && $0 == "---" { fm = 0; print; next }
+    fm && !feito && /^name:/ { print "name: " n; feito = 1; next }
+    { print }' "$1"
+}
 MANIFESTO_SKILLS="$(manifesto skills)" || { echo "erro: $MANIFESTO ilegivel." >&2; exit 2; }
 HOOKS_VERSIONADOS="$(manifesto hooks)" || exit 2
 ANTIGAS_SKILLS="$(manifesto antigas.skills)"
@@ -107,27 +129,34 @@ if [ -z "$BRAIN_DIR" ] && [ -f "$HOME/.claude.json" ]; then
       if (a) process.stdout.write(require("path").dirname(require("path").dirname(a)));
     } catch {}' 2>/dev/null || true)"
 fi
-[ -n "$BRAIN_DIR" ] || BRAIN_DIR="$REPO/brain-mcp"
+PACOTE_REL="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write((m.origens&&m.origens.pacote)||"packages/brain-mcp")' "$MANIFESTO")"
+[ -n "$BRAIN_DIR" ] || BRAIN_DIR="$REPO/$PACOTE_REL"
 
 # Pares "origem_no_repo :: destino_vivo :: lista opcional de arquivos".
 # Sem a lista, a subarvore inteira entra.
 pares=()
 # As skills e os hooks vem do manifesto.json, e nao da pasta: pasta de skills/ fora do manifesto nao
 # e instalada (o status avisa).
+# A pasta de origem de cada skill e de cada hook vem de `origens` do manifesto (plugins/<plugin>/...).
 for nome in $MANIFESTO_SKILLS; do
-  [ -d "$REPO/skills/$nome" ] || { echo "aviso: o manifesto lista a skill $nome, que nao existe em skills/." >&2; continue; }
-  pares+=("$REPO/skills/$nome::$CLAUDE_HOME/skills/$nome::")
+  orig="$(origem_de skills "$nome")" || exit 2
+  [ -d "$REPO/$orig" ] || { echo "aviso: o manifesto lista a skill $nome, que nao existe em $orig." >&2; continue; }
+  pares+=("$REPO/$orig::$CLAUDE_HOME/skills/$nome::")
 done
 # Lista fixa, e nao a pasta inteira: a instalacao guarda copia de seguranca (.bak, .pre-detach)
-# e pode ter hook de terceiro. A mesma lista e o gabarito do relato de orfao la embaixo.
-pares+=("$REPO/hooks::$CLAUDE_HOME/hooks::$HOOKS_VERSIONADOS")
+# e pode ter hook de terceiro. A mesma lista e o gabarito do relato de orfao la embaixo. Um par por hook:
+# eles saem de duas pastas (plugins/brain/hooks e plugins/gm/hooks).
+for arq in $HOOKS_VERSIONADOS; do
+  orig="$(origem_de hooks "$arq")" || exit 2
+  pares+=("$REPO/$orig::$CLAUDE_HOME/hooks::$arq")
+done
 
-if [ "$(cd "$REPO/brain-mcp" && pwd)" = "$(cd "$BRAIN_DIR" 2>/dev/null && pwd || echo x)" ]; then
+if [ "$(cd "$REPO/$PACOTE_REL" && pwd)" = "$(cd "$BRAIN_DIR" 2>/dev/null && pwd || echo x)" ]; then
   echo "brain-mcp: o registrado E o deste repo - nada a sincronizar nele."
 elif [ -d "$BRAIN_DIR" ]; then
-  pares+=("$REPO/brain-mcp/src::$BRAIN_DIR/src::")
-  pares+=("$REPO/brain-mcp/scripts::$BRAIN_DIR/scripts::")
-  pares+=("$REPO/brain-mcp::$BRAIN_DIR::package.json package-lock.json tsconfig.json README.md")
+  pares+=("$REPO/$PACOTE_REL/src::$BRAIN_DIR/src::")
+  pares+=("$REPO/$PACOTE_REL/scripts::$BRAIN_DIR/scripts::")
+  pares+=("$REPO/$PACOTE_REL::$BRAIN_DIR::package.json package-lock.json tsconfig.json README.md")
 else
   echo "brain-mcp: nao achei em $BRAIN_DIR - defina BRAIN_DIR=... " >&2
 fi
@@ -143,6 +172,22 @@ relativos() {
   ( cd "$raiz" && find . -type f \
       ! -name '*.bak' ! -name '*.orig' ! -name '*.tmp' ! -name '.DS_Store' \
       | sed 's|^\./||' )
+}
+
+# SKILL.md de skill: no repo a pasta e `triage`, instalada e `gm-triage`, e o `name:` segue a pasta.
+# `eh_skill_md` vale para <...>/skills/<nome>/SKILL.md ou <...>/plugins/<p>/skills/<nome>/SKILL.md.
+eh_skill_md() { [ "$(basename "$1")" = SKILL.md ] && [ "$(basename "$(dirname "$(dirname "$1")")")" = skills ]; }
+# O que o arquivo do repo e depois de instalado ($1 = repo, $2 = onde vai): com o `name:` do destino.
+como_instalado() {
+  if [ -f "$1" ] && eh_skill_md "$1" && eh_skill_md "$2"; then
+    com_nome "$1" "$(basename "$(dirname "$2")")" > "$WS_TMP/como-instalado.$$" && echo "$WS_TMP/como-instalado.$$"
+  else echo "$1"; fi
+}
+# O que o arquivo instalado e no repo ($1 = instalado, $2 = onde vai no repo): com o `name:` da pasta de la.
+como_no_repo() {
+  if [ -f "$1" ] && eh_skill_md "$1" && eh_skill_md "$2"; then
+    com_nome "$1" "$(basename "$(dirname "$2")")" > "$WS_TMP/como-no-repo.$$" && echo "$WS_TMP/como-no-repo.$$"
+  else echo "$1"; fi
 }
 
 soma() { [ -f "$1" ] && (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1 || echo ''; }
@@ -282,7 +327,7 @@ for par in "${pares[@]}"; do
   vivo="${resto%%::*}"; lista="${resto#*::}"
   while IFS= read -r rel; do
     [ -n "$rel" ] || continue
-    [ "$(soma "$origem/$rel")" = "$(soma "$vivo/$rel")" ] && continue
+    [ "$(soma "$(como_instalado "$origem/$rel" "$vivo/$rel")")" = "$(soma "$vivo/$rel")" ] && continue
     difs+=("$origem/$rel::$vivo/$rel")
   done < <( { relativos "$origem" "$lista"; relativos "$vivo" "$lista"; } | sort -u )
 done
@@ -315,14 +360,17 @@ if [ "$ACAO" = status ]; then
     for s in "$CLAUDE_HOME"/skills/*/; do
       n="$(basename "$s")"
       case " $ANTIGAS_SKILLS " in *" $n "*) continue ;; esac # ja listada como antiga, abaixo
-      [ -d "$REPO/skills/$n" ] || novas="$novas  - $n"$'\n'
+      case " $MANIFESTO_SKILLS " in *" $n "*) ;; *) novas="$novas  - $n"$'\n' ;; esac
     done
     [ -n "$novas" ] && printf '\nSkills em ~/.claude/skills fora do repo:\n%s' "$novas"
   fi
   # Skill do repo que nao esta no manifesto: nao e instalada.
-  for d in "$REPO"/skills/*/; do
-    n="$(basename "$d")"
-    case " $MANIFESTO_SKILLS " in *" $n "*) ;; *) printf '\naviso: skills/%s nao esta no manifesto.json: o push nao a instala.\n' "$n" ;; esac
+  # Skill de plugin que nenhuma `origens.skills` aponta: nao e instalada.
+  ORIGENS_SKILLS=" $(for n in $MANIFESTO_SKILLS; do origem_de skills "$n"; printf ' '; done) "
+  for d in "$REPO"/plugins/*/skills/*/; do
+    [ -d "$d" ] || continue
+    rel="${d#"$REPO"/}"; rel="${rel%/}"
+    case "$ORIGENS_SKILLS" in *" $rel "*) ;; *) printf '\naviso: %s nao esta no manifesto.json: o push nao a instala.\n' "$rel" ;; esac
   done
   lista_antigas
   [ ${#ANTIGAS_INSTALADAS[@]} -eq 0 ] || echo 'O push so remove isso com --remover-antigas.' 
@@ -413,6 +461,7 @@ for d in "${difs[@]}"; do
     if [ "$ACAO" = pull ]; then de="$WS_DESMONTADO"; else de="$WS_ESPERADO"; fi
   fi
   [ -n "$de" ] && [ -f "$de" ] || { echo "  ? $(basename "$a"): nao existe na origem, pulado"; continue; }
+  if [ "$ACAO" = pull ]; then de="$(como_no_repo "$de" "$para")"; else de="$(como_instalado "$de" "$para")"; fi
   mkdir -p "$(dirname "$para")"
   cp "$de" "$para"
   echo "  + $para"

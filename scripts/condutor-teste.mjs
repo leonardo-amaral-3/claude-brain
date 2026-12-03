@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
-const ONDAS = join(raiz, "skills", "_esteira", "lib", "ondas.mjs");
+const ONDAS = join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "ondas.mjs");
 const { lerTask, validarOndas } = await import(pathToFileURL(ONDAS).href);
 
 let falhas = 0;
@@ -226,7 +226,7 @@ console.log("ondas.mjs: --conferir");
 // CLAUDE_CONFIG_DIR temporário. Nada fora de diretório temporário, nada de rede, nada de cota.
 const CLAUDE_FALSO = join(aqui, "claude-falso.mjs");
 const GH_FALSO = join(aqui, "gh-falso.mjs");
-const CONDUTOR = join(raiz, "skills", "_esteira", "condutor.mjs");
+const CONDUTOR = join(raiz, "plugins", "gm", "skills", "_esteira", "condutor.mjs");
 const OWNER = "own";
 const REPO = "repo";
 

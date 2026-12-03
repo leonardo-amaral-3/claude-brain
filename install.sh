@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala o brain-mcp, as skills e os hooks deste repo na maquina atual (macOS/Linux/Git Bash).
+# Instala o brain-mcp (packages/brain-mcp), as skills e os hooks deste repo na maquina atual (macOS/Linux/Git Bash).
 # Equivalente ao install.ps1. Uso:
 #   ./install.sh            instala
 #   ./install.sh --dry-run  mostra o que faria
@@ -19,7 +19,8 @@ done
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-BRAIN_DIR="$REPO/brain-mcp"
+PACOTE_REL="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write((m.origens&&m.origens.pacote)||"packages/brain-mcp")' "$REPO/manifesto.json")"
+BRAIN_DIR="$REPO/$PACOTE_REL"
 MANIFESTO="$REPO/manifesto.json"
 
 # No Git Bash o pwd sai como /c/Users/... — forma que o bash entende e o Node no Windows nao.
@@ -45,6 +46,28 @@ manifesto() {
     const ruim = (["skills", "hooks"].includes(process.argv[2]) && Array.isArray(v) ? v : []).filter((n) => typeof n !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(n));
     if (ruim.length) { process.stderr.write("erro: nome invalido em " + process.argv[2] + " do manifesto.json: " + JSON.stringify(ruim) + "\n"); process.exit(2); }
     process.stdout.write(Array.isArray(v) ? v.join(" ") : "");' "$MANIFESTO" "$1"
+}
+
+# De onde sai no repo um nome do manifesto (origens.<tipo>.<nome>): pasta relativa a raiz do repo,
+# nunca absoluta nem com `..` (e caminho de copia).
+origem_de() {
+  node -e '
+    const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const o = ((m.origens || {})[process.argv[2]] || {})[process.argv[3]];
+    if (typeof o !== "string" || o === "" || o.startsWith("/") || /(^|[\\/])\.\.([\\/]|$)/.test(o) || /^[A-Za-z]:/.test(o)) {
+      process.stderr.write("erro: origens." + process.argv[2] + "." + process.argv[3] + " do manifesto.json ausente ou invalida\n"); process.exit(2);
+    }
+    process.stdout.write(o);' "$MANIFESTO" "$1" "$2"
+}
+
+# O `name:` da SKILL.md e o nome da pasta onde ela esta: no repo a pasta e `triage`, na instalacao e
+# `gm-triage`. Escreve no stdout o arquivo com o `name:` do frontmatter trocado por $2.
+com_nome() {
+  awk -v n="$2" '
+    NR == 1 && $0 == "---" { fm = 1; print; next }
+    fm && $0 == "---" { fm = 0; print; next }
+    fm && !feito && /^name:/ { print "name: " n; feito = 1; next }
+    { print }' "$1"
 }
 
 [ "$DRY" = 1 ] && printf '\033[35mMODO DRY-RUN: nada sera escrito.\033[0m\n'
@@ -114,13 +137,20 @@ if [ "$DRY" = 1 ]; then
 else
   mkdir -p "$CLAUDE_HOME/skills" "$CLAUDE_HOME/hooks"
   for nome in $MANIFESTO_SKILLS; do
-    [ -d "$REPO/skills/$nome" ] || { aviso "o manifesto lista a skill $nome, que nao existe em skills/"; continue; }
+    orig="$(origem_de skills "$nome")" || exit 1
+    [ -d "$REPO/$orig" ] || { aviso "o manifesto lista a skill $nome, que nao existe em $orig"; continue; }
     mkdir -p "$CLAUDE_HOME/skills/$nome"
-    cp -R "$REPO/skills/$nome"/. "$CLAUDE_HOME/skills/$nome/"
+    cp -R "$REPO/$orig"/. "$CLAUDE_HOME/skills/$nome/"
+    # No repo a pasta e `triage`; instalada e `gm-triage`: o `name:` acompanha o nome da pasta de destino.
+    if [ -f "$CLAUDE_HOME/skills/$nome/SKILL.md" ]; then
+      com_nome "$CLAUDE_HOME/skills/$nome/SKILL.md" "$nome" > "$CLAUDE_HOME/skills/$nome/SKILL.md.novo" \
+        && mv "$CLAUDE_HOME/skills/$nome/SKILL.md.novo" "$CLAUDE_HOME/skills/$nome/SKILL.md"
+    fi
   done
   for arq in $MANIFESTO_HOOKS; do
-    [ -f "$REPO/hooks/$arq" ] || { aviso "o manifesto lista o hook $arq, que nao existe em hooks/"; continue; }
-    cp "$REPO/hooks/$arq" "$CLAUDE_HOME/hooks/$arq"
+    orig="$(origem_de hooks "$arq")" || exit 1
+    [ -f "$REPO/$orig/$arq" ] || { aviso "o manifesto lista o hook $arq, que nao existe em $orig"; continue; }
+    cp "$REPO/$orig/$arq" "$CLAUDE_HOME/hooks/$arq"
   done
 fi
 feito "$(echo $MANIFESTO_SKILLS | wc -w | tr -d ' ') skills + $(echo $MANIFESTO_HOOKS | wc -w | tr -d ' ') hooks (manifesto.json)"

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
-const resolvedor = join(raiz, "hooks", "config-efetiva.cjs");
+const resolvedor = join(raiz, "plugins", "gm", "lib", "config-efetiva.cjs");
 
 let falhas = 0;
 function afirmar(ok, msg) {
@@ -30,7 +30,9 @@ const CABECALHO = "## Política do workspace";
 const MARCADORES = ["⟨fluxo crítico⟩", "⟨S1⟩", "⟨critério expedite⟩", "⟨S2⟩", "⟨S3⟩", "⟨janelas⟩", "⟨prazos externos⟩", "⟨evidências⟩", "⟨categorias sensíveis⟩"];
 
 // Um nome terminado em `.md` é um passo da `esteira`; o resto é a pasta de uma skill.
-const skill = (nome) => readFileSync(nome.endsWith(".md") ? join(raiz, "skills", nome) : join(raiz, "skills", nome, "SKILL.md"), "utf8");
+// Os nomes de skill daqui são os da instalação legada (`gm-triage`); no repo a pasta não tem o prefixo `gm-`.
+const pastaNoRepo = (nome) => nome.replace(/^gm-/, "");
+const skill = (nome) => readFileSync(nome.endsWith(".md") ? join(raiz, "plugins", "gm", "skills", nome) : join(raiz, "plugins", "gm", "skills", pastaNoRepo(nome), "SKILL.md"), "utf8");
 const tmp = mkdtempSync(join(tmpdir(), "politica-teste-"));
 process.on("exit", () => rmSync(tmp, { recursive: true, force: true }));
 
@@ -50,9 +52,9 @@ if (!existsSync(resolvedor)) {
 
 console.log("o bloco existe, carimbado, nas cinco");
 {
-  const fonte = readFileSync(join(raiz, "skills", "_comum", "opcionais.md"), "utf8");
+  const fonte = readFileSync(join(raiz, "plugins", "gm", "skills", "_comum", "opcionais.md"), "utf8");
   const bloco = fonte.split("\n## ").find((s) => s.startsWith("Política do workspace\n"));
-  afirmar(bloco !== undefined, "skills/_comum/opcionais.md tem a seção Política do workspace");
+  afirmar(bloco !== undefined, "plugins/gm/skills/_comum/opcionais.md tem a seção Política do workspace");
   const corpo = bloco === undefined ? "" : bloco.split("\n").slice(1).join("\n").replace(/\n+$/, "");
   for (const nome of SEIS) {
     const texto = skill(nome);
@@ -61,7 +63,7 @@ console.log("o bloco existe, carimbado, nas cinco");
     afirmar(corpo !== "" && texto.includes(corpo), `${nome}: o corpo é o da fonte, byte a byte`);
   }
   afirmar(MARCADORES.every((m) => corpo.includes(m)), "o bloco define os nove marcadores");
-  afirmar(corpo.includes("hooks/config-efetiva.cjs\" politica --cwd") && corpo.includes("PARADA: política do workspace ilegível"), "o bloco manda rodar `politica --cwd` e parar se falhar");
+  afirmar(corpo.includes("config-efetiva.cjs\" politica --cwd") && corpo.includes("PARADA: política do workspace ilegível"), "o bloco manda rodar `politica --cwd` e parar se falhar");
 }
 
 console.log("cada marcador usado é um dos nove, e cada skill usa ao menos um");

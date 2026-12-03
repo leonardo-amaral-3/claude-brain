@@ -1,14 +1,26 @@
 {
   "_comentario": [
     "Manifesto da instalacao: o que `install` e `sync` levam para ~/.claude, e o que saiu.",
-    "skills   -> pastas de skills/ que a instalacao leva (toda pasta de skills/ do repo tem de estar aqui)",
-    "hooks    -> arquivos de hooks/ que a instalacao leva (a lista fixa que o sync compara; a instalacao guarda .bak e hook de terceiro)",
+    "skills   -> nomes das pastas de ~/.claude/skills que a instalacao leva (a pasta de origem esta em `origens.skills`)",
+    "hooks    -> arquivos de ~/.claude/hooks que a instalacao leva (a lista fixa que o sync compara; a pasta de origem esta em `origens.hooks`; a instalacao guarda .bak e hook de terceiro)",
+    "origens  -> de onde cada nome sai no repo (plugins/<plugin>/...). O destino mantem os nomes de antes do #105 (gm-triage, gm-card, gm-release...); o `name:` da SKILL.md e reescrito para o nome da pasta de destino na ida e desfeito na volta.",
     "registro -> o que o install liga no settings.json (a mesma coisa de templates/settings.hooks.json)",
     "antigas  -> o que ja foi desta instalacao e saiu do repo. O sync lista o que continua instalado e so remove com --remover-antigas.",
     "           Nunca remove nada que nao esteja em `antigas`: skill de terceiro nao se distingue de skill velha so por estar fora do repo."
   ],
-  "versao": 1,
-  "skills": ["_comum", "_esteira", "_papeis", "defuddle", "diario", "esteira", "gm-card", "gm-release", "gm-triage", "mapear"],
+  "versao": 2,
+  "skills": [
+    "_comum",
+    "_esteira",
+    "_papeis",
+    "defuddle",
+    "diario",
+    "esteira",
+    "gm-card",
+    "gm-release",
+    "gm-triage",
+    "mapear"
+  ],
   "hooks": [
     "brain-config.js",
     "config-efetiva.cjs",
@@ -23,16 +35,86 @@
     "falas.js",
     "portao-pr.js"
   ],
+  "origens": {
+    "skills": {
+      "_comum": "plugins/gm/skills/_comum",
+      "_esteira": "plugins/gm/skills/_esteira",
+      "_papeis": "plugins/gm/skills/_papeis",
+      "defuddle": "plugins/brain/skills/defuddle",
+      "diario": "plugins/brain/skills/diario",
+      "esteira": "plugins/gm/skills/esteira",
+      "gm-card": "plugins/gm/skills/card",
+      "gm-release": "plugins/gm/skills/release",
+      "gm-triage": "plugins/gm/skills/triage",
+      "mapear": "plugins/brain/skills/mapear"
+    },
+    "hooks": {
+      "brain-config.js": "plugins/brain/hooks",
+      "config-efetiva.cjs": "plugins/brain/hooks",
+      "jev.js": "plugins/brain/hooks",
+      "brain-briefing.js": "plugins/brain/hooks",
+      "brain-contexto.js": "plugins/brain/hooks",
+      "obsidian-diario.js": "plugins/brain/hooks",
+      "obsidian-diario-titulo.js": "plugins/brain/hooks",
+      "custo-contexto.js": "plugins/brain/hooks",
+      "grafo-espelho.js": "plugins/brain/hooks",
+      "telemetria.js": "plugins/brain/hooks",
+      "falas.js": "plugins/gm/hooks",
+      "portao-pr.js": "plugins/gm/hooks"
+    },
+    "pacote": "packages/brain-mcp"
+  },
   "registro": [
-    { "evento": "SessionStart", "arquivo": "brain-briefing.js", "timeout": 15, "statusMessage": "Lendo o cerebro do produto..." },
-    { "evento": "SessionEnd", "arquivo": "obsidian-diario.js", "timeout": 10 },
-    { "evento": "UserPromptSubmit", "arquivo": "brain-contexto.js", "timeout": 10, "statusMessage": "Perguntando ao cerebro..." },
-    { "evento": "UserPromptSubmit", "arquivo": "falas.js", "timeout": 5 },
-    { "evento": "PreToolUse", "matcher": "Bash", "arquivo": "portao-pr.js", "if": "Bash(gh pr create *)", "timeout": 30 },
-    { "evento": "PreToolUse", "matcher": "Bash", "arquivo": "portao-pr.js", "if": "Bash(gh pr merge *)", "timeout": 30 }
+    {
+      "evento": "SessionStart",
+      "arquivo": "brain-briefing.js",
+      "timeout": 15,
+      "statusMessage": "Lendo o cerebro do produto..."
+    },
+    {
+      "evento": "SessionEnd",
+      "arquivo": "obsidian-diario.js",
+      "timeout": 10
+    },
+    {
+      "evento": "UserPromptSubmit",
+      "arquivo": "brain-contexto.js",
+      "timeout": 10,
+      "statusMessage": "Perguntando ao cerebro..."
+    },
+    {
+      "evento": "UserPromptSubmit",
+      "arquivo": "falas.js",
+      "timeout": 5
+    },
+    {
+      "evento": "PreToolUse",
+      "matcher": "Bash",
+      "arquivo": "portao-pr.js",
+      "if": "Bash(gh pr create *)",
+      "timeout": 30
+    },
+    {
+      "evento": "PreToolUse",
+      "matcher": "Bash",
+      "arquivo": "portao-pr.js",
+      "if": "Bash(gh pr merge *)",
+      "timeout": 30
+    }
   ],
   "antigas": {
-    "skills": ["gm-correcao", "gm-explore", "gm-frente", "gm-hotfix", "gm-implement", "gm-plan-tasks", "gm-prd", "gm-ship", "gm-spec", "gm-tech-spec"],
+    "skills": [
+      "gm-correcao",
+      "gm-explore",
+      "gm-frente",
+      "gm-hotfix",
+      "gm-implement",
+      "gm-plan-tasks",
+      "gm-prd",
+      "gm-ship",
+      "gm-spec",
+      "gm-tech-spec"
+    ],
     "hooks": []
   }
 }
