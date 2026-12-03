@@ -634,6 +634,13 @@ console.log("\ncasa temporária do qa.mjs");
       const codigo = await saiu;
       rmSync(join(claudeVivo, "skills", "esteira", "na-espera.md"), { force: true });
       afirmar(codigo === 0, `escrita na viva enquanto o QA espera a trava não para a rodada (código ${codigo}: ${saidaFilho.slice(0, 200)})`);
+      let saidaJson = null;
+      try {
+        saidaJson = JSON.parse(saidaFilho);
+      } catch {
+        /* o afirmar mostra */
+      }
+      afirmar(saidaJson?.viva_mudou_na_espera?.some((c) => c.startsWith("skills/esteira/na-espera.md")), `mas a saída diz o que mudou na espera (${JSON.stringify(saidaJson?.viva_mudou_na_espera)})`);
     }
 
     console.log("--manter-casa e argumentos");

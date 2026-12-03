@@ -276,6 +276,7 @@ const resultados = [];
 let falhou = null;
 let motivoDaParada = null;
 let registro = null;
+let vivaMudouNaEspera = null;
 const workspaceAbs = o.workspace && resolve(o.workspace);
 const pastaDaEvidenciaNoRepo =
   evidenciaModo === "repo" ? { prefixo: `planning/${o.planning}/qa/`, ks: new Set(lista.criterios.filter((c) => !so || so.has(c.k)).map((c) => String(c.k))) } : null;
@@ -284,6 +285,10 @@ try {
     // A base da conferência é tirada de novo ao pegar a trava: a espera (outro QA do mesmo repo, até 10 min)
     // não conta, e o que mudar dali em diante veio do preparo ou dos critérios desta rodada (ou de fora, D9).
     const antes = impressaoViva();
+    // O que mudou entre o fim do `preparar` do adaptador e a trava não para (D9: pode ser outra sessão), mas não
+    // some: vai na saída, com os caminhos, para o relatório do passo dizer.
+    const naEspera = diferencasDaImpressao(antesDoAdaptador, antes);
+    if (naEspera.mudou) vivaMudouNaEspera = naEspera.caminhos.map((c) => `${c.caminho} (mtime ${c.mtime ?? "?"})`);
     // O registro é do head: a worktree precisa SER o head, antes e depois dos critérios. Alteração
     // não commitada (ou outro commit no HEAD) faria verde um conteúdo que a PR não leva.
     const foraDoHead = foraDoHeadDe(repoDir, head, pastaDaEvidenciaNoRepo);
@@ -404,6 +409,7 @@ if (falhou) uso(falhou.message);
 if (motivoDaParada) parada(motivoDaParada);
 
 const saida = { versao: 1, repo: repoNome, card, head, superficie, executor, preparo, registro, resultados };
+if (vivaMudouNaEspera) saida.viva_mudou_na_espera = vivaMudouNaEspera;
 if (manterCasa) saida.casa = casa;
 if (o.saida) writeFileSync(o.saida, JSON.stringify(saida, null, 2) + "\n");
 console.log(JSON.stringify(saida));

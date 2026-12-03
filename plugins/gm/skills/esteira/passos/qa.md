@@ -81,7 +81,9 @@ criterion in the brain, and report. Everything the human reads is pt-BR; the car
      criterion. There is no option to pass a command: the session does not choose the preparation. Report the
      output's `preparo`: `null` → "a base não declara Validação local: rodou contra a worktree";
      `divergente_na_branch: true` → one line saying the branch declares another command and the base's one ran.
-   - Exit `0` = ran; read `resultados` and `registro`. Exit `2` = bad argument, unreadable file or a record that could
+   - Exit `0` = ran; read `resultados` and `registro`. A `viva_mudou_na_espera` in the output lists what changed in
+     the live installation while `qa.mjs` waited for the repo's lock: it did not stop the run (another session, a
+     `sync.sh push`), but the report says it, with the paths. Exit `2` = bad argument, unreadable file or a record that could
      not be written: fix it, do not skip. Exit `3` = `PARADA caso=c` with the reason in stdout (`parada.motivo`): no way
      to test, the preparation failed, the live installation changed during the run, or the worktree is not exactly the
      head (uncommitted changes before the run, or a criterion that changed it) — stop,
