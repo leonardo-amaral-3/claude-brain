@@ -1,5 +1,5 @@
 {
-  "_comentario": "Trecho para ~/.claude/settings.json. O install.ps1/install.sh funde isso automaticamente; use a mao so se preferir.",
+  "_comentario": "Trecho para ~/.claude/settings.json. O install.ps1/install.sh funde isso automaticamente (a fonte e o `registro` do manifesto.json); use a mao so se preferir.",
   "hooks": {
     "SessionStart": [
       {
@@ -32,6 +32,30 @@
             "command": "node <CLAUDE_HOME>/hooks/brain-contexto.js",
             "timeout": 10,
             "statusMessage": "Perguntando ao cérebro..."
+          },
+          {
+            "type": "command",
+            "command": "node <CLAUDE_HOME>/hooks/falas.js",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node <CLAUDE_HOME>/hooks/portao-pr.js",
+            "if": "Bash(gh pr create *)",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node <CLAUDE_HOME>/hooks/portao-pr.js",
+            "if": "Bash(gh pr merge *)",
+            "timeout": 30
           }
         ]
       }

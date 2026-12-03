@@ -6,6 +6,11 @@
 #   ./sync.sh push     repo -> ~/.claude + brain-mcp     (depois de um git pull)
 #
 #   ./sync.sh push --sobrescrever    nao pergunta ao trocar a origem da instalacao
+#   ./sync.sh push --remover-antigas remove da instalacao o que o manifesto.json lista em `antigas`
+#
+# O manifesto.json (na raiz do repo) diz o que a instalacao leva (skills e hooks) e o que saiu dela
+# (`antigas`). O `status` e o `push` listam o que saiu e continua instalado; o `push` so remove com
+# --remover-antigas, sem pergunta (roda tambem sem terminal), e nunca toca o que nao esta em `antigas`.
 #
 # A instalacao e uma so e as worktrees sao varias. O push anota em ~/.claude/brain-sync-origem.txt
 # de qual pasta e branch ele veio, e pergunta antes de sobrescrever a instalacao de outra origem.
@@ -20,12 +25,14 @@
 # brain-sync-origem.txt (pessoais de cada maquina) e a pasta data/ (o indice, que se reconstroi).
 set -euo pipefail
 
-USO="uso: $0 [status|pull|push] [--sobrescrever]"
+USO="uso: $0 [status|pull|push] [--sobrescrever] [--remover-antigas]"
 ACAO=""
 SOBRESCREVER=0
+REMOVER_ANTIGAS=0
 for arg in "$@"; do
   case "$arg" in
     --sobrescrever) SOBRESCREVER=1 ;;
+    --remover-antigas) REMOVER_ANTIGAS=1 ;;
     -h|--help) echo "$USO"; exit 0 ;;
     -*) echo "opcao desconhecida: $arg" >&2; echo "$USO" >&2; exit 2 ;;
     *) if [ -z "$ACAO" ]; then ACAO="$arg"; else echo "$USO" >&2; exit 2; fi ;;
@@ -33,9 +40,27 @@ for arg in "$@"; do
 done
 ACAO="${ACAO:-status}"
 case "$ACAO" in status|pull|push) ;; *) echo "$USO" >&2; exit 2 ;; esac
+if [ "$REMOVER_ANTIGAS" -eq 1 ] && [ "$ACAO" != push ]; then echo "--remover-antigas so vale no push" >&2; exit 2; fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+
+# ------------------------------------------------- o manifesto: o que a instalacao leva e o que saiu
+# Lista de uma chave do manifesto.json (skills, hooks, antigas.skills, antigas.hooks), separada por espaco.
+MANIFESTO="$REPO/manifesto.json"
+[ -f "$MANIFESTO" ] || { echo "erro: $MANIFESTO nao existe; sem ele nao sei o que a instalacao leva." >&2; exit 2; }
+manifesto() {
+  node -e '
+    const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    let v = m;
+    for (const c of process.argv[2].split(".")) v = (v || {})[c];
+    process.stdout.write(Array.isArray(v) ? v.join(" ") : "");' "$MANIFESTO" "$1"
+}
+MANIFESTO_SKILLS="$(manifesto skills)" || { echo "erro: $MANIFESTO ilegivel." >&2; exit 2; }
+HOOKS_VERSIONADOS="$(manifesto hooks)"
+ANTIGAS_SKILLS="$(manifesto antigas.skills)"
+ANTIGAS_HOOKS="$(manifesto antigas.hooks)"
+[ -n "$MANIFESTO_SKILLS" ] && [ -n "$HOOKS_VERSIONADOS" ] || { echo "erro: $MANIFESTO sem skills ou sem hooks." >&2; exit 2; }
 
 # ------------------------------------------------- de qual worktree veio a instalacao viva
 # O destino e unico e global (~/.claude) e as worktrees sao varias: sem marcador, a ultima que
@@ -84,13 +109,14 @@ fi
 # Pares "origem_no_repo :: destino_vivo :: lista opcional de arquivos".
 # Sem a lista, a subarvore inteira entra.
 pares=()
-for d in "$REPO"/skills/*/; do
-  nome="$(basename "$d")"
+# As skills e os hooks vem do manifesto.json, e nao da pasta: pasta de skills/ fora do manifesto nao
+# e instalada (o status avisa).
+for nome in $MANIFESTO_SKILLS; do
+  [ -d "$REPO/skills/$nome" ] || { echo "aviso: o manifesto lista a skill $nome, que nao existe em skills/." >&2; continue; }
   pares+=("$REPO/skills/$nome::$CLAUDE_HOME/skills/$nome::")
 done
 # Lista fixa, e nao a pasta inteira: a instalacao guarda copia de seguranca (.bak, .pre-detach)
 # e pode ter hook de terceiro. A mesma lista e o gabarito do relato de orfao la embaixo.
-HOOKS_VERSIONADOS='brain-config.js config-efetiva.cjs jev.js brain-briefing.js brain-contexto.js obsidian-diario.js obsidian-diario-titulo.js custo-contexto.js grafo-espelho.js telemetria.js'
 pares+=("$REPO/hooks::$CLAUDE_HOME/hooks::$HOOKS_VERSIONADOS")
 
 if [ "$(cd "$REPO/brain-mcp" && pwd)" = "$(cd "$BRAIN_DIR" 2>/dev/null && pwd || echo x)" ]; then
@@ -211,6 +237,42 @@ if [ "$WS_ATIVO" -eq 1 ] && [ -f "$WS_REPO" ]; then
   fi
 fi
 
+# O que saiu do manifesto (`antigas`) e continua instalado. So o que o manifesto nomeia: skill ou hook
+# de terceiro nunca entra aqui. O nome e conferido antes de virar caminho (nada de barra nem `..`).
+nome_seguro() { case "$1" in ''|.|..|*/*|*\\*) return 1 ;; esac; return 0; }
+ANTIGAS_INSTALADAS=()
+for n in $ANTIGAS_SKILLS; do
+  nome_seguro "$n" || { aviso "nome invalido em antigas.skills: $n"; continue; }
+  [ -d "$CLAUDE_HOME/skills/$n" ] && ANTIGAS_INSTALADAS+=("$CLAUDE_HOME/skills/$n")
+done
+for n in $ANTIGAS_HOOKS; do
+  nome_seguro "$n" || { aviso "nome invalido em antigas.hooks: $n"; continue; }
+  [ -f "$CLAUDE_HOME/hooks/$n" ] && ANTIGAS_INSTALADAS+=("$CLAUDE_HOME/hooks/$n")
+done
+
+lista_antigas() {
+  [ ${#ANTIGAS_INSTALADAS[@]} -gt 0 ] || return 0
+  printf '\nSaiu do manifesto e continua instalado (%s):\n' "${#ANTIGAS_INSTALADAS[@]}"
+  for a in "${ANTIGAS_INSTALADAS[@]}"; do echo "  - $a"; done
+}
+
+# Chamado no fim do push (e no "nada a copiar"): lista e, so com --remover-antigas, remove.
+trata_antigas() {
+  [ ${#ANTIGAS_INSTALADAS[@]} -gt 0 ] || return 0
+  lista_antigas
+  if [ "$REMOVER_ANTIGAS" -ne 1 ]; then
+    echo 'Nada foi removido. Rode `./sync.sh push --remover-antigas` para tirar essa lista da instalacao.'
+    return 0
+  fi
+  local r=0
+  for a in "${ANTIGAS_INSTALADAS[@]}"; do
+    if [ -d "$a" ] && [ ! -L "$a" ]; then rm -rf -- "$a"; else rm -f -- "$a"; fi
+    echo "  - removido: $a"
+    r=$((r + 1))
+  done
+  printf '%s item(ns) removido(s) da instalacao.\n' "$r"
+}
+
 difs=()
 for par in "${pares[@]}"; do
   origem="${par%%::*}"; resto="${par#*::}"
@@ -248,10 +310,19 @@ if [ "$ACAO" = status ]; then
   if [ -d "$CLAUDE_HOME/skills" ]; then
     novas=""
     for s in "$CLAUDE_HOME"/skills/*/; do
-      n="$(basename "$s")"; [ -d "$REPO/skills/$n" ] || novas="$novas  - $n"$'\n'
+      n="$(basename "$s")"
+      case " $ANTIGAS_SKILLS " in *" $n "*) continue ;; esac # ja listada como antiga, abaixo
+      [ -d "$REPO/skills/$n" ] || novas="$novas  - $n"$'\n'
     done
     [ -n "$novas" ] && printf '\nSkills em ~/.claude/skills fora do repo:\n%s' "$novas"
   fi
+  # Skill do repo que nao esta no manifesto: nao e instalada.
+  for d in "$REPO"/skills/*/; do
+    n="$(basename "$d")"
+    case " $MANIFESTO_SKILLS " in *" $n "*) ;; *) printf '\naviso: skills/%s nao esta no manifesto.json: o push nao a instala.\n' "$n" ;; esac
+  done
+  lista_antigas
+  [ ${#ANTIGAS_INSTALADAS[@]} -eq 0 ] || echo 'O push so remove isso com --remover-antigas.' 
   # Hook vivo fora da lista fixa e invisivel ao laco acima - foi assim que o brain-contexto.js
   # ficou dois dias fora do git sem ninguem notar. So *.js: a instalacao guarda copias de
   # seguranca (.bak, .pre-detach) que nao sao hook e virariam falso positivo permanente.
@@ -261,6 +332,7 @@ if [ "$ACAO" = status ]; then
       [ -f "$h" ] || continue
       nome="$(basename "$h")"
       case " $HOOKS_VERSIONADOS " in *" $nome "*) continue ;; esac
+      case " $ANTIGAS_HOOKS " in *" $nome "*) continue ;; esac
       orfaos="$orfaos  - $nome"$'\n'
     done
     [ -n "$orfaos" ] && printf '\nHooks em ~/.claude/hooks fora do repo:\n%s' "$orfaos"
@@ -268,7 +340,11 @@ if [ "$ACAO" = status ]; then
   exit 0
 fi
 
-[ ${#difs[@]} -gt 0 ] || { echo 'Nada a copiar: ja esta tudo igual.'; exit 0; }
+if [ ${#difs[@]} -eq 0 ]; then
+  echo 'Nada a copiar: ja esta tudo igual.'
+  [ "$ACAO" = push ] && trata_antigas
+  exit 0
+fi
 
 # O push sobrescreve a instalacao inteira. Se ela veio de outra pasta ou de outra branch, seguir
 # apaga o dogfood de outro card em voo - e apagar em silencio e o que esta pergunta impede.
@@ -345,6 +421,7 @@ if [ "$ACAO" = pull ]; then
   echo "Agora: git -C \"$REPO\" add -A && git commit && git push"
 else
   if [ "$n" -gt 0 ]; then registra_origem; fi
+  trata_antigas
   echo "Se mudou algo em brain-mcp/src, recompile:  cd \"$BRAIN_DIR\" && npm install && npm run build"
   echo 'E reinicie o Claude Code para o servidor novo subir.'
 fi
