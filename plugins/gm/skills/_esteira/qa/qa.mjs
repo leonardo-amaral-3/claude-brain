@@ -87,7 +87,7 @@ const uso = (msg) => {
   process.exit(2);
 };
 // `null` quando a worktree é exatamente o head; senão, o que a tira dele (até 5 caminhos). `ignorar`
-// é o prefixo da evidência `repo` (planning/<pasta>/qa/), que o próprio QA grava dentro do repo.
+// é o prefixo da evidência `repo` (planning/<pasta>/qa/), onde o próprio QA grava arquivos novos.
 const foraDoHeadDe = (dir, head, ignorar = null) => {
   const h = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" });
   if (h.status !== 0) return "git rev-parse HEAD falhou";
@@ -103,7 +103,8 @@ const foraDoHeadDe = (dir, head, ignorar = null) => {
     const xy = e.slice(0, 2);
     const caminho = e.slice(3);
     if (xy[0] === "R" || xy[0] === "C") i++; // a origem da renomeação, que não importa aqui
-    if (ignorar && caminho.startsWith(ignorar)) continue;
+    // Só o que NÃO é rastreado na pasta da evidência: um arquivo commitado ali que mudou é conteúdo da PR.
+    if (ignorar && xy === "??" && caminho.startsWith(ignorar)) continue;
     caminhos.push(caminho);
   }
   if (caminhos.length === 0) return null;

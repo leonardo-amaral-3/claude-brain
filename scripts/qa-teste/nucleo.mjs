@@ -519,7 +519,12 @@ console.log("\ncasa temporária do qa.mjs");
       writeFileSync(join(r5.dir, "planning", "5-x", "qa", "anterior", "evidência antiga.txt"), "x\n");
       q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x"]);
       afirmar(q.status === 0 && q.saida.registro, `evidência repo (com acento no nome) não conta como worktree suja (${q.saida?.parada?.motivo ?? q.stderr})`);
-      rmSync(join(r5.dir, "planning"), { recursive: true, force: true });
+      // Um arquivo COMMITADO na pasta da evidência que um critério altera é conteúdo da PR: para.
+      writeFileSync(join(r5.dir, "planning", "5-x", "qa", "rastreado.md"), "v1\n");
+      git(r5.dir, "add", "-A");
+      git(r5.dir, "commit", "-q", "-m", "evidência commitada");
+      q = rodar(r5.dir, [{ k: 1, texto: "muda arquivo rastreado", cli: sh("echo v2 > planning/5-x/qa/rastreado.md") }], ["--config", cfgRepo, "--planning", "5-x"]);
+      afirmar(q.status === 3 && /rastreado\.md/.test(q.saida?.parada?.motivo ?? ""), "arquivo rastreado na pasta da evidência alterado por um critério: código 3");
     }
 
     console.log("sinal no meio do QA");
