@@ -562,7 +562,7 @@ class Condutor {
     this.copiarSpec(u, spec);
   }
 
-  // createLinkedBranch a partir de origin/<base> (a mutação do /gm-implement, `## Guarantee the branch`);
+  // createLinkedBranch a partir de origin/<base> (a mutação do passo `implementar`, `## Guarantee the branch`);
   // se falhar, quem chama cai em `git worktree add -b`.
   criarBranchRemota(u) {
     const { owner, repo } = this.card;
@@ -633,11 +633,11 @@ class Condutor {
       const specN = () => (ctx.epico ? this.card.n : ctx.pai ?? this.card.n);
       let spec = this.localizarSpec(specN());
       if (!spec) {
-        // Estação 3: sem spec achada. A sessão `/gm-spec` roda numa worktree destacada à parte.
+        // Estação 3: sem spec achada. A sessão do passo `especificar` roda numa worktree destacada à parte.
         if (!(await this.estacaoSpec())) return;
         ctx = this.lerContexto();
         spec = this.localizarSpec(specN());
-        if (!spec) return this.parar(this.unidadeRaiz(), "/gm-spec fechou em PROXIMO mas não deixou planning/<n>-*/spec.md");
+        if (!spec) return this.parar(this.unidadeRaiz(), "o passo especificar fechou em PROXIMO mas não deixou planning/<n>-*/spec.md");
         if (ctx.epico) {
           const raiz = this.unidadeRaiz();
           raiz.resultado = "pulada";
@@ -719,7 +719,7 @@ class Condutor {
   }
 
   // Abre uma sessão filha e espera o fim. Devolve {tipo: "PROXIMO"|"PARADA"|"FIM"|"erro", motivo, linha, caso?}.
-  // `via`: "ship" segura também o semáforo do /gm-ship (um por repo). Ordem, para a retomada (task 6) ter
+  // `via`: "ship" segura também o semáforo do passo entregar (um por repo). Ordem, para a retomada (task 6) ter
   // o que reconciliar: orçamento gravado → vaga → intenção gravada → spawn → PID gravado e a vaga passa
   // ao PID da filha (E2), para continuar ocupada se o condutor cair com a filha viva.
   async sessao(u, { estacao, arg, cwd, branchTxt, task, taskId, via }) {
@@ -1001,7 +1001,7 @@ class Condutor {
     return null;
   }
 
-  // PROXIMO segue; PARADA e erro param a unidade, a não ser que a PR já esteja mergeada (o /gm-ship --merge
+  // PROXIMO segue; PARADA e erro param a unidade, a não ser que a PR já esteja mergeada (o passo entregar --merge
   // fecha em PARADA depois do merge, e o `entregar --merge` em FIM: aí a unidade está concluída). FIM sem PR
   // mergeada segue a avaliação, que decide pelos artefatos (as guardas de cada estação limitam o laço).
   tratar(u, res) {
@@ -1096,7 +1096,7 @@ class Condutor {
       const pr = this.buscarPr(u);
       if (pr?.state === "MERGED") return this.concluir(u, pr);
       if (pr?.state === "OPEN") {
-        if (++guardas.merge > 3) return this.parar(u, `a PR #${pr.number} não foi mergeada depois de 3 passadas do /gm-ship --merge`);
+        if (++guardas.merge > 3) return this.parar(u, `a PR #${pr.number} não foi mergeada depois de 3 passadas do passo entregar --merge`);
         await this.resumirEntrega(u, pr);
         await this.esperarCi(u, pr);
         const rodada = await this.prepararEntrega(u, pasta, guardas);
@@ -1112,7 +1112,7 @@ class Condutor {
       const dirTasks = this.pastaTasks(u);
       let tasks = existsSync(dirTasks) ? lerPasta(dirTasks) : [];
       if (tasks.length === 0) {
-        if (++guardas.plan > 1) return this.parar(u, "o /gm-plan-tasks fechou em PROXIMO mas não escreveu nenhuma task");
+        if (++guardas.plan > 1) return this.parar(u, "o passo planejar fechou em PROXIMO mas não escreveu nenhuma task");
         u.estacao = "plan-tasks";
         this.salvar();
         const res = await sessaoDe("plan-tasks", `${pasta} --card ${u.card}`);
@@ -1136,7 +1136,7 @@ class Condutor {
 
       // 6: tudo ✅, sem PR → QA, painel `codigo` e `entregar`
       this.resumir(u, "implement", "tasks", [`Tasks fechadas e juntadas na \`${u.branch}\`: ${tasks.map((t) => t.id).join(", ")}.`]);
-      if (++guardas.ship > 1) return this.parar(u, "o /gm-ship fechou em PROXIMO mas não há PR aberta da branch");
+      if (++guardas.ship > 1) return this.parar(u, "o passo entregar fechou em PROXIMO mas não há PR aberta da branch");
       const rodada = await this.prepararEntrega(u, pasta, guardas);
       if (!rodada) return;
       u.estacao = "ship";
@@ -1510,7 +1510,7 @@ class Condutor {
     return r;
   }
 
-  // `/gm-spec #<n>` numa worktree destacada em origin/<base>; depois a pasta planning/<n>-*/ sai de lá
+  // O passo `especificar` (`#<n>`) numa worktree destacada em origin/<base>; depois a pasta planning/<n>-*/ sai de lá
   // para <pasta de estado>/spec/ e a worktree é removida, limpa. Devolve false quando a frente para.
   async estacaoSpec() {
     const { checkout, base, workspace } = this.est;
@@ -1530,7 +1530,7 @@ class Condutor {
       this.parar(raiz, res.motivo, res.caso ?? null);
       return false;
     }
-    // Planning fora do repo (o /gm-spec escreveu em <workspace>/planning/): a worktree não tem planning/,
+    // Planning fora do repo (o passo especificar escreveu em <workspace>/planning/): a worktree não tem planning/,
     // e quem acha a spec depois é o localizarSpec.
     const pasta = (existsSync(join(wt, "planning")) ? readdirSync(join(wt, "planning")) : []).sort().find((n) => n.startsWith(`${this.card.n}-`) && existsSync(join(wt, "planning", n, "spec.md")));
     if (pasta) {
@@ -1538,7 +1538,7 @@ class Condutor {
       const destino = join(this.dir, "spec", pasta);
       const origem = join(wt, "planning", pasta);
       rmSync(destino, { recursive: true, force: true });
-      // Copiar, e não mover: num repo que guarda a spec, o /gm-spec pode ter commitado a pasta numa
+      // Copiar, e não mover: num repo que guarda a spec, o passo especificar pode ter commitado a pasta numa
       // branch do card. Mover apagaria arquivo rastreado, a worktree ficaria suja, o `remove` recusaria
       // e a branch ficaria presa nela (#74, validação do #79). Só a pasta que o git não rastreia sai daqui.
       cpSync(origem, destino, { recursive: true });
@@ -1546,7 +1546,7 @@ class Condutor {
       this.est.spec = join(destino, "spec.md");
       this.salvar();
     }
-    // O /gm-spec pode ter deixado a worktree numa branch (a do card, onde commitou a spec). Destacar no
+    // O passo especificar pode ter deixado a worktree numa branch (a do card, onde commitou a spec). Destacar no
     // mesmo commit não mexe em arquivo e solta a branch, para a worktree da unidade poder usá-la.
     if (git(wt, "symbolic-ref", "-q", "HEAD").status === 0) {
       const d = git(wt, "checkout", "-q", "--detach");
