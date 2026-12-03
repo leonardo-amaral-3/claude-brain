@@ -33,15 +33,12 @@ function lerJson(caminho: string): any {
 }
 
 /** O que `claude mcp add` grava: `mcpServers.brain` em `~/.claude.json`, ou em
- * `$CLAUDE_CONFIG_DIR/.claude.json` quando essa variável está definida. Confere os dois. */
+ * `$CLAUDE_CONFIG_DIR/.claude.json` quando essa variável está definida (e então só lá). */
 function registrado(): { command?: string; args?: string[] } | null {
-  const lugares = [process.env.CLAUDE_CONFIG_DIR && join(process.env.CLAUDE_CONFIG_DIR, ".claude.json"), join(casa(), ".claude.json")];
-  for (const f of lugares) {
-    if (!f) continue;
-    const b = lerJson(f)?.mcpServers?.brain;
-    if (b) return b;
-  }
-  return null;
+  // Sem fallback: com CLAUDE_CONFIG_DIR, o Claude Code só lê esse arquivo, e uma entrada velha em
+  // ~/.claude.json seria um falso "registrado".
+  const f = process.env.CLAUDE_CONFIG_DIR ? join(process.env.CLAUDE_CONFIG_DIR, ".claude.json") : join(casa(), ".claude.json");
+  return lerJson(f)?.mcpServers?.brain ?? null;
 }
 
 function installMcp(): number {
