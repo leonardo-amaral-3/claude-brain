@@ -564,8 +564,12 @@ console.log("\ncasa temporária do qa.mjs");
       q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x"]);
       afirmar(q.status === 0 && q.saida.head === h5 && q.saida.registro, `evidência repo commitada e QA de novo num head novo: código 0 (${q.saida?.parada?.motivo ?? q.stderr})`);
       q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x"]);
-      afirmar(q.status === 0, `e de novo no mesmo head, com qa/1/ regravada e não commitada: código 0 (${q.saida?.parada?.motivo ?? q.stderr})`);
-      q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }, { k: 2, texto: "y", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x", "--k", "2"]);
+      afirmar(q.status === 3 && /não está no head .*qa\/1\//.test(q.saida?.parada?.motivo ?? ""), `mas de novo no mesmo head, com qa/1/ rastreada e alterada pela rodada anterior: para antes de rodar, pedindo commit ou descarte (${q.saida?.parada?.motivo ?? q.stderr})`);
+      git(r5.dir, "checkout", "--", ".");
+      q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x"]);
+      afirmar(q.status === 0, `e, descartada a sujeira, roda: código 0 (${q.saida?.parada?.motivo ?? q.stderr})`);
+      git(r5.dir, "checkout", "--", ".");
+      q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }, { k: 2, texto: "y", cli: sh("echo mexido >> planning/5-x/qa/1/resultado.json") }], ["--config", cfgRepo, "--planning", "5-x", "--k", "2"]);
       afirmar(q.status === 3 && /qa\/1\//.test(q.saida?.parada?.motivo ?? ""), "mas a qa/1/ alterada numa execução que só roda o k 2: código 3 (não é do QA desta vez)");
       git(r5.dir, "checkout", "--", ".");
       git(r5.dir, "clean", "-fdq");
@@ -583,7 +587,7 @@ console.log("\ncasa temporária do qa.mjs");
       git(r5.dir, "commit", "-q", "-m", "fonte");
       git(r5.dir, "mv", "fonte.mjs", "planning/5-x/qa/1/fonte.mjs");
       q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x"]);
-      afirmar(q.status === 3 && /\(fonte\.mjs\)/.test(q.saida?.parada?.motivo ?? ""), `git mv de fora para dentro de qa/<k>/: código 3, citando a origem que sumiu (${q.saida?.parada?.motivo})`);
+      afirmar(q.status === 3 && /\(fonte\.mjs[,)]/.test(q.saida?.parada?.motivo ?? ""), `git mv de fora para dentro de qa/<k>/: código 3, citando a origem que sumiu (${q.saida?.parada?.motivo})`);
       git(r5.dir, "reset", "-q", "--hard");
     }
 

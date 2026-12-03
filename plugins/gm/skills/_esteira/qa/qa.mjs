@@ -277,8 +277,10 @@ let motivoDaParada = null;
 let registro = null;
 let vivaMudouNaEspera = null;
 const workspaceAbs = o.workspace && resolve(o.workspace);
-const pastaDaEvidenciaNoRepo =
-  evidenciaModo === "repo" ? { prefixo: `planning/${o.planning}/qa/`, ks: new Set(lista.criterios.filter((c) => !so || so.has(c.k)).map((c) => String(c.k))) } : null;
+// Antes dos critérios, nenhuma pasta qa/<k>/ rastreada e alterada é tolerada (só o não rastreado): sujeira de
+// uma rodada anterior se commita ou se descarta, e a conferência de depois compara com o head, não com ela.
+const pastaDaEvidenciaNoRepo = evidenciaModo === "repo" ? { prefixo: `planning/${o.planning}/qa/`, ks: new Set() } : null;
+const gravacaoTentada = new Set();
 try {
   await comTrava(repoDir, async () => {
     // A base da conferência é tirada de novo ao pegar a trava: a espera (outro QA do mesmo repo, até 10 min)
@@ -320,6 +322,7 @@ try {
       let estado = r.estado;
       let motivo = r.motivo;
       if (r.final) {
+        gravacaoTentada.add(String(criterio.k));
         try {
           const ev = gravarEvidencia({
             modo: evidenciaModo,
@@ -355,9 +358,10 @@ try {
       return;
     }
 
-    // Depois dos critérios, só a pasta de um k cuja evidência foi de fato regravada é do QA: um k sem
-    // evidência (o adaptador deu erro) não regravou nada, e uma mudança na pasta dele veio de outro lugar.
-    const evidenciaGravada = pastaDaEvidenciaNoRepo && { ...pastaDaEvidenciaNoRepo, ks: new Set(resultados.filter((r) => r.evidencia).map((r) => String(r.k))) };
+    // Depois dos critérios, é do QA a pasta de um k em que o gravarEvidencia rodou (ele a apaga e regrava; se
+    // falhou no meio, o k já sai `inconclusivo` com o motivo). Um k cujo adaptador deu erro não tocou na pasta,
+    // e uma mudança nela veio de outro lugar.
+    const evidenciaGravada = pastaDaEvidenciaNoRepo && { ...pastaDaEvidenciaNoRepo, ks: gravacaoTentada };
     const sujouNoCaminho = foraDoHeadDe(repoDir, head, evidenciaGravada);
     if (sujouNoCaminho) {
       motivoDaParada = `um critério alterou a worktree durante o QA: ${sujouNoCaminho}. O registro do head não é gravado`;
