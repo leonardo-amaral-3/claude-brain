@@ -86,8 +86,10 @@ const uso = (msg) => {
   console.error(`qa.mjs: ${msg}`);
   process.exit(2);
 };
-// `null` quando a worktree é exatamente o head; senão, o que a tira dele (até 5 caminhos). `ignorar`
-// é o prefixo da evidência `repo` (planning/<pasta>/qa/), onde o próprio QA grava arquivos novos.
+// `null` quando a worktree é exatamente o head; senão, o que a tira dele (até 5 caminhos). `ignorar` é a
+// evidência `repo`: `{ prefixo: "planning/<pasta>/qa/", ks }`. Dentro do prefixo, o não rastreado é do QA, e
+// a pasta `<k>/` de um k que roda nesta execução também (o gravarEvidencia a apaga e regrava, mesmo commitada).
+// O resto — um rastreado de outro k, ou fora do prefixo — é conteúdo da PR.
 const foraDoHeadDe = (dir, head, ignorar = null) => {
   const h = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" });
   if (h.status !== 0) return "git rev-parse HEAD falhou";
@@ -103,8 +105,10 @@ const foraDoHeadDe = (dir, head, ignorar = null) => {
     const xy = e.slice(0, 2);
     const caminho = e.slice(3);
     if (xy[0] === "R" || xy[0] === "C") i++; // a origem da renomeação, que não importa aqui
-    // Só o que NÃO é rastreado na pasta da evidência: um arquivo commitado ali que mudou é conteúdo da PR.
-    if (ignorar && xy === "??" && caminho.startsWith(ignorar)) continue;
+    if (ignorar && caminho.startsWith(ignorar.prefixo)) {
+      if (xy === "??") continue;
+      if (ignorar.ks.has(caminho.slice(ignorar.prefixo.length).split("/")[0])) continue;
+    }
     caminhos.push(caminho);
   }
   if (caminhos.length === 0) return null;
@@ -267,7 +271,8 @@ let falhou = null;
 let motivoDaParada = null;
 let registro = null;
 const workspaceAbs = o.workspace && resolve(o.workspace);
-const pastaDaEvidenciaNoRepo = evidenciaModo === "repo" ? `planning/${o.planning}/qa/` : null;
+const pastaDaEvidenciaNoRepo =
+  evidenciaModo === "repo" ? { prefixo: `planning/${o.planning}/qa/`, ks: new Set(lista.criterios.filter((c) => !so || so.has(c.k)).map((c) => String(c.k))) } : null;
 try {
   await comTrava(repoDir, async () => {
     // O registro é do head: a worktree precisa SER o head, antes e depois dos critérios. Alteração

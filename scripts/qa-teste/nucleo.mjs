@@ -540,6 +540,19 @@ console.log("\ncasa temporária do qa.mjs");
       git(r5.dir, "commit", "-q", "-m", "evidência commitada");
       q = rodar(r5.dir, [{ k: 1, texto: "muda arquivo rastreado", cli: sh("echo v2 > planning/5-x/qa/rastreado.md") }], ["--config", cfgRepo, "--planning", "5-x"]);
       afirmar(q.status === 3 && /rastreado\.md/.test(q.saida?.parada?.motivo ?? ""), "arquivo rastreado na pasta da evidência alterado por um critério: código 3");
+      git(r5.dir, "checkout", "--", ".");
+      // A evidência repo de uma rodada anterior, commitada: a reexecução regrava qa/<k>/ e segue.
+      q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x"]);
+      git(r5.dir, "add", "-A");
+      git(r5.dir, "commit", "-q", "-m", "evidência da rodada 1");
+      git(r5.dir, "commit", "-q", "--allow-empty", "-m", "correção");
+      const h5 = git(r5.dir, "rev-parse", "HEAD").stdout.trim();
+      q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x"]);
+      afirmar(q.status === 0 && q.saida.head === h5 && q.saida.registro, `evidência repo commitada e QA de novo num head novo: código 0 (${q.saida?.parada?.motivo ?? q.stderr})`);
+      q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x"]);
+      afirmar(q.status === 0, `e de novo no mesmo head, com qa/1/ regravada e não commitada: código 0 (${q.saida?.parada?.motivo ?? q.stderr})`);
+      q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }, { k: 2, texto: "y", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x", "--k", "2"]);
+      afirmar(q.status === 3 && /qa\/1\//.test(q.saida?.parada?.motivo ?? ""), "mas a qa/1/ alterada numa execução que só roda o k 2: código 3 (não é do QA desta vez)");
     }
 
     console.log("sinal no meio do QA");
