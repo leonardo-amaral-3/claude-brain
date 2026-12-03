@@ -98,11 +98,11 @@ try {
     mkdirSync(esteira, { recursive: true });
     writeFileSync(join(esteira, "tratamento.md"), "compartilhado");
     writeFileSync(join(esteira, "criterios.json"), "{}");
-    x = dispara("gh pr create --base feat/70-outro");
-    afirmar(!x.chamadas[0].includes("--tratamento") && !x.chamadas[0].includes("--criterios") && x.chamadas[0].includes("feat/70-outro"), "create: o tratamento.md e o criterios.json compartilhados do git-common-dir não são repassados; a base do comando é");
+    // O repo ainda não tem commit (HEAD sem nascer): a branch do card vai no --head.
+    x = dispara("gh pr create --head feat/117-x --base feat/70-outro");
+    afirmar(cardDe(x) === "117" && !x.chamadas[0].includes("--tratamento") && !x.chamadas[0].includes("--criterios") && x.chamadas[0].includes("feat/70-outro"), "create: com card 117 e sem a pasta dele, o tratamento.md e o criterios.json compartilhados do git-common-dir não são repassados; a base do comando é");
     const pasta117 = join(esteira, "card", "117");
     mkdirSync(pasta117, { recursive: true });
-    // O repo ainda não tem commit (HEAD sem nascer): a branch do card vai no --head.
     x = dispara("gh pr create --head feat/117-x --fill");
     afirmar(cardDe(x) === "117" && !x.chamadas[0].includes("--tratamento") && !x.chamadas[0].includes("--criterios"), "create: pasta do card vazia (frente nova) com o compartilhado presente → sem --tratamento nem --criterios");
     writeFileSync(join(pasta117, "tratamento.md"), "do 117");
