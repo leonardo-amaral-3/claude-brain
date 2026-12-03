@@ -2,7 +2,7 @@
 
 Mede o que o hook de contexto e o Jev fazem, quanto custam e, nas fases seguintes, se o que o hook
 injeta é aproveitado. É de uma pessoa, local, **opt-in**: sem `BRAIN_TELEMETRIA=1` nada é gravado e
-nada muda. A spec é `planning/66-telemetria/spec.md` (épico #66; esta página cobre a F1, #67).
+nada muda. A spec é a spec do card #66 (fora do repo) (épico #66; esta página cobre a F1, #67).
 
 ## O que é gravado, e onde
 
@@ -26,7 +26,7 @@ Dois tipos de linha, ambos com `v: 1`, `ts` (ms), `evento`, `sessao` e `prompt`:
   triagem, spec, parada, roteador, lembrar), com contagens, motivos de indisponibilidade, `ms` e os
   `tokens` quando a API os devolver.
 
-O contrato campo a campo está na spec (`### Contrato do evento`). Quem grava é só `hooks/telemetria.js`;
+O contrato campo a campo está na spec (`### Contrato do evento`). Quem grava é só `plugins/brain/hooks/telemetria.js`;
 o painel e os scripts só leem.
 
 ## Como ligar
@@ -70,11 +70,11 @@ cd brain-mcp
 npm run painel                                              # últimos 7 dias
 npm run painel -- --dias 1
 npm run painel -- --desde 2026-11-20 --ate 2026-11-24       # datas UTC; --ate inclui o dia inteiro
-BRAIN_DB=<brain.db> npm run painel                          # se o índice não está em brain-mcp/data
+BRAIN_DB=<brain.db> npm run painel                          # se o índice não está em packages/brain-mcp/data
 ```
 
 Imprime o cabeçalho (período, eventos por tipo, linhas inválidas e de outra versão) e as seções que
-existirem em `brain-mcp/scripts/painel/`. Seção ausente vira `(<nome>: seção não instalada)`; seção que
+existirem em `packages/brain-mcp/scripts/painel/`. Seção ausente vira `(<nome>: seção não instalada)`; seção que
 falha vira `(<nome>: falhou — <erro>)`. Códigos de saída: `0` ok, `1` alguma seção falhou, `2` nada
 para ler (diário ausente ou período sem evento) ou argumento inválido.
 
@@ -89,10 +89,10 @@ O `ms_total` do hook **não inclui a partida do `node`**: o relógio começa na 
 ## Testes e medições
 
 ```bash
-node brain-mcp/scripts/telemetria.mjs              # gravador, eventos, ab, stdout, conferir, poluicao
-node brain-mcp/scripts/telemetria.mjs --custo      # o portão do CA4: o hook ligado não custa mais de 20 ms
-node brain-mcp/scripts/telemetria.mjs --conferir --dias 1    # cobertura do diário sobre os transcripts
-node brain-mcp/scripts/painel-teste.mjs            # o agregador e a seção saúde, sobre fixtures
+node packages/brain-mcp/scripts/telemetria.mjs              # gravador, eventos, ab, stdout, conferir, poluicao
+node packages/brain-mcp/scripts/telemetria.mjs --custo      # o portão do CA4: o hook ligado não custa mais de 20 ms
+node packages/brain-mcp/scripts/telemetria.mjs --conferir --dias 1    # cobertura do diário sobre os transcripts
+node packages/brain-mcp/scripts/painel-teste.mjs            # o agregador e a seção saúde, sobre fixtures
 ```
 
 Nenhum deles grava no diário vivo. `--conferir` compara os prompts dos transcripts do período com os
@@ -101,6 +101,6 @@ eventos `contexto` da mesma sessão e diz quantos casam por `prompt` = `promptId
 
 ## Instalar
 
-`hooks/telemetria.js` está na lista de hooks versionados do `sync.sh` e do `sync.ps1`: o
+`plugins/brain/hooks/telemetria.js` está na lista de hooks versionados do `sync.sh` e do `sync.ps1`: o
 `./sync.sh push` o leva para `~/.claude/hooks/`. Hook novo instalado com `jev.js` velho (ou o
 contrário) é seguro: cada um carrega o gravador dentro de `try`.

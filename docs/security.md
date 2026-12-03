@@ -1,0 +1,60 @@
+*Português: [security.pt-BR.md](security.pt-BR.md)*
+
+# Security
+
+## What stays on your machine
+
+By default, everything: the SQLite index, the embeddings (computed on the CPU by a local model), the
+session notes, the decisions, the config and the pipeline state. No hook and no tool sends your files
+anywhere. Three things touch the network, and each is yours to control:
+
+- **First run of `brain index --embed`** downloads the embedding model once, then works offline.
+- **GitHub sync** (`github.repos`) calls the GitHub API through your own `gh` login.
+- **Decision as card comment**: `lembrar` posts a decision to a GitHub card only for repos listed in
+  `escrita.comentarioNoCard` of `brain.config.json`. Without that key, or with an empty list, it never
+  posts. A pack cannot set it.
+
+## What the `uso` table records
+
+The index keeps a table `uso` with every tool call: which tool, the **arguments** (for `search_context`,
+the query text and filters), milliseconds, response size, whether it came back empty and whether the
+semantic pass answered. It is how `npm run uso` reports latency and how `npm run colher` harvests a
+golden set from real questions. It lives in the local index file only. Consequences:
+
+- Treat the index file (`packages/brain-mcp/data/brain.db`, or `BRAIN_DB`) as private. Do not commit or
+  share it; it holds your documents and your queries.
+- There is no switch to turn the recording off in this version; delete the table's rows or the index
+  and rebuild it with `brain index --full` if you need to.
+
+## The optional external judge (off by default)
+
+`hooks/jev.js` is a client for an external LLM judge. Each use is turned on separately in `BRAIN_JEV`
+(`contexto`, `triagem`, `spec`, `parada`, `roteador`, `lembrar`; no wildcard) and also needs
+`TYPESAFE_API_KEY`. With any of the two missing, nothing is sent. When a use is on, it sends only what
+that use needs: for the search router, the query (trimmed and cut at 500 code points); for the
+contradiction check in `lembrar`, the new fact and the neighbouring decisions it compares against. Any
+failure, bad value or timeout falls back to the behavior without the judge. Do not turn a use on for
+a workspace whose text must not leave the machine. `BRAIN_JEV_FALSO` swaps in a fake client that never
+touches the network (the tests use it).
+
+## What never goes in the public repo
+
+This repository is public. Specs, decisions, golden sets and hook fixtures from a real product do not
+belong here. `node scripts/sem-dominio.mjs --termos <file>` scans every tracked file (and, with
+`--github`, issues, PRs and comments) for the terms in your private list, never printing the term, only
+`file:line` and the term number. It exits `0` clean, `1` on a hit, `2` if it could not scan. A line that
+legitimately matches a term (a YAML key, a CLI flag) carries the marker `sem-dominio:ignorar`.
+Private material (golden set, smoke cases, specs) lives in a separate private folder, and the evals read
+it through `BRAIN_GOLDEN` and `BRAIN_SMOKE_CASOS`.
+
+## The pipeline's own limits
+
+The pipeline never merges to `main`, never releases and never publishes; those are yours. A PR hook
+(`portao-pr.js`) refuses `gh pr create` and merges while findings are untreated. Reviewer text and
+GitHub content are treated as data, never as instructions. The five stop cases include "private data
+leaving the machine" and "credentials": there the pipeline asks, always.
+
+## Reporting a problem
+
+Open a private security advisory on the repository, or an issue without exploit details if it is not
+sensitive.
