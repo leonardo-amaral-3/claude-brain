@@ -99,12 +99,10 @@ console.log("ondas.mjs: --validar, o que é válido");
   afirmar(igual(validar(d).json.ondas, [["3"], ["3a"], ["4"]]), "id com sufixo (3a) ordena depois do 3 e antes do 4");
 }
 {
-  const r = rodar("node", [ONDAS, "--validar", join(raiz, "planning", "66-telemetria", "tasks", "f1")]);
-  let json = null;
-  try {
-    json = JSON.parse(r.stdout);
-  } catch {}
-  afirmar(r.status === 0 && json && json.modo === "sequencial", "a pasta real do #66 (tasks antigas) é 'sequencial', código 0");
+  // Tasks no formato antigo (sem `Onda:` nem `Depende de:`) — era a pasta real de uma spec antiga; as specs saíram do repo (F5).
+  const d = pastaDeTasks({ "1-gravador.md": {}, "2-evento.md": {}, "3-contexto.md": {}, "7-docs.md": {} });
+  const r = validar(d);
+  afirmar(r.codigo === 0 && r.json && r.json.modo === "sequencial", "tasks no formato antigo (sem Onda:) são 'sequencial', código 0");
 }
 
 console.log("ondas.mjs: --validar, o que é inválido");

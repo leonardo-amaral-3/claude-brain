@@ -76,6 +76,13 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
    aplica. Rode com o `dist/` recompilado (`npm run build`) e com `BRAIN_DB`/`BRAIN_CONFIG` apontando
    para o índice vivo. O que o eval mede, as guardas e os três códigos estão em
    `packages/brain-mcp/README.md`, `## Qualidade da busca`.
+
+   O portão da busca tem duas metades. A **pública**: `npm run eval:exemplo -- --base-artefato <artefato
+   da última versão>` (até o primeiro release, `--base origin/dev`), contra `examples/loja-exemplo`. A
+   **do mantenedor**, com o material que não está no repo: `BRAIN_GOLDEN=<WS>/claude/brain-for-work-privado/golden.json
+   npm run eval -- --base origin/dev` (com o `pack` num config temporário) e
+   `BRAIN_SMOKE_CASOS=<WS>/claude/brain-for-work-privado/smoke-casos.json npm run smoke`. Sem
+   `BRAIN_GOLDEN` o `eval` sai `2` — o repo público não traz golden.
 3. **Toda mudança em `plugins/*/skills/` fecha com os blocos comuns provados.** Os três blocos `## Como
    perguntar e como aprovar`, `## Convenções de saída` e `## Modo despachado` são carimbados de `plugins/gm/skills/_comum/convencoes.md` por
    `node scripts/skills-comum.mjs` (e os blocos que só valem para algumas skills, de
@@ -97,7 +104,7 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
    `node scripts/portao-pr-teste.mjs`, `node scripts/portao-qa-teste.mjs` e
    `node scripts/portao-tratamento-teste.mjs`; mudou `plugins/gm/skills/_esteira/qa/` →
    `node scripts/qa-teste.mjs`; mudou `install.sh`, `install.ps1`, `sync.sh`, `sync.ps1` ou
-   `manifesto.json` → `node scripts/sync-teste.mjs`; mudou `plugins/brain/hooks/brain-contexto.js` →
+   `manifesto.json` → `node scripts/sync-teste.mjs` e `node scripts/prova-instalacao.mjs` (a instalação limpa, com `HOME` temporário); mudou `plugins/brain/hooks/brain-contexto.js` →
    `node scripts/brain-contexto-teste.mjs`; mudou qualquer peça da esteira acima ou
    `scripts/esteira-ensaio.mjs` → `node scripts/esteira-ensaio.mjs` (o ensaio de ponta a ponta, com
    `gh` e `claude` falsos: a F4c exige verde para mergear);
@@ -114,6 +121,12 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
    `scripts/jev-falso.mjs`? A suíte inclui também `node scripts/classificar-parada-teste.mjs`, com o
    mesmo código `1` vermelho: a lista de categorias do classificador da `PARADA` é tirada dessa
    tabela, e o cliente que ele usa é o do `plugins/brain/hooks/jev.js`, que o teste roda pelo falso do #42.
+
+Três portões valem para qualquer mudança, por ser repo público e por ter plugins e CLI: `node scripts/sem-dominio.mjs --termos <WS>/claude/brain-referencia/2026-12-02/termos.txt` sai `0`
+(sem `--permitir`; linha legítima que casa um termo leva `sem-dominio:ignorar`); mudou `.claude-plugin/`,
+`plugins/*/.claude-plugin/` ou um `hooks.json` → `node scripts/plugins-teste.mjs`; mudou `packages/brain-mcp/src/brain.ts`
+ou o `package.json` do pacote → `node packages/brain-mcp/scripts/cli-teste.mjs`; mudou `scripts/sem-dominio.mjs` →
+`node scripts/sem-dominio-teste.mjs`. Código `1` é **vermelho**; nenhum chama `claude`, `gh` nem a rede.
 
 Regras duras que **não** mudam: **o humano passa contexto e o Claude conduz a esteira** pela skill
 `esteira` (#113): nunca peça a ele para rodar um `/gm-*`, e pare só nos casos (a)–(e) de `## Modo
@@ -159,8 +172,10 @@ principal — a regra e o porquê estão em `docs/esteira-gm.md`, `## Uma worktr
   diz de onde cada nome instalado em `~/.claude` sai: a instalação legada segue com `esteira`,
   `gm-triage`, `gm-card` e `gm-release`
 - `docs/`, `templates/`, `install.*`, `sync.*` — o que faz o setup instalável por outra pessoa
-- Specs: `planning/<n>-<slug>/spec.md` e `tasks/` **dentro deste repo** (é público — nada de dado
-  de cliente ali)
+- Specs: **fora do repo**, em `<WS>/claude/brain-for-work-privado/planning/<n>-<slug>/spec.md` e
+  `tasks/` (o repo é público e a spec cita máquinas e cards reais). O `planning/README.md` daqui só diz
+  isso; o exemplo público do formato é `examples/loja-exemplo/planning/`. O que sai do repo vai para essa
+  pasta privada, e o `purgar.txt` dela lista o que a F6 tira do histórico
 - Diário: cofre do workspace `pessoal`, em `../claude/diario/` — o hook acha o cofre pelo `doCwd`,
   que resolve por prefixo de caminho, e esta pasta está sob `~/pessoal`
 - Decisões do `lembrar`: **não** seguem o `doCwd`. Vão para o primeiro root `source: "decisao"` do

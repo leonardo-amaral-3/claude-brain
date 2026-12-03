@@ -109,7 +109,10 @@ As skills `gm-*` não conhecem as regras deste workspace; elas leem daqui. Decla
 ## Onde ficam as coisas
 
 - `<repo>/` — descreva cada repo em uma linha.
-- `claude/brain-mcp/` — o servidor MCP acima (ou aponte para onde ele foi instalado).
-  `npm run eval` mede a qualidade da busca, `npm run uso` mostra se ele está sendo usado.
+- `brain-for-work/packages/brain-mcp/` — o servidor MCP acima (ou aponte para onde ele foi instalado).
+  `npm run eval` mede a qualidade da busca (com o seu golden em `BRAIN_GOLDEN`; o repo público traz só o
+  do exemplo, `npm run eval:exemplo`), `npm run uso` mostra se ele está sendo usado.
+- `claude/brain-for-work-privado/` — o que não pode morar num repo público: specs (`planning/`), golden
+  set e casos de smoke.
 - `claude/diario/`, `claude/mapas/`, `claude/decisoes/` — cofre Obsidian: sessões, mapas de
   arquitetura e decisões registradas com `lembrar`.
