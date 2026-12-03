@@ -67,7 +67,7 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
    disco** (o índice, o `conversations.json` da instalação, o formato das decisões) ou a superfície
    pública das tools — aí a migração é o assunto, e ela merece spec.
 2. **Toda mudança em `brain-mcp/src/` fecha com o índice provado, não com o `tsc` verde.** Mudou
-   `brain-mcp/src/`? A suíte relevante para a precondição 4 do `/gm-ship` inclui `npm run smoke` e
+   `brain-mcp/src/`? A suíte relevante para o portão local do passo `entregar` da `esteira` inclui `npm run smoke` e
    `npm run eval -- --base origin/dev`. Código `1` é **vermelho**: a PR não abre. Código `2` não é
    licença para seguir — é medição que não aconteceu, e a PR também não abre.
 
@@ -78,22 +78,23 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
 3. **Toda mudança em `skills/` fecha com os blocos comuns provados.** Os três blocos `## Como
    perguntar e como aprovar`, `## Convenções de saída` e `## Modo despachado` são carimbados de `skills/_comum/convencoes.md` por
    `node scripts/skills-comum.mjs` (e os blocos que só valem para algumas skills, de
-   `skills/_comum/opcionais.md`, onde a skill já tem o cabeçalho); a suíte relevante para a precondição 4 do `/gm-ship` é
+   `skills/_comum/opcionais.md`, onde a skill já tem o cabeçalho); a suíte relevante para o portão local do passo `entregar` é
    `node scripts/skills-comum.mjs --check`. Código `1` é **vermelho**: a PR não abre. Mudou um bloco?
    Edite a fonte e rode o script sem `--check`; nunca a cópia. Mudou `skills/gm-triage/`? A suíte
-   soma `node scripts/gm-triage-jev-teste.mjs`. Mudou `skills/_esteira/lib/sensivel.mjs` (ou o shim `skills/gm-spec/sensivel.mjs`)? A suíte inclui
+   soma `node scripts/gm-triage-jev-teste.mjs`. Mudou `skills/_esteira/lib/sensivel.mjs` ou `skills/esteira/passos/especificar.md`? A suíte inclui
    também `node scripts/gm-spec-sensivel-teste.mjs`; código `1` é **vermelho**.
 
    Os testes da esteira em paralelo entram pelo que a mudança toca, todos com código `1`
    **vermelho** e nenhum chama `claude` nem `gh` de verdade: mudou `scripts/skills-comum.mjs` ou
    `skills/_comum/` → `node scripts/skills-comum-teste.mjs`; mudou `skills/gm-frente/` →
-   `node scripts/gm-frente-teste.mjs`; mudou `skills/_esteira/lib/` (ou um dos shims nos caminhos antigos) →
+   `node scripts/gm-frente-teste.mjs`; mudou `skills/_esteira/lib/` (ou o shim `skills/gm-frente/ondas.mjs`) →
    `node scripts/gm-ship-merge-teste.mjs`, `node scripts/gm-frente-teste.mjs` e `node scripts/esteira-lib-teste.mjs`; mudou
    `skills/gm-release/trem.mjs` → `node scripts/gm-release-trem-teste.mjs`; mudou `peso/`,
    `scripts/peso-teste.mjs` ou `scripts/peso-gh-falso.mjs` → `node scripts/peso-teste.mjs`; mudou
    `hooks/config-efetiva.cjs`, `brain-mcp/src/config-efetiva.cjs`, `hooks/brain-config.js` ou `packs/` →
    `node scripts/config-efetiva-teste.mjs`; mudou `skills/_comum/opcionais.md` (bloco da política) ou uma
-   das seis skills (`gm-triage`, `gm-hotfix`, `gm-card`, `gm-release`, `gm-implement`, `gm-spec`) →
+   das cinco que levam o bloco (`gm-triage`, `gm-card`, `gm-release`, `esteira/passos/especificar.md`,
+   `esteira/passos/implementar.md`) →
    `node scripts/politica-teste.mjs`; código `1` é **vermelho**.
 
    Mudou a tabela do `## Modo despachado` em `skills/_comum/convencoes.md`, o `hooks/jev.js`, ou um
@@ -104,8 +105,8 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
 
 Regras duras que **não** mudam: **o humano passa contexto e o Claude conduz a esteira** pela skill
 `esteira` (#113): nunca peça a ele para rodar um `/gm-*`, e pare só nos casos (a)–(e) de `## Modo
-despachado`, com o marcador `gm:parada` · só `gm-release` e `gm-hotfix` (produção é do humano) e a obsoleta
-`gm-tech-spec` seguem `disable-model-invocation: true` · antes de propor infraestrutura, dado saindo da máquina, acesso, custo
+despachado`, com o marcador `gm:parada` · só o `gm-release`, com o modo S1 do hotfix (produção é do humano), segue
+`disable-model-invocation: true` · antes de propor infraestrutura, dado saindo da máquina, acesso, custo
 recorrente ou algo difícil de desfazer, o painel (`arquiteto` + `seguranca`) julga primeiro · sem card
 não há implementação · commit e push na branch do card são do Claude, com a verificação verde; merge na
 `dev`, pelo `merge-dev.mjs`, que só aceita o G4 de autor com escrita no repo (a partir da F2 do #113,
@@ -119,7 +120,7 @@ As skills `gm-*` leem daqui o que é deste repo:
 - **Typecheck do CI**: não há CI — nenhum workflow de teste ou typecheck roda na PR; a parte local é
   o portão inteiro.
 - **Ambiente**: nenhum serviço; mínimo de disco padrão (2 GB). Numa worktree nova,
-  `brain-mcp/node_modules` faltando → parar com o motivo; prover fora do `/gm-ship` (junction ao
+  `brain-mcp/node_modules` faltando → parar com o motivo; prover fora do passo `entregar` (junction ao
   checkout principal ou `npm ci`).
 - **Segundo humano**: não.
 
