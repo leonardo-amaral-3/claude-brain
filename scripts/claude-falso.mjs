@@ -9,15 +9,18 @@
 // linha `Argumento: …`, e o cwd é a worktree. Ele emula o efeito da estação:
 //   especificar  `#n`                      escreve planning/<pasta>/spec.md e sensibilidade.json (sem commit)
 //   planejar     `<pasta> --card n`        escreve as tasks de cards[n].tasks (sem commit)
-//   implementar  `… --task <arq>`          cria o arquivo do Toca:, vira o ✅ da task e commita (Card: #n)
+//   implementar  `… --task <arq>`          cria o arquivo do Toca:, vira o ✅ da task (salvo nas ações `*-sem-check`) e commita (Card: #n)
 //   entregar     `… --card n`              abre a PR (estado em prs/)
 //   entregar     `… --card n --merge`      mergeia a PR (estado em prs/) e fecha em FIM
 //   qa           `<pasta> --card n [--superficie cli]`  fecha em FIM (o argumento fica no prompt gravado)
 //
 // Estado: $FALSO_DIR/claude.json
 //   {duracaoMs, planning, cards: {"<n>": {pasta, fase, tasks: [{nome, onda, dep, toca}]}},
-//    comportamento: {"<chave>": {acao: "parada"|"semlinha"|"dormir"|"fora"|"pedir-qa", motivo, caminho, duracaoMs,
-//                                 commitar, vezes}}}
+//    comportamento: {"<chave>": {acao: "parada"|"semlinha"|"dormir"|"fora"|"pedir-qa"|"fim"|"fim-sem-check"|"proximo-sem-check",
+//                                 motivo, caminho, duracaoMs, commitar, vezes}}}
+// `fim` (implementar): faz a task como sempre (Toca, ✅, commit) e fecha em `FIM`, e não em `PROXIMO` (#163).
+// `fim-sem-check` (implementar): escreve o Toca e commita sem virar o ✅, e fecha em `FIM`.
+// `proximo-sem-check` (implementar): escreve o Toca e commita sem virar o ✅, e fecha no `PROXIMO` de sempre.
 // `pedir-qa` (entregar): sem abrir PR, fecha em `PROXIMO: passo:qa` — com `commitar: true`, depois de commitar uma
 // correção (o head anda), como o `entregar` cujo portão recusa o head novo sem registro do QA.
 // `vezes: k` vale para as k primeiras chamadas da chave; depois ela sai do claude.json e o falso segue o de sempre.
@@ -167,10 +170,12 @@ if (estacao === "implement") {
   };
   escrever(alvo, `task ${idTask}\n`);
   if (comportamento.acao === "fora") escrever(comportamento.caminho, `task ${idTask} mentiu no Toca\n`);
-  writeFileSync(arquivo, texto.replace(/^❌ Status: Not Started/, "✅ Status: Complete"));
+  const marcar = !["fim-sem-check", "proximo-sem-check"].includes(comportamento.acao);
+  if (marcar) writeFileSync(arquivo, texto.replace(/^❌ Status: Not Started/, "✅ Status: Complete"));
   git("add", "-A");
   const c = git("commit", "-q", "-m", `feat: task ${idTask} (#${card})`, "-m", `Card: #${card}`);
   if (c.status !== 0) fim(`Commit falhou.\n\nPARADA caso=b: ${c.stderr.trim()}`);
+  if (comportamento.acao === "fim" || comportamento.acao === "fim-sem-check") fim(`Task ${idTask} entregue.\n\nFIM: task ${idTask} entregue, sem push por ser modo task`);
   fim(`Task ${idTask} feita.\n\nPROXIMO: passo:implementar ${pasta} --card ${card}`);
 }
 
