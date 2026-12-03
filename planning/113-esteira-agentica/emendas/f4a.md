@@ -85,3 +85,6 @@ Registrada na task 5. Não muda contrato com outra fase: são opções do própr
 - `ESTEIRA_PASSOS_DIR` troca a pasta dos passos (os testes apontam para uma pasta controlada, para os
   cenários de hoje não mudarem quando a F4b escrever os passos). `GM_FRENTE_VAGA_ESPERA_MS` (padrão
   24 h) e `GM_FRENTE_VAGA_PASSO_MS` (padrão 250 ms) controlam a espera por vaga.
+- `GM_FRENTE_QUEDA` (só para teste: `pid`, `pid:<estação>` ou `merge`) mata o condutor com SIGKILL no
+  ponto exato (entre o spawn e a gravação do PID, ou entre o merge da task e a remoção da worktree),
+  para os testes de queda da `### F4a` › Retomada não dependerem de corrida. Registrada na task 6.
