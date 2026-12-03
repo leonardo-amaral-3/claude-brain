@@ -45,7 +45,7 @@ for (const nome of ["brain", "gm"]) {
   for (const [evento, grupos] of Object.entries(hj?.hooks ?? {})) {
     for (const g of grupos) {
       for (const h of g.hooks) {
-        const arq = /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/(\S+)$/.exec(h.command)?.[1];
+        const arq = /^node "\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/([^"\s]+)"$/.exec(h.command)?.[1]; // caminho entre aspas (aviso do `claude plugin validate`)
         afirmar(arq && existsSync(join(raiz, "plugins", nome, "hooks", arq)), `${evento}: ${h.command} aponta para arquivo que existe`);
         dosPlugins.push([evento, g.matcher ?? "", arq, h.if ?? "", h.timeout, h.statusMessage ?? ""].join("|"));
       }
@@ -62,7 +62,7 @@ for (const d of manifesto?.registro ?? []) doRegistro.push([d.evento, d.matcher 
 console.log("hooks dos dois plugins x registro do manifesto");
 afirmar(JSON.stringify([...dosPlugins].sort()) === JSON.stringify([...doRegistro].sort()), "mesmos eventos, matchers, `if`, timeouts e mensagens");
 const gm = json("plugins", "gm", "hooks", "hooks.json");
-afirmar(Object.values(gm?.hooks ?? {}).flat().flatMap((g) => g.hooks).every((h) => /(falas|portao-pr)\.js$/.test(h.command)), "o plugin gm liga só falas.js e portao-pr.js");
+afirmar(Object.values(gm?.hooks ?? {}).flat().flatMap((g) => g.hooks).every((h) => /(falas|portao-pr)\.js"$/.test(h.command)), "o plugin gm liga só falas.js e portao-pr.js");
 
 console.log(falhas === 0 ? "\ntudo certo" : `\n${falhas} falha(s)`);
 process.exit(falhas === 0 ? 0 : 1);

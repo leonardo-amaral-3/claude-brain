@@ -167,11 +167,15 @@ try {
   console.log("tools existentes intactas (contra a origin/dev)");
   const ref = join(tmp, "ref");
   mkdirSync(ref);
-  const arq = spawnSync("sh", ["-c", `git -C "${raiz}" archive origin/dev brain-mcp | tar -x -C "${ref}"`], { encoding: "utf8" });
+  // A pasta do pacote na origin/dev: `packages/brain-mcp` depois da F5 do #100, `brain-mcp` antes.
+  const pastaPacote = ["packages/brain-mcp", "brain-mcp"].find(
+    (p) => spawnSync("git", ["-C", raiz, "cat-file", "-e", `origin/dev:${p}/package.json`]).status === 0,
+  ) ?? "packages/brain-mcp";
+  const arq = spawnSync("sh", ["-c", `git -C "${raiz}" archive origin/dev ${pastaPacote} | tar -x -C "${ref}"`], { encoding: "utf8" });
   if (arq.status !== 0) {
     afirmar(false, `não deu para extrair origin/dev: ${arq.stderr}`);
   } else {
-    const dir = join(ref, "brain-mcp");
+    const dir = join(ref, pastaPacote);
     symlinkSync(join(brain, "node_modules"), join(dir, "node_modules"));
     const tsc = spawnSync(process.execPath, [join(brain, "node_modules", "typescript", "bin", "tsc")], { cwd: dir, encoding: "utf8" });
     afirmar(tsc.status === 0, `a origin/dev compila (${tsc.stdout.slice(0, 200)})`);
@@ -183,7 +187,7 @@ try {
     const tn = await novo.tools();
     velho.fechar();
     novo.fechar();
-    afirmar(tv.length === 8, `a origin/dev tem 8 tools (${tv.length})`);
+    afirmar(tv.length >= 8, `a origin/dev tem as 8 tools de antes (${tv.length}; 9 depois que a criterio entrou)`);
     for (const t of tv) {
       const igual = tn.find((x) => x.name === t.name);
       afirmar(igual && JSON.stringify(igual) === JSON.stringify(t), `${t.name}: descrição, título e esquema idênticos`);

@@ -140,7 +140,7 @@ try {
   const dados = join(tmp, "dados");
   for (const d of [home, claudeHome, bin, dados]) mkdirSync(d, { recursive: true });
 
-  // `claude` de mentira: grava o que recebeu e, no `mcp add`, escreve `mcpServers.brain` no ~/.claude.json do HOME temporário.
+  // `claude` de mentira: grava o que recebeu e, no `mcp add`, escreve `mcpServers.brain` no .claude.json de $CLAUDE_CONFIG_DIR (ou do HOME temporário), como o Claude Code real.
   const log = join(tmp, "claude.log");
   writeFileSync(
     join(bin, "claude"),
@@ -148,10 +148,10 @@ try {
 echo "$@" >> "${log}"
 if [ "$1 $2" = "mcp add" ]; then
   shift 6   # mcp add --scope user brain --
-  node -e 'const fs=require("fs"),p=process.env.HOME+"/.claude.json";const c=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")):{};c.mcpServers=c.mcpServers||{};c.mcpServers.brain={command:process.argv[1],args:process.argv.slice(2)};fs.writeFileSync(p,JSON.stringify(c))' "$@"
+  node -e 'const fs=require("fs"),p=(process.env.CLAUDE_CONFIG_DIR||process.env.HOME)+"/.claude.json";const c=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")):{};c.mcpServers=c.mcpServers||{};c.mcpServers.brain={command:process.argv[1],args:process.argv.slice(2)};fs.writeFileSync(p,JSON.stringify(c))' "$@"
 fi
 if [ "$1 $2" = "mcp remove" ]; then
-  node -e 'const fs=require("fs"),p=process.env.HOME+"/.claude.json";if(fs.existsSync(p)){const c=JSON.parse(fs.readFileSync(p,"utf8"));if(c.mcpServers)delete c.mcpServers.brain;fs.writeFileSync(p,JSON.stringify(c))}'
+  node -e 'const fs=require("fs"),p=(process.env.CLAUDE_CONFIG_DIR||process.env.HOME)+"/.claude.json";if(fs.existsSync(p)){const c=JSON.parse(fs.readFileSync(p,"utf8"));if(c.mcpServers)delete c.mcpServers.brain;fs.writeFileSync(p,JSON.stringify(c))}'
 fi
 exit 0
 `,
