@@ -95,7 +95,7 @@ os passos seguintes a encontrem no GitHub.
 
 Spec sensível é a que toca uma das categorias sensíveis da política do workspace — no preset
 `gm-github`, **dado, deploy ou migration**; um pack pode acrescentar as do seu domínio —, e quem
-decide é a regra do `skills/gm-spec/sensivel.mjs`, não o julgamento livre da sessão: vale qualquer condição — o autor
+decide é a regra do `skills/_esteira/lib/sensivel.mjs`, não o julgamento livre da sessão: vale qualquer condição — o autor
 disse sim, o Jev disse sim, o Jev disse não com confiança baixa, ou o Jev não respondeu. O Jev só
 acrescenta a exigência, nunca a dispensa; sem chave, ou sem o opt-in de envio, toda spec é sensível.
 O opt-in é `~/.claude/gm-spec-jev.json` com `{"enviarSpecAoJev": true}`: autoriza mandar o texto da
@@ -283,25 +283,20 @@ Cada skill declara no próprio frontmatter o modelo em que roda (`model:`), esco
 estação entrega: **Opus** onde sai documento que outros executam ao pé da letra ou onde se julga um
 artefato ou uma ação sem volta, **Sonnet** onde se lê ou se executa o que já foi decidido.
 
-Esta tabela é a fonte da verdade, e `node scripts/prova-modelo.mjs` confere que os treze `SKILL.md` —
+Esta tabela é a fonte da verdade, e `node scripts/prova-modelo.mjs` confere que os `SKILL.md` das `gm-*` —
 no repo e na instalação — dizem o mesmo que ela. Mudou uma linha aqui? Mude o frontmatter junto, rode
 `./sync.sh push` e depois `node scripts/prova-modelo.mjs --viva`.
 
 | Skill | Modelo | Por quê |
 |---|---|---|
 | `gm-triage` | `claude-sonnet-5-5` | classifica e deduplica; volume alto, nada sai dela como contrato |
-| `gm-explore` | `claude-sonnet-5-5` | só lê código e responde com evidência |
 | `gm-card` | `claude-opus-5-5` | escreve os critérios de aceite que o resto da esteira herda |
-| `gm-prd` | `claude-opus-5-5` | documento de produto que a spec vai seguir ao pé da letra |
-| `gm-spec` | `claude-opus-5-5` | o contrato que o implementador executa literalmente |
 | `gm-frente` | `inherit` | skill fina que lança o condutor e relata; nenhuma estação roda nela, cada filha usa o modelo da própria skill |
-| `gm-tech-spec` | `inherit` | deprecated: só manda usar `/gm-spec`, e não vale trocar de modelo para isso |
-| `gm-plan-tasks` | `claude-opus-5-5` | cada task é o prompt inteiro de um agente novo; o recorte é julgamento |
-| `gm-implement` | `claude-sonnet-5-5` | executa uma task já decidida; é a estação que mais roda |
-| `gm-ship` | `claude-sonnet-5-5` | roda a suíte e monta a PR a partir do que já existe |
-| `gm-correcao` | `claude-opus-5-5` | julga cada achado do review contra a spec |
-| `gm-release` | `claude-opus-5-5` | reconcilia a fila e conduz merge e tag, que não têm volta |
-| `gm-hotfix` | `claude-opus-5-5` | emergência em produção: diagnóstico sob pressão e ações sem volta |
+| `gm-release` | `claude-opus-5-5` | reconcilia a fila e conduz merge e tag, que não têm volta; no modo `s1`, a emergência em produção |
+
+Os passos da `esteira` (`skills/esteira/passos/*.md`) não são skills e não têm frontmatter: cada um roda no
+modelo da sessão que o condutor abre. Escolher o modelo por passo (o que as estações antigas faziam pelo
+frontmatter) é do condutor, e está registrado no card da F4a do #113 (#119).
 
 Ids completos, e não apelidos (`sonnet`, `opus`): a skill roda exatamente o modelo da tabela até
 alguém mudar a linha, e trocar de geração é um commit com prova nova — nunca uma troca silenciosa.

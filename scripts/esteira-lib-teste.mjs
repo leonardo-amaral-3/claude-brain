@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Testa os shims temporários da F0 do #113: `skills/gm-ship/merge-dev.mjs`, `skills/gm-spec/sensivel.mjs`
-// e `skills/gm-frente/ondas.mjs` reexportam `skills/_esteira/lib/` e rodam a mesma CLI, com a mesma
-// saída e o mesmo código. E, no layout instalado (`<casa>/skills` + `<casa>/hooks`), os dois caminhos
-// do `sensivel.mjs` acham o `hooks/config-efetiva.cjs`. Sai na F4b do #113, junto com os shims.
+// Testa o shim temporário da F0 do #113 que ainda resta: `skills/gm-frente/ondas.mjs` reexporta
+// `skills/_esteira/lib/ondas.mjs` e roda a mesma CLI, com a mesma saída e o mesmo código (os shims de
+// `merge-dev.mjs` e `sensivel.mjs` saíram na F4b, com as skills que os abrigavam). E, no layout
+// instalado (`<casa>/skills` + `<casa>/hooks`), o `sensivel.mjs` de `_esteira/lib/` acha o
+// `hooks/config-efetiva.cjs`. O shim de `ondas.mjs` sai na F4c, com o `gm-frente`.
 // Sem rede, sem cota e sem framework. Uso: node scripts/esteira-lib-teste.mjs
 // Sai 0 se todos os cenários passam, 1 se algum falha.
 import { spawnSync } from "node:child_process";
@@ -13,11 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
-const LIBS = [
-  ["merge-dev.mjs", "gm-ship"],
-  ["sensivel.mjs", "gm-spec"],
-  ["ondas.mjs", "gm-frente"],
-];
+const LIBS = [["ondas.mjs", "gm-frente"]];
 const novo = (nome, base = raiz) => join(base, "skills", "_esteira", "lib", nome);
 const antigo = (nome, pasta, base = raiz) => join(base, "skills", pasta, nome);
 
@@ -43,10 +40,6 @@ for (const [nome, pasta] of LIBS) {
 
 console.log("shims: rodam a mesma CLI (código, stdout e stderr iguais)");
 const CASOS = [
-  ["merge-dev.mjs", "gm-ship", [], "sem argumentos (código 2)"],
-  ["merge-dev.mjs", "gm-ship", ["--repo", "a/b", "--pr", "abc", "--spec", "x", "--base", "dev", "--ci", "sim"], "--pr inválido (código 2)"],
-  ["sensivel.mjs", "gm-spec", ["--consultar", "--spec", "planning/66-telemetria/spec.md"], "--consultar de spec com registro"],
-  ["sensivel.mjs", "gm-spec", ["--consultar"], "--consultar sem --spec (código 2)"],
   ["ondas.mjs", "gm-frente", ["--validar", "planning/100-brain-for-work/tasks/f1"], "--validar de pasta válida"],
   ["ondas.mjs", "gm-frente", [], "sem modo (código 2)"],
 ];
@@ -70,16 +63,13 @@ try {
   writeFileSync(workspaces, JSON.stringify({ workspaces: [] }));
   const env = { PATH: process.env.PATH, HOME: casa, CLAUDE_CONFIG_DIR: casa, BRAIN_WORKSPACES: workspaces };
   const n = rodar(novo("sensivel.mjs", casa), ["--categorias", "--spec", spec], env);
-  const a = rodar(antigo("sensivel.mjs", "gm-spec", casa), ["--categorias", "--spec", spec], env);
   let saida = null;
   try { saida = JSON.parse(n.stdout); } catch {}
   afirmar(n.status === 0 && Array.isArray(saida?.categorias) && saida.categorias.length > 0, `caminho novo instalado: --categorias código 0 com categorias (${n.stderr.trim() || "sem stderr"})`);
-  afirmar(mesmo(n, a), "shim instalado: --categorias igual ao caminho novo");
-  // Sem o resolvedor na instalação, os dois param com código 2: prova que é o de `<casa>/hooks` que carregam.
+  // Sem o resolvedor na instalação, para com código 2: prova que é o de `<casa>/hooks` que ele carrega.
   rmSync(join(casa, "hooks", "config-efetiva.cjs"));
   const n2 = rodar(novo("sensivel.mjs", casa), ["--categorias", "--spec", spec], env);
-  const a2 = rodar(antigo("sensivel.mjs", "gm-spec", casa), ["--categorias", "--spec", spec], env);
-  afirmar(n2.status === 2 && n2.stderr.includes("não consegui carregar o resolvedor") && mesmo(n2, a2), "sem <casa>/hooks/config-efetiva.cjs: os dois saem com código 2");
+  afirmar(n2.status === 2 && n2.stderr.includes("não consegui carregar o resolvedor"), "sem <casa>/hooks/config-efetiva.cjs: sai com código 2");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

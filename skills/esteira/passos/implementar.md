@@ -1,13 +1,130 @@
----
-name: gm-explore
-description: Exploratory, read-only investigation of how something currently works in the codebase. Use when the user wants to understand the current state of a behavior, rule, or flow ("how is X today?", "can a user do Y?") before deciding whether it should change. Checks the team board for existing cards on the topic, answers with file:line evidence, never proposes or implements solutions, and — when the question came from a ❓ Dúvida card — publishes the finding on it and closes it as answered knowledge.
-model: claude-sonnet-5-5
-argument-hint: [pergunta ou tema]
----
+# Passo `implementar` — uma task, numa worktree
 
-# Explorer — estado atual do código
+Read by a dispatched session (`[esteira passo=implementar card=<repo>#<n> fase=<k>]`), in the card's worktree. The step
+is not a skill: it is a script for one session, and it does exactly **one** task of the card's task folder
+(`planning/<n>-<slug>/tasks/`, or `tasks/<fase>/` in an epic). Everything the human reads is pt-BR. In the stamped
+blocks below, `<Base directory for this skill>` means `<skills>/esteira` (absolute; so `../../hooks/` is the `hooks/` beside `<skills>`);
+`<skills>` below is the **absolute, already expanded** path of the folder that holds `esteira/` (installed: the expansion of `$HOME/.claude/skills`, e.g. `/home/<user>/.claude/skills`; in a `claude-brain` checkout: `<repo>/skills` as an absolute path). Never write `~` inside the quoted commands (the shell does not expand it there), and never run a path relative to this file.
 
-You are helping a team lead understand how something **currently works**, so they can decide whether it should change. This is reconnaissance, not planning.
+The argument names the task file (relative to the repo root), either alone or as `<pasta> --task <task file>`;
+`<pasta>` without `--task` leaves the choice to step 3 of `## Entrada`. The dispatcher may add `--card <n>` and
+`--branch <b>`. No human is in the session: the dispatch hands the front over, so `## Modo despachado` decides the
+commit and the artifacts of the card, and stops only at the cases of R9 (`gm:parada`).
+
+## Entrada
+
+1. **Branch.** `git branch --show-current` must equal the card's branch (`<b>` when given). Different → stop,
+   `PARADA caso=c: a worktree está na branch <atual>, não em <b>`. The worktree is the card's, sibling to the repo
+   (`<workspace>/<repo>-<n>-<slug>`); the main checkout is never touched. A card without a worktree yet → create it from
+   `origin/<base>` (the workspace's `dev`; any other base only with a `Motivo da base:` line in the spec's
+   `## Execution`, else `PARADA caso=c: base <b> sem Motivo da base: na spec`) and say the path once.
+2. **Spec and task.** Read `spec.md` (`## Execution`, `## Requisitos & critérios de aceite`, `## Plano de testes`) and
+   the task file **from inside the worktree**: its copy is the authoritative one, the main checkout's is stale.
+3. **Which task.** The argument's. No argument → the lowest-numbered task whose first line is `❌ Status: Not Started`
+   (sub-tasks `3a`, `3b` sort before `4`); a lower-numbered task not `✅` → `PARADA caso=c: a task <id> vem antes e não está ✅`.
+   No `❌` left → *Fim da fila* below.
+4. **Dependencies.** Each id in `Depende de:` must have a task file whose first line is `✅` (the dispatcher already
+   joined them into the branch). Pending → `PARADA caso=c: dependência <id> não está ✅`.
+5. **Board.** Card not yet in 🔨 Implementação or beyond → move it (ids from the workspace `CLAUDE.md` `## Board`;
+   card off the board → `gh project item-add` first). Missing `project` scope → say so in the card summary, don't block.
+
+## Política do workspace
+
+Before the first step that uses severity, business windows, evidence, the critical flow, external deadlines or sensitive categories, run once, with a 60 s timeout: `node "<Base directory for this skill>/../../hooks/config-efetiva.cjs" politica --cwd "<the session's working directory>"`. It prints `Política: …` and the sections `### Fluxo crítico`, `### Severidade`, `### Janelas de negócio`, `### Prazos externos`, `### Evidências` and `### Categorias sensíveis`.
+
+Wherever this skill writes a marker, use exactly what the policy printed for it: ⟨fluxo crítico⟩ = the body of `### Fluxo crítico`; ⟨S1⟩ = the text after `**S1** — ` up to the end of that line; ⟨critério expedite⟩ = the indented list under `Critério do trilho expedite`; ⟨S2⟩, ⟨S3⟩ = the text after `**S2** — ` / `**S3** — `; ⟨janelas⟩ = the body of `### Janelas de negócio`; ⟨prazos externos⟩, ⟨evidências⟩ = the body of those sections; ⟨categorias sensíveis⟩ = the list under `### Categorias sensíveis`.
+
+Any exit code other than 0, or empty output → stop: say what failed (no human → `PARADA: política do workspace ilegível — <stderr>`). Never fall back to a policy remembered from another session or from this file.
+
+## Ambiente na entrada
+
+Before the first test, build or commit — a broken environment found halfway costs the minutes
+already spent. Read the item *Ambiente* of the workspace `CLAUDE.md`, wherever it sits (by
+convention under `## Convenções da esteira`), and check, in this order; stop at the first failure
+with the reason and the output that proves it (no human → `PARADA: ambiente — <o que falta>`):
+
+1. **Disk.** Free space where the working tree lives (`df -Pk .`, column *Available*) is at least
+   the minimum the item declares — 2 GB when it declares none.
+2. **Dependencies.** Every package the diff touches that has a lockfile next to its `package.json`
+   has its `node_modules/` (a folder or a junction). Missing → do what the item declares for
+   providing them; nothing declared → stop. Never install by default: installing is what fills the
+   disk.
+3. **Services.** Each service the item declares, by the command it gives to prove it is up. None
+   declared → nothing to check.
+
+No *Ambiente* item at all → checks 1 and 2 with the defaults, and one line saying the workspace
+declares none. Applies to every step that needs a checkout of the card's branch.
+
+## Executar a task
+
+The task file is your prompt: implement only its `## Scope`, following the spec strictly. Run the task's
+**Verification commands** before anything is committed. Three protocols cover what goes wrong mid-task; pick by **what
+changed**: the decision (desvio), the slicing (fatiamento), or nothing in this task at all (achado).
+
+**Deviation protocol — the spec's decision was wrong.** Reality in the code contradicts it (wrong assumption, missing
+case, a better path that changes a decision). Stop implementing that part. The dispatched session does not decide the
+spec: `PARADA caso=b: desvio da spec — <o que a spec decidiu · o que o código mostrou · a emenda proposta>`. Never
+deviate silently: the spec must never become historical fiction.
+
+**Slicing protocol — the spec is right, the task is too big.** The scope holds 2+ independent parts, each with its own
+test; or the diff is growing into something nobody can review as one unit. Stop **before** writing more code. The spec
+did not change, only its slicing, so this is not an emenda: write the sub-tasks as suffixed files (`3-x.md` becomes
+`3a-….md`, `3b-….md`; later tasks keep their numbers; the first absorbs what is already done; code compiles after
+each; none depends on a later one), delete the original only after its scope is covered, mirror the new lines in the
+card's `<!-- gm:tasks -->` comment, and close with `PROXIMO: passo:implementar <3a>`. The ceiling decides who owns it:
+a split that pushes the card past **6–8 tasks total** means it is an epic in disguise → `PARADA caso=b: card grande
+demais para tasks — fatiar em cards`.
+
+**Task mode** (the argument carries `--task`): a deviation, a slicing or an amendment write `spec.md` or new task files
+outside `Toca:`, so they are a stop: `PARADA caso=b: desvio em modo task, o condutor não fatia nem emenda`.
+
+**Findings protocol — it is real, and it is not this task.** A pre-existing bug, adjacent debt, a second front the spec
+never saw. Do not fix it, not even "já que estou aqui". Sort it:
+
+- **Blocks this task** → not a finding, it is a dependency the spec must decide → deviation protocol.
+- **S1 live in production** (⟨S1⟩) → stop everything: `PARADA caso=a: S1 vivo em produção — <o que é>`; the feature waits and
+  the S1 mode of `gm-release` (the human's) takes it.
+- **Everything else** → it becomes a card, never an "out of scope" note left lying around. Write the entry in the
+  `gm-triage` shape (o que é · evidência `arquivo:linha` · impacto · origem = "achado durante a task N do card #<n>") and
+  open it through the `gm-triage` entry; it enters 📥 Triagem like any other demand. Link it under `## Fora do escopo` of
+  the current card body (or as a comment if the section does not exist), then carry on with the task.
+
+## Fim da fila
+
+Every task `✅` and no spec decision fell → the work is done: close with `PROXIMO: passo:entregar <pasta> --card <n>`. A decision
+fell after the last task → it is a deviation: `PARADA caso=b: decisão caiu depois da última task — <qual · evidência ·
+nota proposta>`. The dispatched session never writes the amendment by itself.
+
+## Conferir o Toca: antes do commit
+
+When the task has a `Toca:` line, run `node "<skills>/_esteira/lib/ondas.mjs" --conferir <task file>` before the commit. Exit `1` with `fora` listing files →
+`PARADA caso=c: a task tocou fora do Toca: <lista>` (never widen `Toca:` to fit). Exit `2` is not a pass →
+`PARADA caso=c: ondas.mjs --conferir não leu <arquivo>`. A task without `Toca:` has nothing to check.
+
+## Commit e push
+
+Verification green is the only gate: red → fix it or `PARADA caso=c: <teste vermelho>` with the output that proves it;
+never commit red. With no human in the session the commit and the push are decided by the dispatch (`## Modo despachado`):
+
+1. Flip the task file's first line to `✅ Status: Complete` **before** the commit, so the `✅` goes in it.
+2. Commit from inside the card's worktree, message ending with the trailer `Card: #<n>`.
+3. `git push` the card's branch — except in **task mode**: the session pushes nothing and ticks no checkbox, the
+   dispatcher does both, one write at a time on the `gm:tasks` comment.
+4. Outside task mode, tick the task's checkbox in the card's `<!-- gm:tasks -->` comment (edit in place).
+5. Record any durable decision with `mcp__brain__lembrar` on the spot (what, why, what was discarded).
+
+## Fechamento do passo
+
+This section prevails over item 1 of `## Convenções de saída` below, which still says `PROXIMO: /gm-<skill>` until the
+dispatch protocol replaces it. The last line of the final answer is exactly one of:
+
+- `PROXIMO: passo:implementar <próxima task>` — tasks remain (one task per session; the next one gets its own);
+- `PROXIMO: passo:entregar <pasta> --card <n>` — every task is `✅`: the next step opens the PR;
+- `PARADA caso=<a-e>: <motivo em uma frase>` — with the `<!-- gm:parada caso=<a-e> -->` marker in the card comment;
+- `FIM: <resumo>` — only when there is nothing left to deliver.
+
+Before it, one short summary in the card (prefix the dispatch gives): the verification result first, then a risk-ranked
+reading order — what deserves a careful look and why, not a changelog.
 
 ## Como perguntar e como aprovar
 
@@ -45,77 +162,6 @@ Tool limits, so a question is never rejected or silently cut: 2–4 options per 
 up to 12 characters, `label` 1–5 words, "Other" appended automatically (never write it yourself).
 Instructions in this file stay in English; **everything the human reads — the question, the labels
 and every `description` — is written in pt-BR.**
-
-## Hard rules
-
-- **Read-only.** Never edit, create, or delete project files.
-- **No solutioning.** Never propose an implementation, refactor plan, or "suggested fix" — not even briefly. If the user asks "how should it be?", that is a card (`gm-card`) and then a spec (`gm-spec`), not this skill.
-- **Evidence or silence.** Every claim about current behavior must cite `file:line`. If something wasn't verified, say "não verifiquei" — never guess.
-- Answer in pt-BR.
-
-## Step 1 — Check the board first
-
-Before reading any code, check whether the topic already has history. The board and its repos are the ones declared in the `## Board` section of the workspace CLAUDE.md — cards are real issues in those repos. Search every repo listed there, not just the obvious one.
-
-Search open AND closed issues, trying 2–3 keyword variations in pt-BR (omit `--state` to search both — `--state all` is not a valid value):
-
-```
-gh search issues --owner <owner> "<keywords>" --limit 20
-```
-
-For any strong match, get its board status:
-
-```
-gh issue view <n> --repo <owner>/<repo> --json title,state,projectItems
-```
-
-Report this up front: "já existe o card #X (status: Y)", "isso foi feito na #Z", or "não achei card sobre isso". If the topic already has a card or was already done, tell the user **before** exploring — the exploration may be unnecessary.
-
-## Step 2 — Explore the code
-
-Investigate the question across the relevant repos. Focus on where the behavior is **decided** (guards, permission checks, query filters, business rules), not just where it is rendered.
-
-For broad questions, delegate the sweep to Explore agents — but verify the load-bearing lines yourself before citing them.
-
-## Step 3 — Report
-
-Structure the final answer as:
-
-1. **Resposta direta** — one sentence answering the question as asked.
-2. **Onde isso é decidido** — the 2–5 load-bearing places, each with `file:line` and one sentence on what it does.
-3. **Nuances** — dev vs prod differences, feature flags, permission-dependent branches, known pending migrations.
-4. **Board** — related cards found in Step 1.
-
-## Step 4 — If the question came from a card, close the loop on it
-
-A ❓ Dúvida card (or any issue whose whole content is the question you just answered) must not die in the chat: the answer is **knowledge the team can consult**, and an unanswered dúvida rotting on the board is the same aging problem as a stale bug.
-
-When the exploration was triggered by an existing issue — the argument was `#<n>`, or Step 1 found the card that asks exactly this:
-
-1. The comment is the artifact, and the issue is team-visible: show it in full in the message — the tool renders no long body — and run the *artefato* set from `## Como perguntar e como aprovar`. *Rejeitar* leaves the card open and the answer stays in the chat, where nobody will find it later.
-2. Post the answer as a comment, first line exactly `<!-- gm:resposta -->`, body = the Step 3 report (with the `file:line` evidence intact — that is what makes it consultable later).
-3. Close it as answered and take it off the active queue:
-
-   ```
-   gh issue close <n> --repo <owner>/<repo> --reason completed --comment "Respondida — ver o comentário acima."
-   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<n>){projectItems(first:10){nodes{id project{number}}}}}}'
-   # node com project.number == <project>
-   gh project item-edit --project-id <project-id> --id <item-id> \
-     --field-id <field:Status> --single-select-option-id <opt:Status=Producao>   # Status=✅ Produção
-   ```
-
-   Missing `project` scope → ask for `! gh auth refresh -s project`, don't block the answer.
-
-**Do not close** when: the answer revealed a bug or a needed change (the card stops being a dúvida — say so and offer `/gm-card`), the user disagrees with the finding, or the question was never a card in the first place (a chat question stays a chat question).
-
-## Step 5 — Stop
-
-Offer exactly **one** follow-up, whichever fits:
-
-- Answered a dúvida card → "fechei a #n com a resposta; quer abrir card pra mudar isso? (`/gm-card`)"
-- Everything else → "Quer registrar isso como card? (`/gm-card`)"
-
-Do not start designing the change, even if the current state looks wrong.
 
 ## Convenções de saída
 

@@ -1,13 +1,9 @@
----
-name: gm-plan-tasks
-description: Break a spec into implementation tasks arranged in waves (Onda, Depende de, Toca) — each task file is the complete prompt for a fresh agent. Proposes the whole breakdown at once, grouped by wave, for the user to veto/adjust; enforces the 6-8 task ceiling; mirrors the task list on the card. Use after gm-spec, before /gm-implement.
-model: claude-opus-5-5
-argument-hint: [feature-folder] [--card <n>]
----
+# Passo `planejar` — quebrar a spec em tasks por ondas
 
-# Task Planner
-
-You are a senior engineer breaking a planned implementation into discrete, ordered tasks, each executed by an independent agent in a fresh context window.
+Read by a dispatched session (`[esteira passo=planejar card=<repo>#<n> fase=<k>]`), in the card's worktree. The step
+is not a skill: the conductor pastes this file into the prompt. You are a senior engineer breaking a planned
+implementation into discrete tasks, each executed later by an independent agent in a fresh context window, several at
+a time. Everything the human reads is pt-BR. `<skills>` below is the **absolute, already expanded** path of the folder that holds `esteira/` (installed: the expansion of `$HOME/.claude/skills`, e.g. `/home/<user>/.claude/skills`; in a `claude-brain` checkout: `<repo>/skills` as an absolute path). Never write `~` inside the quoted commands (the shell does not expand it there), and never run a path relative to this file.
 
 ## Como perguntar e como aprovar
 
@@ -46,51 +42,81 @@ up to 12 characters, `label` 1–5 words, "Other" appended automatically (never 
 Instructions in this file stay in English; **everything the human reads — the question, the labels
 and every `description` — is written in pt-BR.**
 
-## Setup
+## Entrada
 
-The first token of `$ARGUMENTS` is the feature folder; with `--card <n>` the card in flight is `<n>` (an epic phase: its `gm:spec-ref` and `tasks/<fase>/`; otherwise the card itself). No option → act as before. Read `planning/<folder>/spec.md` (older folders: `tech-spec.md` + `PRD.md`). Note `## Execution` (target repo, feature branch — branch management belongs to `/gm-implement`, not to the tasks) and `## Plano de testes`. Then explore the current state of the files that will change.
+The argument is the feature folder (`planning/<pasta>/`), with `--card <n>` when the card in flight is not the folder's
+own (an epic phase: its `gm:spec-ref` and `tasks/<fase>/`; otherwise the card itself). Read `planning/<pasta>/spec.md`
+(older folders: `tech-spec.md` + `PRD.md`). Note `## Execution` (target repo, feature branch — branch management belongs
+to the `implementar` step, not to the tasks) and `## Plano de testes`. Then explore the current state of the files that
+will change, through the brain first (`mcp__brain__search_context`, `mcp__brain__vizinhanca`) and the code after.
 
-**The spec's premises are measured, or there is no plan.** The spec has a `## Premissas medidas` section, and every line in it carries its proof and result (or the section is `N/A` with a reason): planning on an unmeasured premise is how a task stops halfway on a deviation. Which path applies depends on who could have written the section:
+**The spec's premises are measured, or there is no plan.** The spec has a `## Premissas medidas` section, and every line
+in it carries its proof and result (or the section is `N/A` with a reason): planning on an unmeasured premise is how a
+task stops halfway on a deviation. Which path applies depends on who could have written the section:
 
-- **A spec written by today's `gm-spec`** — a `spec.md` whose first commit (`git log --diff-filter=A --format=%cs -- planning/<pasta>/spec.md | tail -1`) is on or after 2026-10-12, when the section became mandatory, and that is not one of the cases below. Missing section, or a line without proof → stop and point to `/gm-spec <n>`, whose Phases 1–5 write it. The same when the breakdown reveals a premise the section does not list.
-- **A contract that was approved without the section** — a `spec.md` older than that date, a folder with `tech-spec.md`, or the card is a phase of an epic (`gm:spec-ref`), whose contract lives in the parent and was approved as a whole. Never stop here: `/gm-spec` on a phase jumps to promotion and never writes the section, and rewriting an approved contract is what it refuses. Instead measure here, in this session, each premise the tasks depend on, list them with proof and result in the summary of the breakdown, and open that summary with one line: `Contrato aprovado sem ## Premissas medidas — as premissas das tasks foram medidas aqui.` A premise that fails its measurement is a deviation from the contract → stop and point to `/gm-spec <n>` for an amendment.
+- **A spec written under the current rules** — a `spec.md` whose first commit
+  (`git log --diff-filter=A --format=%cs -- planning/<pasta>/spec.md | tail -1`) is on or after 2026-10-12, when the
+  section became mandatory, and that is not one of the cases below. Missing section, or a line without proof → stop with
+  `PARADA caso=b: spec sem ## Premissas medidas`, naming the missing lines; the `especificar` step is where they get
+  written. The same when the breakdown reveals a premise the section does not list.
+- **A contract approved without the section** — a `spec.md` older than that date, a folder with `tech-spec.md`, or the
+  card is a phase of an epic (`gm:spec-ref`), whose contract lives in the parent and was approved as a whole. Never stop
+  here: rewriting an approved contract is what the `especificar` step refuses on a phase. Instead measure here, in this
+  session, each premise the tasks depend on, list them with proof and result in the summary of the breakdown, and open
+  that summary with one line: `Contrato aprovado sem ## Premissas medidas — as premissas das tasks foram medidas aqui.`
+  A premise that fails its measurement is a deviation from the contract → `PARADA caso=b: premissa <x> falhou, a spec
+  precisa de emenda`, with the output that proves it.
 
 Each task's `Context` names the premise lines it leans on — from the spec's section or from the breakdown summary.
 
-## Phase 1: Propose the breakdown — whole, at once
+A phase of an epic that was not promoted is not plannable: a phase still carrying `<!-- gm:fase -->` (instead of
+`gm:spec-ref`), with no acceptance criteria, no declared route and no place on the board, is roadmap, not work.
+`PARADA caso=b: a fase não foi promovida`, naming the missing piece.
 
-Present the **entire** proposed breakdown in one message — grouped by wave, each task with title +
-one-line scope + the test that closes it + `Onda`, `Depende de` and `Toca` — because a division cannot be judged without both sides
-of every cut on the table. Then run the *artefato* set from `## Como perguntar e como aprovar`
-**once**, over the whole list: *Ajustar* comes back here with the correction and re-presents the
-list entire; *Rejeitar* writes no task file at all and closes by saying what would have to change
-first — the spec, or the size of the card.
+## Passo 1: propor a quebra inteira
 
-What stays banned is the drip: proposing task 1, closing it with the human, and only then
-inventing task 2. That is not the "one question per call" of rule 2 — that is asking N times what
-a single choice closes, and it hides the shape of the whole from the only person who can judge it.
+Assemble the **entire** breakdown before writing any file — grouped by wave, each task with title + one-line scope + the
+test that closes it + `Onda`, `Depende de` and `Toca` — because a division cannot be judged without both sides of every
+cut on the table. The plan is an artifact of the card itself, so under `## Modo despachado` approving it is the
+session's own decision, after the critique of step 3: there is no `AskUserQuestion` here. Never draft task 1, "close" it
+and only then invent task 2.
 
 Rules of division:
 
 - **Code must compile after each task, and after each wave merged** — no type errors, no broken builds. Primary constraint.
-- **Each task names its verification** — the test command/suite that must pass, from the spec's test plan. "Compila" is not a Definition of Done.
-- **Waves, not a flat order** — schema → backend → frontend (adapt) still guides who depends on whom, but the plan is arranged in waves: tasks of one wave run at the same time, in other worktrees. "No task depends on a future task" holds per wave: every dependency sits in a lower wave. The *Regra das ondas*:
+- **Each task names its verification** — the test command/suite that must pass, from the spec's test plan. "Compila" is
+  not a Definition of Done.
+- **Waves, not a flat order** — schema → backend → frontend (adapt) still guides who depends on whom, but the plan is
+  arranged in waves: tasks of one wave run at the same time, in other worktrees. Every dependency sits in a lower wave.
+  The *Regra das ondas*:
   1. `Onda(t) = 1` with no dependency; otherwise `1 + max(Onda(d))`.
-  2. Two tasks of the same wave whose paths collide (equal, or one is a directory containing the other) → the one with the higher number drops a wave, and those that depend on it drop with it; repeat until no collision remains.
+  2. Two tasks of the same wave whose paths collide (equal, or one is a directory containing the other) → the one with
+     the higher number drops a wave, and those that depend on it drop with it; repeat until no collision remains.
   3. Dependency is also dependency of use: a task that uses something another creates or changes depends on it.
-  4. Valid = unique ids; every dependency exists and sits in a lower wave; no collision inside a wave; waves from 1 up, no gap; every task of the folder has the fields, or none does.
-- **Ceiling: 6–8 tasks, per card in flight.** More than that means the card is an epic in disguise — stop, say so, and send it to **`/gm-spec` Phase 6** (slicing is gm-spec's job, not gm-card's: the phase structure is an output of specification). Don't paper over it with a longer list. Deliver what you can: if the first phase already fits the ceiling, propose *its* breakdown in the same breath, so the rebound arrives with work attached instead of empty-handed.
-- **On an epic, you are planning the child card, not the parent.** Read the child's `<!-- gm:spec-ref -->` comment: it names the spec sections this phase covers and, just as importantly, what is deliberately out of scope. Task files live in `tasks/<fase>/`, point at the spec with `../../spec.md`, and carry the **child's** number in the `Card: #` trailer — the epic's number never goes in a commit.
-- **A phase that was not promoted is not plannable — stop.** Every phase of an epic exists as a sub-issue from the slicing on, but a phase still carrying `<!-- gm:fase -->` (instead of `gm:spec-ref`), with no acceptance criteria, no declared route and no place on the board, is roadmap, not work. Say exactly that and send it back to `/gm-spec` Phase 6 for promotion — planning tasks against a thin phase would invent the acceptance criteria that the promotion exists to decide with a human.
-- **Sizing is a guess, and guesses fail forward.** A task that turns out oversized during implementation is split there, by `gm-implement`'s slicing protocol, into suffixed sub-tasks (`3a`, `3b`) — the same 6–8 ceiling applies to the total, and blowing through it sends the card back here. So prefer a slightly coarser breakdown over inventing sub-tasks for work you cannot see yet: splitting later is cheap, and a task list padded with speculation is not.
+  4. Valid = unique ids; every dependency exists and sits in a lower wave; no collision inside a wave; waves from 1 up,
+     no gap; every task of the folder has the fields, or none does.
+- **Ceiling: 6–8 tasks, per card in flight.** More than that means the card is an epic in disguise: stop with
+  `PARADA caso=b: o card cabe em mais de 8 tasks, precisa ser fatiado em fases` and say which phase would fit. Don't
+  paper over it with a longer list. If the first phase already fits, include *its* breakdown in the report so the
+  rebound arrives with work attached.
+- **On an epic, you are planning the child card, not the parent.** Read the child's `<!-- gm:spec-ref -->` comment: it
+  names the spec sections this phase covers and, just as importantly, what is deliberately out of scope. Task files live
+  in `tasks/<fase>/`, point at the spec with `../../spec.md`, and carry the **child's** number in the `Card: #` trailer —
+  the epic's number never goes in a commit.
+- **Sizing is a guess, and guesses fail forward.** A task that turns out oversized during implementation is split there,
+  by the `implementar` step's slicing protocol, into suffixed sub-tasks (`3a`, `3b`) — the same 6–8 ceiling applies to
+  the total. Prefer a slightly coarser breakdown over inventing sub-tasks for work you cannot see yet.
 
-## Phase 2: Write the task files
+## Passo 2: escrever os arquivos das tasks
 
-`planning/<folder>/tasks/1-short-description.md`, `2-…` etc. — or `tasks/<fase>/1-…md` when the folder belongs to an epic, since later phases reuse the numbering.
+`planning/<pasta>/tasks/1-short-description.md`, `2-…` etc. — or `tasks/<fase>/1-…md` when the folder belongs to an epic,
+since later phases reuse the numbering.
 
 ### Task files are agent prompts
 
-Each file is the ENTIRE prompt of a fresh agent — no surrounding context, no history. It defines **scope only**: which part to build, never how — implementation details, business rules and patterns live in the spec; the task points there. Never duplicate spec content.
+Each file is the ENTIRE prompt of a fresh agent — no surrounding context, no history. It defines **scope only**: which
+part to build, never how — implementation details, business rules and patterns live in the spec; the task points there.
+Never duplicate spec content.
 
 ### Structure
 
@@ -107,7 +133,7 @@ Toca: `<path>`, `<path>`, …
 You are implementing part of a larger feature. Read this first:
 - **Spec**: [`planning/[feature-folder]/spec.md`](../spec.md) — ALL requirements, technical decisions, patterns and standards. Follow it strictly; do not deviate. If reality contradicts the spec, STOP and follow the deviation protocol (do not improvise silently).
 
-The code lives in the `[repo]/` directory of the workspace — **its own git repository**; run every git command from inside it. Work happens on the feature branch named in the spec's `## Execution` (already checked out by `/gm-implement`).
+The code lives in the repository of the spec's `## Execution`; run every git command from its root. Work happens on the feature branch named there (already checked out by the `implementar` step).
 
 This is task [N] of [total]. As tasks de `Depende de:` já estão no código; outras desta onda correm ao mesmo tempo em outras worktrees e não estão aqui.
 
@@ -131,10 +157,12 @@ This is task [N] of [total]. As tasks de `Depende de:` já estão no código; ou
 1. Implement; run the checklist.
 2. Present the summary: the verification result first, then a risk-ranked reading order — what deserves a careful look and why, not a changelog.
 3. Flip the first line of this file to `✅ Status: Complete` — **before** the commit, so the `✅` goes in it.
-4. Commit from inside `[repo]/`, message ending with the trailer `Card: #[issue]` — and put that commit to the human as a choice (*ação irreversível*), never as consent to be typed.
+4. Commit from the worktree root, message ending with the trailer `Card: #[issue]`.
 ```
 
-Lines 1 to 4 of every task file, in this order. `<id>` = the file name prefix before the first `-` (`3`, `3a`); `Depende de: —` when none. `Toca:` lists, relative to the repo root, every file the task creates, changes or deletes; a path ending in `/` covers everything below it; the task's own file does not go in; at least one path.
+Lines 1 to 4 of every task file, in this order. `<id>` = the file name prefix before the first `-` (`3`, `3a`);
+`Depende de: —` when none. `Toca:` lists, relative to the repo root, every file the task creates, changes or deletes; a
+path ending in `/` covers everything below it; the task's own file does not go in; at least one path.
 
 ### Mirror on the card
 
@@ -147,13 +175,39 @@ Publish the task list as a checklist comment on the card (create-or-update, firs
 - [ ] 2 — título (onda 2)
 ```
 
-`gm-implement` ticks the boxes as tasks complete — progress (n/m) visible on the board without opening anything.
+The `implementar` step ticks the boxes as tasks complete — progress (n/m) visible on the board without opening anything.
+Epic: the comment goes on the **child** card, never the parent.
 
-### Quality checks before presenting
+## Passo 3: validar e passar pelo painel
 
-1. Tasks cover the whole spec — nothing missed. 2. Each leaves the code compilable. 3. No forward dependencies. 4. Each file works as a standalone prompt. 5. No duplication of spec content. 6. Every task names its verification command. 7. An e2e task simulates a slow external system at the edge, and a premise inherited from a catalog is checked against the environment, not assumed. 8. `node "<Base directory for this skill>/../gm-frente/ondas.mjs" --validar <tasks folder>` exits `0`; `1` → fix the plan before presenting; the script does not exist (installation without it) → say so in one line and check the *Regra das ondas* by hand.
+1. **Quality checks.** Tasks cover the whole spec — nothing missed · each leaves the code compilable · no forward
+   dependencies · each file works as a standalone prompt · no duplication of spec content · every task names its
+   verification command · an e2e task simulates a slow external system at the edge, and a premise inherited from a
+   catalog is checked against the environment, not assumed.
+2. **Validate the waves.** `node "<skills>/_esteira/lib/ondas.mjs" --validar <pasta de tasks>` exits `0`; `1` → fix the plan
+   before anything else. Always this path, in `_esteira/lib/` — never a shim under another skill's folder. The script
+   does not exist (installation without it) → say so in one line and check the *Regra das ondas* by hand.
+3. **The panel over the plan.** Concatenate the task files (or the breakdown summary) into one artifact file outside the
+   tree and run `node "<skills>/_esteira/painel.mjs" plano --card <repo>#<n> --artefato <arquivo>`. The `plano` stage runs
+   `arquiteto` and `dev-dominio`; it exits `0` only when every opinion is `ok` (a `falhou` is never "no findings": run it
+   again, or `PARADA caso=c` with the output). Every `alta` finding changes the plan (and the plan is validated again) or
+   is refuted with evidence in the report; a divergence between roles goes to the report as it is. The opinions are
+   recorded by the panel itself — do not transcribe them.
+4. **Mirror and record.** Create or update the `<!-- gm:tasks -->` comment, then `mcp__brain__lembrar` with the durable
+   decisions of the breakdown (why this cut, what was discarded). One comment on the card per stage.
 
-Then offer exactly one follow-up: `/gm-implement <folder>` (uma task por sessão, de preferência com `/clear` entre elas).
+## Fechamento do passo
+
+This section prevails over item 1 of `## Convenções de saída` below, until the stamped block is rewritten for the
+dispatch protocol (Emenda F4b-3). The last line of the final answer is exactly one of:
+
+- `PROXIMO: passo:implementar <pasta> --card <n> --task <primeira task da onda 1>` — plan written, validated, mirrored.
+- `PARADA caso=<a-e>: <motivo em uma frase>` — only the stops of `## Modo despachado` (above all `caso=b` for a spec that
+  needs an amendment or a card that exceeds the ceiling, `caso=c` for a panel that failed or a missing environment),
+  with `<!-- gm:parada caso=<a-e> -->` on any question that reaches the card.
+- `FIM: <resumo>` — only when there is nothing left to implement.
+
+Nothing follows that line. Never print a `/gm-*` command for someone to type.
 
 ## Convenções de saída
 

@@ -32,10 +32,17 @@ function rodar(dir, ...args) {
   return { codigo: r.status, saida: r.stdout + r.stderr };
 }
 
-const ler = (dir, skill) => readFileSync(join(dir, "skills", skill, "SKILL.md"), "utf8");
-const escrever = (dir, skill, texto) => writeFileSync(join(dir, "skills", skill, "SKILL.md"), texto);
+// Um alvo é uma skill `gm-*` (pelo nome) ou um caminho dentro de skills/ terminado em .md (os passos).
+const arquivoDe = (dir, alvo) => join(dir, "skills", alvo.endsWith(".md") ? alvo : join(alvo, "SKILL.md"));
+const ler = (dir, alvo) => readFileSync(arquivoDe(dir, alvo), "utf8");
+const escrever = (dir, alvo, texto) => writeFileSync(arquivoDe(dir, alvo), texto);
 const ocorrencias = (texto, linha) => texto.split("\n").filter((l) => l === linha).length;
-const nomesSkills = (dir) => readdirSync(join(dir, "skills")).filter((n) => n.startsWith("gm-"));
+// Todo alvo do carimbo: as gm-*, a esteira e os passos dela.
+const nomesSkills = (dir) => [
+  ...readdirSync(join(dir, "skills")).filter((n) => n.startsWith("gm-")),
+  "esteira",
+  ...readdirSync(join(dir, "skills", "esteira", "passos")).filter((n) => n.endsWith(".md")).map((n) => `esteira/passos/${n}`),
+];
 
 // Região de um cabeçalho: do cabeçalho até o próximo "## " (as skills de teste não têm "## " em cerca
 // dentro dos blocos — ver spec Área 3).
@@ -46,25 +53,25 @@ function regiao(linhas, cabecalho) {
   return { h, fim };
 }
 
-// Cenário 1 — a fonte ganha uma terceira seção e só o gm-ship tem o cabeçalho dela.
+// Cenário 1 — a fonte ganha uma seção nova e só o gm-release tem o cabeçalho dela.
 {
-  console.log("cenário 1: fonte com 3 seções, só gm-ship com a terceira");
+  console.log("cenário 1: fonte com uma seção a mais, só gm-release com ela");
   const dir = copiaTemporaria();
   try {
     const fonte = join(dir, "skills", "_comum", "convencoes.md");
     writeFileSync(fonte, readFileSync(fonte, "utf8").replace(/\n*$/, "\n\n## Seção nova\n\nTexto da seção nova.\n"));
-    escrever(dir, "gm-ship", ler(dir, "gm-ship").replace(/\n*$/, "\n\n## Seção nova\n\nrascunho\n"));
+    escrever(dir, "gm-release", ler(dir, "gm-release").replace(/\n*$/, "\n\n## Seção nova\n\nrascunho\n"));
     const antes = Object.fromEntries(nomesSkills(dir).map((n) => [n, ler(dir, n)]));
 
     const r = rodar(dir);
     afirmar(r.codigo === 1, `carimbo sai 1 com skill incompleta (saiu ${r.codigo})`);
     afirmar(/gm-card: blocos incompletos \(falta Seção nova\)/.test(r.saida), "nomeia gm-card como incompleta");
-    afirmar(nomesSkills(dir).filter((n) => n !== "gm-ship").every((n) => ler(dir, n) === antes[n]),
+    afirmar(nomesSkills(dir).filter((n) => n !== "gm-release").every((n) => ler(dir, n) === antes[n]),
       "nenhuma skill incompleta foi escrita (gm-card: " +
         `${antes["gm-card"].split("\n").length} → ${ler(dir, "gm-card").split("\n").length} linhas)`);
-    const ship = ler(dir, "gm-ship");
-    afirmar(ship.includes("## Seção nova\n\nTexto da seção nova.\n") && ocorrencias(ship, "## Seção nova") === 1,
-      "gm-ship, que tem as 3, recebe a terceira uma vez");
+    const release = ler(dir, "gm-release");
+    afirmar(release.includes("## Seção nova\n\nTexto da seção nova.\n") && ocorrencias(release, "## Seção nova") === 1,
+      "gm-release, que tem todas, recebe a nova uma vez");
     const c = rodar(dir, "--check");
     afirmar(c.codigo === 1, `--check sai 1 com skill incompleta (saiu ${c.codigo})`);
   } finally {
@@ -72,12 +79,12 @@ function regiao(linhas, cabecalho) {
   }
 }
 
-// Cenário 2 — gm-explore com os dois blocos em ordem inversa e os dois divergentes.
+// Cenário 2 — gm-triage com os dois blocos em ordem inversa e os dois divergentes.
 {
-  console.log("cenário 2: gm-explore com os blocos em ordem inversa, os dois divergentes");
+  console.log("cenário 2: gm-triage com os blocos em ordem inversa, os dois divergentes");
   const dir = copiaTemporaria();
   try {
-    const original = ler(dir, "gm-explore");
+    const original = ler(dir, "gm-triage");
     const linhas = original.split("\n");
     const a = regiao(linhas, CABECALHOS[0]);
     const b = regiao(linhas, CABECALHOS[1]);
@@ -87,12 +94,12 @@ function regiao(linhas, cabecalho) {
     if (q.fim === linhas.length && blocoQ.at(-1) !== "") blocoQ.push("");
     if (p.fim === linhas.length && blocoP.at(-1) !== "") blocoP.push("");
     const invertido = [...linhas.slice(0, p.h), ...blocoQ, ...linhas.slice(p.fim, q.h), ...blocoP, ...linhas.slice(q.fim)];
-    escrever(dir, "gm-explore", invertido.join("\n"));
+    escrever(dir, "gm-triage", invertido.join("\n"));
     const linhasAntes = invertido.length;
 
     const r = rodar(dir);
     afirmar(r.codigo === 0, `carimbo sai 0 (saiu ${r.codigo})`);
-    const depois = ler(dir, "gm-explore");
+    const depois = ler(dir, "gm-triage");
     afirmar(CABECALHOS.every((c) => ocorrencias(depois, c) === 1), "cada cabeçalho aparece uma vez");
     afirmar(!depois.includes("DIVERGE"), "as duas divergências foram carimbadas por cima");
     const linhasDepois = depois.split("\n").length;
@@ -114,11 +121,11 @@ function regiao(linhas, cabecalho) {
     writeFileSync(fonte, readFileSync(fonte, "utf8").replace(/\n*$/, "\n\nLinha nova do bloco opcional.\n"));
     const antes = Object.fromEntries(nomesSkills(dir).map((n) => [n, ler(dir, n)]));
     const comCab = nomesSkills(dir).filter((n) => antes[n].split("\n").includes(cab));
-    afirmar(comCab.length >= 2 && comCab.includes("gm-ship") && comCab.includes("gm-correcao"),
+    afirmar(comCab.length >= 2 && comCab.includes("esteira/passos/entregar.md") && comCab.includes("esteira/passos/implementar.md"),
       `o cabeçalho está em ${comCab.join(", ")}`);
 
     const c = rodar(dir, "--check");
-    afirmar(c.codigo === 1 && /gm-ship · Ambiente na entrada · divergente/.test(c.saida), `--check acusa o opcional divergente (saiu ${c.codigo})`);
+    afirmar(c.codigo === 1 && /esteira\/passos\/entregar · Ambiente na entrada · divergente/.test(c.saida), `--check acusa o opcional divergente (saiu ${c.codigo})`);
     const r = rodar(dir);
     afirmar(r.codigo === 0, `carimbo sai 0 (saiu ${r.codigo})`);
     for (const n of nomesSkills(dir)) {
@@ -164,21 +171,50 @@ function regiao(linhas, cabecalho) {
       ["opcionais.md", "Before the first test, build or commit — a broken environment found halfway costs the minutes"],
     ];
     for (const [arquivo, frase] of fontes) {
-      const original = ler(dir, "gm-explore");
-      escrever(dir, "gm-explore", original.replace(/\n*$/, `\n\n## Notas\n\nlinha anterior\n${frase}\n`));
+      const original = ler(dir, "gm-card");
+      escrever(dir, "gm-card", original.replace(/\n*$/, `\n\n## Notas\n\nlinha anterior\n${frase}\n`));
       const c = rodar(dir, "--check");
-      const linha = ler(dir, "gm-explore").split("\n").findIndex((l) => l === frase) + 1;
+      const linha = ler(dir, "gm-card").split("\n").findIndex((l) => l === frase) + 1;
       afirmar(c.codigo === 1, `trecho de ${arquivo} repetido → --check sai 1 (saiu ${c.codigo})`);
-      afirmar(c.saida.includes(`skills/gm-explore/SKILL.md:${linha} `) && c.saida.includes(arquivo),
+      afirmar(c.saida.includes(`skills/gm-card/SKILL.md:${linha} `) && c.saida.includes(arquivo),
         `acusa skill:linha (${linha}) e a fonte ${arquivo}`);
-      escrever(dir, "gm-explore", original);
+      escrever(dir, "gm-card", original);
     }
     // 8 palavras seguidas não acusam; a formatação (crases, negrito, caixa) não esconde a repetição.
-    const original = ler(dir, "gm-explore");
-    escrever(dir, "gm-explore", original.replace(/\n*$/, "\n\n## Notas\n\nNo batching, no multiSelect. Each answer arrives with\n"));
+    const original = ler(dir, "gm-card");
+    escrever(dir, "gm-card", original.replace(/\n*$/, "\n\n## Notas\n\nNo batching, no multiSelect. Each answer arrives with\n"));
     afirmar(rodar(dir, "--check").codigo === 0, "8 palavras seguidas não acusam");
-    escrever(dir, "gm-explore", original.replace(/\n*$/, "\n\n## Notas\n\n**NO BATCHING**, `no multiSelect`. _Each_ answer arrives with the previous ones already\n"));
+    escrever(dir, "gm-card", original.replace(/\n*$/, "\n\n## Notas\n\n**NO BATCHING**, `no multiSelect`. _Each_ answer arrives with the previous ones already\n"));
     afirmar(rodar(dir, "--check").codigo === 1, "caixa, crases e negrito não escondem o trecho");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Cenário 6 — um passo da esteira com os cabeçalhos é carimbado; um sem nenhum (o qa.md) fica intocado.
+{
+  console.log("cenário 6: passo com cabeçalhos é carimbado, passo sem cabeçalho fica intocado");
+  const dir = copiaTemporaria();
+  try {
+    const fonte = readFileSync(join(dir, "skills", "_comum", "convencoes.md"), "utf8");
+    const novo = "esteira/passos/novo.md";
+    const proprio = "# Passo novo\n\nTexto próprio do passo.\n\n## Fechamento do passo\n\nPROXIMO: passo:<id>\n\n";
+    escrever(dir, novo, `${proprio}## Como perguntar e como aprovar\n\nvelho\n\n## Convenções de saída\n\n## Modo despachado\n`);
+    const qaAntes = ler(dir, "esteira/passos/qa.md");
+    afirmar(!CABECALHOS.some((c) => qaAntes.split("\n").includes(c)), "ponto de partida: qa.md sem cabeçalho comum");
+
+    const r = rodar(dir);
+    afirmar(r.codigo === 0, `carimbo sai 0 (saiu ${r.codigo})`);
+    afirmar(/esteira\/passos\/novo · Como perguntar e como aprovar · carimbado/.test(r.saida), "o passo novo aparece como carimbado");
+    afirmar(/esteira\/passos\/qa: sem bloco/.test(r.saida), "o qa.md aparece como sem bloco");
+    const depois = ler(dir, novo);
+    afirmar(depois.startsWith(proprio), "o texto próprio do passo (antes dos blocos) ficou intacto");
+    afirmar(!depois.includes("\nvelho\n"), "o corpo velho foi carimbado por cima");
+    const primeiraLinhaDaFonte = fonte.split("\n").find((l, i, ls) => i > 0 && ls[i - 1] === "" && ls.slice(0, i).includes(CABECALHOS[0]) && l.trim());
+    afirmar(depois.includes(primeiraLinhaDaFonte), "o corpo da fonte entrou no passo");
+    afirmar(ler(dir, "esteira/passos/qa.md") === qaAntes, "qa.md intocado");
+    const c = rodar(dir, "--check");
+    afirmar(c.codigo === 0 && /esteira\/passos\/novo · Modo despachado · igual/.test(c.saida), `--check sai 0 e lista o passo como igual (saiu ${c.codigo})`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

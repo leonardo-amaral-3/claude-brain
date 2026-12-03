@@ -1,6 +1,6 @@
 ---
 name: gm-card
-description: Qualify demand into a direction card on the team board (the team board declared in the workspace CLAUDE.md) — either creating it from a one-line direction, or promoting an issue that gm-triage left in Triagem. Captures current state with evidence, desired direction, motivation and MANDATORY acceptance criteria (gate G1), using the right template per type (bug vs melhoria vs débito), and suggests the route (completa/curta). Use right after a gm-explore or a gm-triage, or whenever registering demand on the board.
+description: Qualify demand into a direction card on the team board (the team board declared in the workspace CLAUDE.md) — either creating it from a one-line direction, or promoting an issue that gm-triage left in Triagem. Captures current state with evidence, desired direction, motivation and MANDATORY acceptance criteria (gate G1), using the right template per type (bug vs melhoria vs débito), and suggests the route (completa/curta). Use right after the `esteira` explores or a gm-triage, or whenever registering demand on the board.
 model: claude-opus-5-5
 argument-hint: [direção em uma frase | #issue da Triagem]
 ---
@@ -71,13 +71,13 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
 ## Two modes
 
 - **Promover** — the argument is an issue number (`#1090` / `1090`), typically one `gm-triage` left in 📥 Triagem. The demand already exists, typed and deduplicated: you are adding what G1 requires (estado atual com evidência, direção, critérios de aceite, rota) and moving it to 📋 Backlog. **Edit the issue body in place** — never open a second issue for the same demand.
-- **Criar** — the argument is a direction in one sentence, or the conversation carries it (usually right after a `gm-explore`). Full workflow below.
+- **Criar** — the argument is a direction in one sentence, or the conversation carries it (usually right after the `esteira` explored it). Full workflow below.
 
 Both end with the same product: a card that satisfies G1.
 
 ## Workflow
 
-1. **Gather.** Promover → `gh issue view <n> --repo <owner>/<repo> --json title,body,url,comments` and keep everything the triage recorded (reprodução, severidade, **origem/solicitante** — the release notice depends on it). Criar → from the argument and conversation; reuse gm-explore evidence from this session (never re-explore). Unverified "estado atual" claims: verify quickly (read-only) or mark "(a confirmar)".
+1. **Gather.** Promover → `gh issue view <n> --repo <owner>/<repo> --json title,body,url,comments` and keep everything the triage recorded (reprodução, severidade, **origem/solicitante** — the release notice depends on it). Criar → from the argument and conversation; reuse the exploration evidence from this session (never re-explore). Unverified "estado atual" claims: verify quickly (read-only) or mark "(a confirmar)".
 
 2. **Check duplicates** (Criar only — a triaged issue was already deduplicated). `gh search issues --owner <owner> "<keywords>" --state open --limit 10`. A similar card exists → show it (number, title, board status) and put the fork to the human in one `AskUserQuestion` call; header `Duplicata`, question and options in pt-BR:
 
@@ -174,7 +174,10 @@ Both end with the same product: a card that satisfies G1.
    ```
    Missing `project` scope → `! gh auth refresh -s project`.
 
-6. **Report** the issue URL + board placement. Offer exactly one follow-up, by route: rota completa → "Quer já detalhar pra implementação? (`/gm-spec #<issue>`)"; rota curta → "A rota curta pula a spec longa, mas o parágrafo ainda passa pelo gate: `/gm-spec #<issue>`"; hotfix → "`/gm-hotfix #<issue>`".
+6. **Report** the issue URL + board placement. The next move is the `esteira`, never a command for the human to type: rota completa → `PROXIMO: passo:especificar <issue>`; rota curta → the same step, which writes the short paragraph that still goes through the gate; hotfix (S1) → stop (`PARADA caso=a`), the S1 mode of `gm-release` is the human's.
+
+   **This closing prevails over item 1 of `## Convenções de saída` below** (Emenda F4b-3): the next step is named in the
+   dispatch protocol, `PROXIMO: passo:<id> <args>`, not `PROXIMO: /gm-<skill>`; a stop is `PARADA caso=<a-e>: <motivo>`.
 
 ## Convenções de saída
 
