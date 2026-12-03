@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut the release train from the team board (the team board declared in the workspace CLAUDE.md) — read the validated queue (🚂 Release, plus cards closed while in 🧪 Validação em Dev), reconcile it against what is actually merged in dev, classify the train as trivial or sensitive (migrations / data treatment), open the dev→main PR, tag with calver, publish dual release notes, run the BLOCKING post-deploy verification for sensitive cards, move the cards to ✅ Produção and produce the list of requesters to notify. Use on the weekly train day, or whenever promoting dev to production. With the argument `s1`, runs the S1 mode instead: the expedite rail for a genuine production emergency (hotfix from main, blocking verification, tag, back-merge into dev, post-mortem card).
+description: Cut the release train from the team board (the team board declared in the workspace CLAUDE.md) — read the validated queue (🚂 Release, plus cards closed while in 🧪 Validação em Dev), reconcile it against what is actually merged in dev, classify the train as trivial or sensitive (migrations / data treatment), open the dev→main PR, tag with calver (or the workspace's **Tag do release** scheme), publish dual release notes, run the BLOCKING post-deploy verification for sensitive cards, move the cards to ✅ Produção and produce the list of requesters to notify. Use on the weekly train day, or whenever promoting dev to production. With the argument `s1`, runs the S1 mode instead: the expedite rail for a genuine production emergency (hotfix from main, blocking verification, tag, back-merge into dev, post-mortem card).
 disable-model-invocation: true
 model: claude-opus-5-5
 argument-hint: [vazio para o trem de hoje | dry-run | s1 <#issue ou descrição do incidente>]
@@ -72,6 +72,11 @@ and every `description` — is written in pt-BR.**
 - `s1` argument → skip the train and go to `## Modo S1 — o trilho expedite`; nothing before it applies to that rail except these hard rules, the board reference and the policy.
 - `dry-run` argument → run every read-only step, print the whole plan (payload, notes, notification list), change nothing.
 - Answer in pt-BR.
+- **The tag scheme is declared, or it is calver out loud.** The items **Tag do release** and **Conferência do release** are read from `## Convenções da esteira` of the `CLAUDE.md` versioned in the released repo, at the cut sha; only when that file lacks them, from the workspace `CLAUDE.md`. See `## Declared tag scheme`.
+
+## Declared tag scheme
+
+- **The tag scheme is declared, or it is calver out loud.** The items **Tag do release** and **Conferência do release** are read from `## Convenções da esteira` of the `CLAUDE.md` **versioned in the released repo**, at the cut sha (`git show <sha>:CLAUDE.md`; in S1, at the hotfix head); only when that file lacks them, from the workspace `CLAUDE.md`: its path goes into the message to the human (never into the notes, which are public), its sha256 goes into the message only (the notes say just "Tag do release lida de fora do repo"); the item's value (only the text between backticks) goes into the notes only when it matches the accepted frame `v<versão do <path>>` with a relative path (no `..`, no leading `/`), and otherwise only into the message. Neither declares **Tag do release** → calver, and every approval says "calver (nenhum CLAUDE.md declara Tag do release)". **Conferência do release** is read **only** from the `CLAUDE.md` versioned in the repo (a command chosen outside the repo never runs); **Tag do release** declared there without **Conferência do release** → stop, saying the item is missing; **Tag do release** taken from the workspace → no check runs, and each approval says "sem conferência: item fora do repo". The frame `v<versão do <path>>` means the `version` field of `git show <sha>:<path>`, always at the sha of the phase, never from a checkout; the frame is semver when it has that form; any other placeholder stops the train, saying what was read. Declared → the built tag replaces `v<AAAA.MM.DD>` everywhere this skill writes it (cut branch, PR title, PR body heading `## Trem v…`, notes heading, tag, release title, options, the card's **Release** field, notifications); it must match `^v\d{1,3}\.\d+\.\d+$` when the frame is semver (a major of up to three digits, so a calver tag such as `v2026.11.24` never counts as semver); it must be **greater** than the highest semver tag on `origin` (tag names from `git ls-remote --tags --refs origin` with the `refs/tags/` prefix removed, then filtered by that regex, compared as versions); an existing or lower tag stops the train (never suffixed — the bump is a card's PR, never this skill's), except a tag that already points to the very sha being released, which is the resume of an interrupted Phase 6/S6 (the phase says how). **Conferência do release** is accepted only when it matches `^node [A-Za-z0-9_][A-Za-z0-9_./-]*\.m?js$`, with no `..` and the file present at the sha being checked (`git cat-file -e <sha>:<path>`, never on disk); anything else stops the train, saying what was read. It runs only where a phase below says so, never in `dry-run` (shown only), and always in a clean copy of that sha (`git archive <sha> | tar -x -C <temp dir>`) and from inside it (`cd <temp dir>`), never in a working checkout, and with a minimal environment (`env -i PATH="$PATH" HOME=<temp dir> node …`: without the environment variables of the person releasing; the file system and the network stay reachable — sandbox is pending — and the approval says so); each approval that follows it shows the exact command and the script's sha256, taken from `git show <sha>:<script>`. Each phase below says where its part applies.
 
 ## Board reference — vem do workspace, nunca deste arquivo
 
@@ -205,6 +210,8 @@ The train PR does **not** come from `dev`: `dev` keeps receiving merges while th
 ships has to be what was validated. Create `release/v<AAAA.MM.DD>` at the cut sha and open the PR from it;
 whatever enters `dev` after the cut waits for the next train.
 
+With **Tag do release** declared: build the tag from the cut sha; existing, not greater than the highest semver tag, or out of shape → stop before cutting, showing the built tag, the highest semver tag on origin and the sentence "a versão do <path> não subiu" (or "fora da forma"). The train branch, the PR title and the PR body heading use the built tag; the local worktree name of Phase 4b may stay calver. Run **Conferência do release** on the cut sha (exit ≠ 0 → stop with its output). The approval shows the two item lines exactly as read.
+
 ```
 git push origin <sha-do-corte>:refs/heads/release/v<AAAA.MM.DD>
 gh pr create --repo <owner>/<repo> --base main --head release/v<AAAA.MM.DD> --title "release v<AAAA.MM.DD>" --body-file <file>
@@ -272,6 +279,8 @@ a person. It runs after the train PR is open and before the merge.
    the revert does not remove its merge commit from the history — Phase 7 subtracts it the same way.
    When the new cut brings cards the approved body did not list, the train grew: the body goes back to
    the *artefato* approval of Phase 4 before the merge, never merged on the old approval.
+
+   With **Tag do release** declared: the recut rebuilds the tag from the new cut sha and reruns the check; a tag different from the branch and PR name stops the train and goes to the human.
 4. No human in the session → `PARADA` with the full list of `humano` items; the `comando` results are
    already on the PR.
 
@@ -342,11 +351,13 @@ Dual notes, both generated from the cards — one document, two audiences:
    the human by the *ação irreversível* set from `## Como perguntar e como aprovar`: header `Tag`,
    options in pt-BR, and the physical consequence written into each `description`.
 
+   With **Tag do release** declared: rebuild the tag from the main sha about to be tagged; different from the approved one → stop. Run the check again on that sha before the tag. A workspace CLAUDE.md read outside the repo is hashed again; a different hash stops. If the tag already exists on origin and points to that same sha — resolved by both forms, `git ls-remote --tags origin refs/tags/<tag>^{}` (annotated) and `refs/tags/<tag>` (lightweight), and only when one of them equals the sha — skip the tag and the push, say so, and go on to gh release create — unless the release already exists (gh release view <tag>), in which case skip its creation too and go on to Phase 7; pointing elsewhere → stop. The tag approval always carries the fixed line "proteção de tags v* não verificada por esta skill".
+
    > - **Publicar a release** — a tag `v<AAAA.MM.DD>` é empurrada para o GitHub e a release fica
    >   pública com estas notas. É ela que responde "o que subiu quando" daqui em diante, e quem
    >   pediu cada card vai ser avisado citando este nome. Apagar depois exige mexer em tag pública.
    > - **Revisar antes de publicar** — nada é empurrado; volto com o que você apontar (a lista de
-   >   cards, o texto para quem usa o produto, o calver do dia) e pergunto de novo.
+   >   cards, o texto para quem usa o produto, a tag) e pergunto de novo.
    > - **Cancelar** — nada é publicado. O código já está em produção sem nome: os cards ficam em
    >   🚂 Release, ninguém é avisado, e a próxima release herda este payload sem registro de que
    >   ele subiu hoje.
@@ -356,12 +367,13 @@ Dual notes, both generated from the cards — one document, two audiences:
 ```
 git checkout main && git pull
 git tag -l 'v*' | tail -5                      # tag do dia já existe? sufixe .1, .2
+git ls-remote --tags --refs origin | sed 's#.*refs/tags/##' | grep -E '^v[0-9]{1,3}\.[0-9]+\.[0-9]+$' | sort -V | tail -5   # Tag do release: as semver da origin; a tag já existe → pare
 git tag -a v<AAAA.MM.DD> -m "release v<AAAA.MM.DD>"
 git push origin v<AAAA.MM.DD>
 gh release create v<AAAA.MM.DD> --repo <owner>/<repo> --title "v<AAAA.MM.DD>" --notes-file <file>
 ```
 
-Use calver (`v<AAAA.MM.DD>`) from the real date — read it with `date +%Y.%m.%d`, never assume.
+Without **Tag do release** declared: calver (`v<AAAA.MM.DD>`) from the real date — read it with `date +%Y.%m.%d`, never assume. Declared: the tag built by ## Declared tag scheme.
 
 ## Phase 7 — Close the board
 
@@ -370,6 +382,8 @@ The cards to close are the ones the code says shipped, not the ones the message 
 the merge of Phase 5 — its `no_corte` is every card whose PRs are all in `origin/main`. Minus the cards
 reverted in Phase 4b, **subtracted by hand from the list kept there**: a revert does not remove the
 merge commit from the history, so `trem.mjs --main` still lists a reverted card in `no_corte`.
+
+With **Tag do release** declared: the Release field and the comment carry the tag approved in Phase 6, never v<AAAA.MM.DD>.
 
 For each of them:
 
@@ -402,6 +416,8 @@ board must not say it did. The goal of the phase is **0 cards of the train outsi
 their issues closed; re-run `trem.mjs cards --main` and confirm `fora` holds only the held cards.
 
 ## Phase 8 — Notify the requesters
+
+With **Tag do release** declared: the notice names the tag approved in Phase 6, never v<AAAA.MM.DD>.
 
 Read `## Origem` from each shipped card and produce the list — person, channel, and the sentence to send:
 
@@ -485,12 +501,16 @@ Say out loud that the base is `origin/main` and how far ahead `dev` is (`git log
 
 ### Phase S3 — Fix, minimally, with a test
 
+With **Tag do release** declared: the hotfix commit bumps the patch where the item says.
+
 - **Smallest diff that stops the incident.** No refactor, no cleanup. Anything extra is a card in Triagem.
 - **A test that reproduces the failure** and goes green with the fix. Impossible in the time available → say so and record why in the PR; that becomes a follow-up card, not a silent gap.
 - **A migration or data-repair script is a decision.** Name what it does (which table, how much data, rewrite or only add) and how it would be undone, then one `AskUserQuestion` call, header `Migration`, question and options in pt-BR: **Subir com a migration** (roda em produção no deploy, sobre dado vivo e sem ensaio; exige o rollback escrito de antemão, porque `git revert` devolve o código e não o dado) · **Separar a migration** (sobe só o código que estanca; a migration vira card próprio e passa pela esteira com ensaio) · **Parar e reavaliar** (nada sobe; é o caminho quando não dá para dizer o que a migration toca). Repair scripts are idempotent whichever path is chosen.
 - Run the workspace test gate (`CLAUDE.md`, *Portão de teste*) before presenting. Present a risk-ranked reading script, not a changelog. The commit goes to the human by the *ação irreversível* set: header `Commit`, with the physical consequence in each `description` (a branch `release/hotfix-<n>-<slug>` recebe o commit com o trailer `Card: #<n>`; local até o push da fase S4).
 
 ### Phase S4 — PR to `main`
+
+With **Tag do release** declared: build the tag from the hotfix head; existing, not greater than the highest semver tag, or out of shape → stop, with the same message as Phase 4. Run the check on that head before opening the PR to main.
 
 ```
 git push -u origin release/hotfix-<n>-<slug>
@@ -510,10 +530,13 @@ Body, first line literal, never `Closes`: `**Card:** #<n>`, then `## Incidente`,
 
 The notes go whole in the message (the technical line plus one sentence of "o que muda para você", for whoever felt the bug) through the *artefato* set; then the tag goes by the *ação irreversível* set, header `Tag`. The commands run **in the main checkout**, never in the hotfix worktree:
 
+With **Tag do release** declared: the built tag replaces v<AAAA.MM.DD> in the commands and in the card's Release field. Existence check again: existing and pointing to the merged sha (both forms, as in Phase 6) → skip the tag and the push and go on to gh release create, or skip that too when gh release view <tag> already finds it, and go on to the Release field; pointing elsewhere → stop.
+
 ```
 cd <checkout-principal>
 git checkout main && git pull
 git tag -l 'v*' | tail -5                       # calver do dia já existe? sufixe .1, .2
+git ls-remote --tags --refs origin | sed 's#.*refs/tags/##' | grep -E '^v[0-9]{1,3}\.[0-9]+\.[0-9]+$' | sort -V | tail -5   # Tag do release: as semver da origin; a tag já existe → pare
 git tag -a v<AAAA.MM.DD> -m "hotfix #<n>: <título>"
 git push origin v<AAAA.MM.DD>
 gh release create v<AAAA.MM.DD> --repo <owner>/<repo> --title "..." --notes-file <file>
@@ -531,6 +554,8 @@ git push -u origin chore/backmerge-hotfix-<n>
 gh pr create --repo <owner>/<repo> --base dev --title "chore: back-merge do hotfix #<n>" \
   --body "Traz para a dev o hotfix #<n> mergeado na main. Card: #<n>"
 ```
+
+With **Tag do release** declared: a conflict on the version lines keeps the higher version; run the check after resolving.
 
 Conflicts with work in flight on `dev` are the normal case. Name the conflicting files and whose work is on the other side, then one `AskUserQuestion` call, header `Conflito`: **Resolver agora, junto** · **Resolver eu e apresentar** · **Abrir a PR conflitante** (só cabe se quem escreveu o outro lado vai olhar hoje). Postponing is never the silent default. With the back-merge PR open, remove the hotfix worktree from outside it (`git worktree remove <workspace>/<repo>-<n>-<slug>`, then `git worktree prune`); a refusal means files are still in there: read it, never `--force`.
 
