@@ -23,6 +23,16 @@
 //   - teto de vagas: `--paralelo` > `painel.teto_sessoes` da config efetiva > a linha `Paralelo` do
 //     `CLAUDE.md` do workspace > 3. Orçamento: `--orcamento` > `painel.orcamento_por_frente.sessoes` > 40.
 //   - `ESTEIRA_PASSOS_DIR` troca a pasta dos passos (os testes usam uma temporária).
+//
+// Reta final da unidade (task 7, E4, R10), depois das ondas e antes de cada `entregar`:
+//   - QA: com `qa.superficie` na config efetiva do repo, o passo `qa` (F3) roda no head antes do painel;
+//     `PARADA caso=c` (ou qualquer PARADA) para a unidade;
+//   - painel `codigo`: sem rodada gravada para o head da worktree, `executarPainel` do `painel.mjs` roda no
+//     próprio processo, com `reservar` ligado às vagas e ao orçamento (cada papel ocupa vaga e conta uma
+//     sessão); a rodada vai no argumento do `entregar` (`rodada=<id>`). Head que andou → rodada nova;
+//   - `entregar` (e `entregar --merge` com a PR aberta) corrige os achados e só então abre ou mergeia a PR.
+//   - Resumo por etapa no card (R10): um comentário `<!-- gm:resumo card=<n> etapa=<e> chave=<k> -->` por
+//     etapa, conferido no card antes de escrever (nunca repetido na retomada); o resumo final vai na PR.
 import { spawn, spawnSync } from "node:child_process";
 import {
   closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync,
@@ -44,7 +54,11 @@ const PASSO_DA_ESTACAO = Object.freeze({
   implement: "implementar",
   ship: "entregar",
   "ship-merge": "entregar",
+  qa: "qa",
 });
+// Guardas da reta final (task 7): voltas de QA e de painel por unidade, além das de ship e merge.
+const VOLTAS_QA = 3;
+const VOLTAS_PAINEL = 4;
 const VAGA_ESPERA_MS = Number(process.env.GM_FRENTE_VAGA_ESPERA_MS) || 24 * 60 * 60_000;
 const VAGA_PASSO_MS = Number(process.env.GM_FRENTE_VAGA_PASSO_MS) || 250;
 const BATIMENTO_VIVO_MS = 90_000;
@@ -952,6 +966,7 @@ class Condutor {
     u.caso = null;
     log(`unidade #${u.card} concluída (PR #${pr.number} mergeada)`);
     this.salvar();
+    this.resumirFinal(u, pr);
   }
 
   buscarPr(u) {
@@ -1005,12 +1020,19 @@ class Condutor {
   // Estações, de cima para baixo a cada volta; a primeira que casa vale. Retomar é avaliar de novo.
   async avaliarUnidade(u) {
     const pasta = this.pastaDePlanning();
-    const guardas = { plan: 0, ship: 0, merge: 0 };
+    const guardas = { plan: 0, ship: 0, merge: 0, qa: 0, painel: 0 };
     const sessaoDe = (estacao, arg, extra = {}) =>
       this.sessao(u, { estacao, arg, cwd: u.worktree, branchTxt: u.branch, ...extra });
     for (;;) {
-      // Sessões de task são adotadas por task, dentro da onda; as demais, aqui.
-      const adotada = await this.adotar(u, (x) => x.estacao !== "implement");
+      // Sessões de task são adotadas por task, dentro da onda; as demais, aqui. A de QA, à parte: fechada sem
+      // PARADA, ela vale para o head em que foi aberta (`u.qaPendente`) e não roda de novo.
+      const qaAdotada = await this.adotar(u, (x) => x.estacao === "qa");
+      if (qaAdotada) {
+        if (qaAdotada.tipo === "PARADA" || qaAdotada.tipo === "erro") return this.parar(u, `qa: ${qaAdotada.motivo}`, qaAdotada.caso ?? null);
+        if (u.qaPendente) u.qa = { head: u.qaPendente, linha: qaAdotada.linha ?? null, em: agora() };
+        this.salvar();
+      }
+      const adotada = await this.adotar(u, (x) => x.estacao !== "implement" && x.estacao !== "qa");
       if (adotada && this.tratar(u, adotada)) return;
 
       // 1 e 2: a PR da branch
@@ -1018,10 +1040,13 @@ class Condutor {
       if (pr?.state === "MERGED") return this.concluir(u, pr);
       if (pr?.state === "OPEN") {
         if (++guardas.merge > 3) return this.parar(u, `a PR #${pr.number} não foi mergeada depois de 3 passadas do /gm-ship --merge`);
+        await this.resumirEntrega(u, pr);
         await this.esperarCi(u, pr);
+        const rodada = await this.prepararEntrega(u, pasta, guardas);
+        if (!rodada) return;
         u.estacao = "ship-merge";
         this.salvar();
-        const res = await sessaoDe("ship-merge", `${pasta} --card ${u.card} --merge`, { via: "ship" });
+        const res = await sessaoDe("ship-merge", `${pasta} --card ${u.card} --merge rodada=${rodada}`, { via: "ship" });
         if (this.tratar(u, res)) return;
         continue;
       }
@@ -1052,13 +1077,198 @@ class Condutor {
         continue;
       }
 
-      // 6: tudo ✅, sem PR
+      // 6: tudo ✅, sem PR → QA, painel `codigo` e `entregar`
+      this.resumir(u, "implement", "tasks", [`Tasks fechadas e juntadas na \`${u.branch}\`: ${tasks.map((t) => t.id).join(", ")}.`]);
       if (++guardas.ship > 1) return this.parar(u, "o /gm-ship fechou em PROXIMO mas não há PR aberta da branch");
+      const rodada = await this.prepararEntrega(u, pasta, guardas);
+      if (!rodada) return;
       u.estacao = "ship";
       this.salvar();
-      const res = await sessaoDe("ship", `${pasta} --card ${u.card}`, { via: "ship" });
+      const res = await sessaoDe("ship", `${pasta} --card ${u.card} rodada=${rodada}`, { via: "ship" });
       if (this.tratar(u, res)) return;
     }
+  }
+
+  // ─ reta final (task 7) ─────────────────────────────────────────────────────
+  // QA (se o repo tem) e painel `codigo` no head da worktree. Devolve a rodada do head, ou null quando a
+  // unidade parou (o motivo já foi gravado).
+  async prepararEntrega(u, pasta, guardas) {
+    const head = () => git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+    const config = await this.configDoRepo(u);
+    if (config.qa?.superficie) {
+      const h = head();
+      if (u.qa?.head !== h) {
+        if (++guardas.qa > VOLTAS_QA) return this.parar(u, `o passo qa não fechou o head em ${VOLTAS_QA} voltas`), null;
+        u.estacao = "qa";
+        u.qaPendente = h;
+        this.salvar();
+        const desde = u.sessoes.length;
+        const res = await this.sessao(u, { estacao: "qa", arg: `${pasta} --card ${u.card}`, cwd: u.worktree, branchTxt: u.branch });
+        if (res.tipo === "PARADA" || res.tipo === "erro") return this.parar(u, `qa: ${res.motivo}`, res.caso ?? null), null;
+        u.qa = { head: h, linha: res.linha ?? null, em: agora() };
+        this.salvar();
+        this.resumir(u, "qa", h.slice(0, 12), [`QA no head \`${h.slice(0, 12)}\`: ${res.linha || res.tipo}.`, ...this.decididas(u, desde)]);
+      }
+    }
+    const h = head();
+    // Rodada válida do head: todos os papéis `ok` (um `falhou` nunca vale como sem achados). Vale também a
+    // rodada que a retomada achou em disco (`reconciliarPareceres`).
+    const pronta = (u.rodadas || []).find((r) => r.etapa === "codigo" && r.head === h && Object.values(r.papeis || {}).length > 0 && Object.values(r.papeis).every((e) => e === "ok"));
+    if (pronta) return pronta.rodada;
+    if (!(config.painel?.por_etapa?.codigo || []).length) return `sem-painel-${h.slice(0, 12)}`;
+    if (++guardas.painel > VOLTAS_PAINEL) return this.parar(u, `o painel codigo não fechou uma rodada válida em ${VOLTAS_PAINEL} voltas`), null;
+    u.estacao = "painel";
+    this.salvar();
+    const r = await this.rodarPainel(u, h);
+    if (r.parada) return this.parar(u, r.parada.motivo, r.parada.caso ?? null), null;
+    (u.rodadas ||= []).push(r.registro);
+    this.salvar();
+    const s = r.saida;
+    const papeis = s.pareceres.map((p) => `${p.papel} ${p.estado}${p.estado === "ok" ? `, ${p.achados} achado(s)` : ` (${p.motivo})`}`);
+    const divergencias = s.divergencias.length
+      ? s.divergencias.map((d) => `\`${d.achado_id}\`: a favor ${d.papeis_a_favor.join(", ")}, contra ${d.papeis_contra.join(", ")}`)
+      : ["nenhuma"];
+    this.resumir(u, "painel", s.rodada, [
+      `Painel \`codigo\`, rodada \`${s.rodada}\`, head \`${h.slice(0, 12)}\`: ${papeis.join("; ")}.`,
+      `Divergências: ${divergencias.join("; ")}.`,
+    ]);
+    if (!s.ok) return this.prepararEntrega(u, pasta, guardas); // papel falhou: "falhou" nunca vale como sem achados
+    return s.rodada;
+  }
+
+  // Config efetiva do repo (`painel`, `qa`, `autores`), lida da worktree da unidade. Ilegível → padrões do
+  // painel (por_etapa do preset) sem QA, como em `prepararLimites`.
+  async configDoRepo(u) {
+    try {
+      const { lerConfig } = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "painel.mjs")).href);
+      return lerConfig({ cwd: u.worktree, card: { dono: this.card.owner, repo: this.card.repo } });
+    } catch (e) {
+      log(`#${u.card} config efetiva ilegível (${e.message}); painel com o preset, sem QA`);
+      return { painel: { por_etapa: { codigo: ["revisor", "arquiteto", "seguranca?"] } }, qa: { superficie: null }, autores: [] };
+    }
+  }
+
+  // O painel da F1, no próprio processo (E4): cada papel reserva uma unidade do orçamento (gravada antes do
+  // disparo) e uma vaga do semáforo global; estouro do orçamento → PARADA caso=d.
+  async rodarPainel(u, head) {
+    const painel = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "painel.mjs")).href);
+    let estouro = null;
+    const reservar = async (p) => {
+      const papel = typeof p === "string" ? p : p?.id ?? String(p);
+      const orc = reservarOrcamentoGravando(this.dir, this.est, `${u.card}-painel-${papel}`);
+      if (!orc.ok) {
+        estouro ||= orc.parada;
+        throw new Parada(orc.parada.motivo);
+      }
+      return this.vagas.reservar(`${u.card}-painel-${papel}`);
+    };
+    try {
+      const { saida } = await painel.executarPainel({
+        etapa: "codigo",
+        cardTexto: `${this.card.repoCompleto}#${u.card}`,
+        artefato: this.caminhoSpec(u),
+        range: `origin/${this.est.base}..HEAD`,
+        cwd: u.worktree,
+        env: process.env,
+        reservar,
+      });
+      log(`#${u.card} painel codigo: rodada ${saida.rodada} (${saida.ok ? "ok" : "com papel falho"})`);
+      const registro = {
+        rodada: saida.rodada, etapa: "codigo", head, atual: true, ok: saida.ok,
+        papeis: Object.fromEntries(saida.pareceres.map((p) => [p.papel, p.estado])),
+      };
+      return { saida, registro };
+    } catch (e) {
+      if (estouro) return { parada: estouro };
+      return { parada: { motivo: `painel codigo: ${e.message}`, caso: null } };
+    }
+  }
+
+  // Linhas finais das sessões abertas desde `desde` (o que a esteira decidiu sem o humano nesta etapa).
+  decididas(u, desde) {
+    const linhas = [];
+    for (const s of u.sessoes.slice(desde)) {
+      const r = s.fim ? this.julgar(s.id) : null;
+      if (r?.linha) linhas.push(`\`${s.id}\`: ${r.linha}`);
+    }
+    return linhas.length ? ["Decidido sem o humano:", ...linhas.map((l) => `- ${l}`)] : [];
+  }
+
+  // Um comentário por etapa no card da unidade (R10). A chave fica no estado e o marcador no comentário:
+  // antes de escrever, o card é relido, para que uma queda entre escrever e gravar não duplique.
+  resumir(u, etapa, chave, linhas, alvo = u.card) {
+    const id = `${etapa}:${chave}`;
+    u.resumos ||= [];
+    if (u.resumos.includes(id)) return;
+    const marcador = `<!-- gm:resumo card=${u.card} etapa=${etapa} chave=${chave} -->`;
+    let existentes = [];
+    try {
+      existentes = this.comentarios(alvo);
+    } catch (e) {
+      log(`#${u.card} resumo ${id}: não li os comentários de #${alvo} (${e.message}); não escrevo para não duplicar`);
+      return;
+    }
+    if (!existentes.some((c) => typeof c.body === "string" && c.body.includes(marcador))) {
+      const o = this.est.orcamento;
+      const corpo = [
+        marcador,
+        `**[esteira] #${u.card} — etapa ${etapa}**`,
+        "",
+        ...linhas,
+        "",
+        `Custo até aqui: ${o?.reservado ?? 0} de ${o?.teto ?? "?"} sessões do orçamento da frente.`,
+        "",
+      ].join("\n");
+      const arq = join(this.dir, `resumo-${u.card}-${etapa}-${String(chave).replace(/[^\w.-]/g, "_")}.md`);
+      writeFileSync(arq, corpo);
+      const r = gh("api", "-X", "POST", `repos/${this.card.repoCompleto}/issues/${alvo}/comments`, "-F", `body=@${arq}`);
+      if (r.status !== 0) {
+        log(`#${u.card} resumo ${id}: não consegui comentar em #${alvo} (${(r.stderr || "").trim().split("\n")[0]})`);
+        return;
+      }
+      log(`#${u.card} resumo ${id} em #${alvo}`);
+    }
+    u.resumos.push(id);
+    this.salvar();
+  }
+
+  // O que foi refutado na rodada, e por quê: o tratamento `gm:g4 rodada=<r>` da PR, só de autor permitido.
+  async refutados(u, prNumero, rodada) {
+    if (!rodada) return [];
+    try {
+      const { lerTratamento, autoresPermitidos } = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "lib", "tratamento.mjs")).href);
+      const config = await this.configDoRepo(u);
+      const { linhas } = lerTratamento({ comentarios: this.comentarios(prNumero), rodada, autores: autoresPermitidos(config.autores, this.card.owner) });
+      return [...linhas].filter(([, t]) => /^refutado\s*:/i.test(t)).map(([id, t]) => `- \`${id}\`: ${t}`);
+    } catch (e) {
+      log(`#${u.card} não li o tratamento da PR #${prNumero}: ${e.message}`);
+      return [];
+    }
+  }
+
+  // Etapa entregar: a PR abriu (uma vez por PR).
+  async resumirEntrega(u, pr) {
+    if ((u.resumos || []).includes(`entregar:pr-${pr.number}`)) return;
+    const ultima = (u.rodadas || []).filter((r) => r.etapa === "codigo").at(-1)?.rodada ?? null;
+    const ship = [...u.sessoes].reverse().find((s) => s.estacao === "ship" && s.fim);
+    const linha = ship ? this.julgar(ship.id).linha : null;
+    const refut = await this.refutados(u, pr.number, ultima);
+    this.resumir(u, "entregar", `pr-${pr.number}`, [
+      `PR #${pr.number} aberta${ultima ? ` depois da rodada \`${ultima}\`` : ""}.${linha ? ` \`${linha}\`` : ""}`,
+      refut.length ? "Refutado, e por quê:" : "Refutado: nada.",
+      ...refut,
+    ]);
+  }
+
+  // Resumo final, na PR (R10): etapas, rodadas, o que foi refutado e o custo total.
+  resumirFinal(u, pr) {
+    const rodadas = (u.rodadas || []).filter((r) => r.etapa === "codigo").map((r) => `\`${r.rodada}\``);
+    this.resumir(u, "final", `pr-${pr.number}`, [
+      `Unidade #${u.card} concluída com a PR #${pr.number} mergeada.`,
+      `Etapas resumidas no card: ${(u.resumos || []).map((x) => x.split(":")[0]).filter((x, i, a) => a.indexOf(x) === i).join(", ") || "nenhuma"}.`,
+      `Rodadas do painel \`codigo\`: ${rodadas.join(", ") || "nenhuma"}.`,
+      `Sessões desta unidade: ${u.sessoes.length}.`,
+    ], pr.number);
   }
 
   // Uma task numa worktree: adota a sessão que ficou de uma rodada anterior, não reabre task que a branch já
