@@ -1705,11 +1705,11 @@ class Condutor {
     };
   }
 
-  // Varre os anúncios `gm:achado` dos `cards` (números do repo da frente) e trata cada achado novo pela ordem de
-  // R3: despacha (`iniciar` de uma frente própria) ou registra o motivo. Síncrona de propósito (invariante: duas
+  // Varre os anúncios `gm:achado` dos `cards` (números do repo da frente) e, com `rede` (só no fim()), as issues
+  // novas do repo com a linha fixa de `## Origem` sem anúncio; trata cada achado novo pela ordem de R3: despacha (`iniciar` de uma frente própria) ou registra o motivo. Síncrona de propósito (invariante: duas
   // varreduras nunca se intercalam neste processo de uma thread só); `this.salvar()` antes de cada chamada externa
   // renova o batimento, e cada uma tem prazo de GH_VARREDURA_MS. Nada aqui para a unidade nem a frente (R6).
-  varrerAchados(cards) {
+  varrerAchados(cards, { rede = false } = {}) {
     try {
       const est = this.est;
       est.achados ||= {};
@@ -1739,6 +1739,41 @@ class Condutor {
             vistos.add(chave);
             anuncios.push({ chave, o });
           }
+        }
+      }
+
+      // 2. Rede de segurança (só no fim): issue aberta do repo da frente, criada depois do início, com a linha fixa
+      // de `## Origem` apontando um card desta varredura e sem anúncio do passo 1. Autor sem escrita → só log.
+      if (rede) {
+        let paginas = [];
+        try {
+          this.salvar();
+          const desde = new Date(est.inicio || 0).toISOString();
+          paginas = ghVJson("api", "--paginate", "--slurp", `repos/${R}/issues?state=open&since=${desde}&per_page=100`);
+        } catch (e) {
+          log(`achados: não li as issues do repo para a rede de segurança (${e.message}); fica para a próxima varredura`);
+        }
+        const issues = (Array.isArray(paginas) ? paginas : []).flat();
+        for (const i of issues) {
+          if (!i || typeof i !== "object" || i.pull_request || typeof i.body !== "string" || !Number.isInteger(i.number)) continue;
+          const criada = Date.parse(i.created_at);
+          if (!(criada >= Number(est.inicio || 0))) continue;
+          const m = ORIGEM_ACHADO.exec(i.body);
+          if (!m || m[1].toLowerCase() !== R.toLowerCase()) continue;
+          const o = cards.find((c) => Number(c) === Number(m[2]));
+          if (o === undefined) continue;
+          const chave = `${R}#${i.number}`;
+          if (vistos.has(chave)) continue;
+          if (!AUTORES_DE_ESCRITA.has(i.author_association)) {
+            log(`#${i.number} casa a linha de origem mas é de autor sem escrita; ignorado`);
+            continue;
+          }
+          // Sem os comentários do card de origem não há como conferir o registro (R5): fica para a próxima.
+          if (!validos.has(o)) continue;
+          vistos.add(chave);
+          const ja = est.achados[chave];
+          if (!ja || ja.resultado === "erro") log(`#${o}: anúncio ausente para #${i.number}; achado pelo ## Origem`);
+          anuncios.push({ chave, o });
         }
       }
 
@@ -1905,7 +1940,7 @@ class Condutor {
   fim() {
     const est = this.est;
     const todas = est.unidades.every((u) => FINAIS.has(u.resultado));
-    this.varrerAchados([...new Set([this.card.n, ...est.unidades.map((u) => u.card)])]);
+    this.varrerAchados([...new Set([this.card.n, ...est.unidades.map((u) => u.card)])], { rede: true });
     this.soltarTravas();
     if (todas) {
       est.terminal = true;

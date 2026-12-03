@@ -1757,6 +1757,48 @@ try {
     afirmar(a(363)?.resultado === "ja-conduzido" && !existsSync(join(mu.estadoDir(363), "frente.log")), "frente de outra origem: ja-conduzido, sem relançar");
     afirmar(doCondutor(mu, 363).length === 0, "ja-conduzido não comenta no card do achado");
   }
+
+  // Critério 6: contrato entre o exemplo do Step 5b do gm-triage e o que o condutor lê.
+  {
+    const { MARCA_ACHADO, ORIGEM_ACHADO } = await import(pathToFileURL(CONDUTOR).href);
+    const skill = readFileSync(join(raiz, "plugins", "gm", "skills", "triage", "SKILL.md"), "utf8");
+    const secao = /^## Step 5b\b[\s\S]*?(?=^## )/m.exec(skill)?.[0] ?? "";
+    const bloco = /^```[^\n]*\n([\s\S]*?)^```/m.exec(secao)?.[1] ?? "";
+    const linhas = bloco.split("\n").filter(Boolean);
+    afirmar(secao !== "" && linhas.length === 2, `o Step 5b do gm-triage traz o bloco de exemplo com as duas linhas (${linhas.length})`);
+    const marca = [...(linhas[0] || "").matchAll(MARCA_ACHADO)];
+    afirmar(marca.length === 1 && marca[0][0] === linhas[0] && `${marca[0][1]}/${marca[0][2]}#${marca[0][3]}` === "dono/repo#42", `o exemplo de marcador casa MARCA_ACHADO inteiro (${linhas[0]})`);
+    const origem = ORIGEM_ACHADO.exec(linhas[1] || "");
+    afirmar(origem !== null && origem.index === 0 && origem[1] === "dono/repo" && origem[2] === "7", `a linha de ## Origem do exemplo casa ORIGEM_ACHADO (${linhas[1]})`);
+  }
+
+  // Critério 6: rede de segurança pela linha de `## Origem` no fim(), sem anúncio.
+  {
+    const linha = `achado durante o passo implementar do card ${OWNER}/${REPO}#350 · 2026-12-03`;
+    const corpo = `## O que é\n\num achado.\n\n## Origem\n\n${linha}\n`;
+    const mu = mundoAchado({ issues: { "350": {}, "351": {}, "352": {}, "353": { autor: "CONTRIBUTOR" } } });
+    escreverJson(join(mu.falso, "github-lista.json"), {
+      issues: [
+        { number: 351, state: "open", author_association: "OWNER", created_at: "2999-01-01T00:00:00Z", body: corpo },
+        { number: 352, state: "open", author_association: "OWNER", created_at: "2000-01-01T00:00:00Z", body: corpo },
+        { number: 353, state: "open", author_association: "CONTRIBUTOR", created_at: "2999-01-01T00:00:00Z", body: corpo },
+        { number: 354, state: "open", author_association: "OWNER", created_at: "2999-01-01T00:00:00Z", body: corpo, pull_request: { url: "x" } },
+      ],
+    });
+    iniciarFrente(mu, 350);
+    const e = await esperarCondutor(mu, 350);
+    const e351 = await esperarCondutor(mu, 351);
+    const a = (n) => e.achados[`${OWNER}/${REPO}#${n}`];
+    const logo = readFileSync(join(mu.estadoDir(350), "frente.log"), "utf8");
+    afirmar(a(351)?.resultado === "despachada" && e351.origem === `${OWNER}/${REPO}#350` && e351.cadeia === 1, "rede: o #351 sem anúncio é achado no fim() e despachado");
+    afirmar(logo.includes("anúncio ausente para #351; achado pelo ## Origem"), "rede: o log diz anúncio ausente");
+    afirmar(doCondutor(mu, 350).some((c) => c.body.includes(`card=${OWNER}/${REPO}#351 resultado=despachada`)), "rede: o card de origem recebe o gm:achado-frente do #351");
+    afirmar(a(352) === undefined && !existsSync(join(mu.estadoDir(352), "estado.json")), "rede: issue criada antes do início da frente é ignorada");
+    afirmar(a(354) === undefined, "rede: PR não é achado");
+    afirmar(a(353) === undefined && mu.comentarios(353).length === 0 && !doCondutor(mu, 350).some((c) => c.body.includes("#353")), "rede: autor sem escrita não ganha comentário em lugar nenhum nem entra em achados");
+    afirmar(logo.includes("#353 casa a linha de origem mas é de autor sem escrita; ignorado"), "rede: o autor sem escrita fica só no log");
+    afirmar(!chamadasGh(mu).includes(`"repos/${OWNER}/${REPO}/issues/353"`), "rede: nenhuma chamada sobre o #353");
+  }
 } catch (e) {
   afirmar(false, `bloco do achado: ${e.message}`);
 } finally {
