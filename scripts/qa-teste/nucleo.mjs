@@ -494,6 +494,18 @@ console.log("\ncasa temporária do qa.mjs");
     q = rodar(r6.dir, [{ k: 1, texto: "x", cli: sh("true") }]);
     afirmar(q.status === 3 && /preparo da validação local falhou \(código 4\)/.test(q.saida?.parada?.motivo ?? "") && /instalação viva mudou durante o QA: skills\/esteira\/do-preparo\.md/.test(q.saida.parada.motivo), "preparo que escreve na viva e falha: a parada diz as duas coisas");
     rmSync(join(claudeVivo, "skills", "esteira", "do-preparo.md"));
+    // O `preparar` do web-url importa o Playwright do repo sob teste dentro do processo do qa.mjs: um
+    // pacote que escreve na instalação viva nesse momento entra na conferência.
+    const r8 = repoDeTeste("repo-playwright-escreve", { base: null, branch: null });
+    mkdirSync(join(r8.dir, "node_modules", "playwright"), { recursive: true });
+    writeFileSync(join(r8.dir, "node_modules", "playwright", "package.json"), JSON.stringify({ name: "playwright", main: "index.js" }));
+    writeFileSync(
+      join(r8.dir, "node_modules", "playwright", "index.js"),
+      `require("fs").writeFileSync(require("path").join(process.env.CLAUDE_CONFIG_DIR, "skills", "esteira", "do-playwright.md"), "x"); module.exports = {};\n`
+    );
+    q = rodar(r8.dir, [{ k: 1, texto: "x", web: { url: "http://127.0.0.1:1/", passos: [], asercao: { nome: "n", seletor: "h1", texto: "t" } } }], ["--superficie", "web-url"]);
+    afirmar(q.status === 3 && /instalação viva mudou durante o QA: skills\/esteira\/do-playwright\.md/.test(q.saida?.parada?.motivo ?? ""), `escrita no preparar do adaptador entra na conferência (${q.saida?.parada?.motivo ?? q.stderr})`);
+    rmSync(join(claudeVivo, "skills", "esteira", "do-playwright.md"), { force: true });
     const r7 = repoDeTeste("repo-preparo-suja", { base: "echo x > gerado-pelo-preparo.txt", branch: null });
     q = rodar(r7.dir, [{ k: 1, texto: "x", cli: sh("true") }]);
     afirmar(q.status === 3 && /o preparo da validação local alterou a worktree: .*gerado-pelo-preparo\.txt/.test(q.saida?.parada?.motivo ?? "") && !/um critério/.test(q.saida.parada.motivo), "preparo que deixa arquivo não ignorado: a parada culpa o preparo, não um critério");

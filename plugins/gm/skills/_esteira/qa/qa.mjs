@@ -252,10 +252,14 @@ try {
   parada(`adaptador ${superficie} indisponível: ${err.message}`);
 }
 const ctx = { repoDir, head, executor, hostsEnsaio: cfg.hosts_ensaio ?? [], env: ambiente };
+// A impressão da instalação viva vem ANTES do `preparar` do adaptador: o web-url e o electron importam o
+// Playwright do node_modules do repo sob teste dentro deste processo, e uma escrita nesse momento conta.
+const antes = impressaoViva();
 const prep = adaptador.preparar ? await adaptador.preparar(ctx) : { ok: true };
 if (!prep.ok) {
   await adaptador.encerrar?.();
-  parada(prep.motivo);
+  const viva = mudancaNaViva(antes);
+  parada(viva ? `${prep.motivo}. E ${viva}` : prep.motivo);
 }
 
 const resultados = [];
@@ -273,7 +277,6 @@ try {
       motivoDaParada = `a worktree não está no head ${head.slice(0, 12)}: ${foraDoHead}. Commite ou descarte e rode o qa de novo`;
       return;
     }
-    const antes = impressaoViva();
     if (preparo) {
       const r = spawnSync("sh", ["-c", preparo.comando], { cwd: repoDir, env: ambiente, encoding: "utf8", timeout: PREPARO_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
       if (r.error || r.status !== 0) {
