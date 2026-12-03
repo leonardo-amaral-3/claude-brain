@@ -1,3 +1,5 @@
+*Os caminhos abaixo são os do repo (monorepo): `plugins/gm/…`, `plugins/brain/…` e `packages/brain-mcp/…`. A instalação legada os copia para `~/.claude/skills` e `~/.claude/hooks`. Resumo em inglês: [gm-pipeline.md](gm-pipeline.md).*
+
 # A esteira
 
 Uma esteira que leva demanda de "chegou uma mensagem" até "está em produção". A ideia é simples:
@@ -61,7 +63,7 @@ Nem toda demanda merece a esteira inteira. O `gm-card` **sugere** a rota e a `es
 
 ### `esteira`
 
-É a skill que o humano aciona sem saber. Os passos dela são arquivos em `skills/esteira/passos/`, não
+É a skill que o humano aciona sem saber. Os passos dela são arquivos em `plugins/gm/skills/esteira/passos/`, não
 skills: o condutor cola o arquivo do passo numa sessão nova, depois do cabeçalho
 `[esteira passo=<id> card=<repo>#<n> fase=<k>]` e antes do argumento. Dois passos nunca dividem um
 contexto, nem numa frente pequena: quem escreve a spec e quem escreve o código são sessões diferentes,
@@ -90,7 +92,7 @@ adversarial, e publicada como comentário no card para que os passos seguintes a
 
 Spec sensível é a que toca uma das categorias sensíveis da política do workspace — no preset
 `gm-github`, **dado, deploy ou migration**; um pack pode acrescentar as do seu domínio —, e quem
-decide é a regra do `skills/_esteira/lib/sensivel.mjs`, não o julgamento livre da sessão: vale qualquer
+decide é a regra do `plugins/gm/skills/_esteira/lib/sensivel.mjs`, não o julgamento livre da sessão: vale qualquer
 condição — o autor disse sim, o Jev disse sim, o Jev disse não com confiança baixa, ou o Jev não
 respondeu. O Jev só acrescenta a exigência, nunca a dispensa; sem chave, ou sem o opt-in de envio, toda
 spec é sensível. O opt-in é um arquivo de config na instalação (`gm-spec-jev.json`, com
@@ -115,7 +117,7 @@ nota datada. A spec publicada nunca vira mentira histórica. Desvio que muda con
 
 Severidade, janelas de negócio, prazos externos, evidências, o fluxo crítico e as categorias
 sensíveis não moram nas skills: moram na **política do workspace**, que o resolvedor
-`hooks/config-efetiva.cjs` monta somando o padrão, o preset `gm-github` e o pack declarado para o
+`plugins/brain/hooks/config-efetiva.cjs` monta somando o padrão, o preset `gm-github` e o pack declarado para o
 workspace da sessão. As peças que usam algo disso (`gm-triage`, `gm-card`, `gm-release` e os passos
 `especificar` e `implementar`) carregam o bloco `## Política do workspace`: antes do primeiro passo que
 precisa dela, rodam `config-efetiva.cjs politica --cwd <diretório da sessão>` e usam, no lugar de cada
@@ -127,7 +129,7 @@ pack e as regras de mescla estão em [`pack.md`](pack.md).
 
 ## O condutor
 
-Uma frente é um card, ou cada fase promovida de um épico. Quem a anda é `skills/_esteira/condutor.mjs`:
+Uma frente é um card, ou cada fase promovida de um épico. Quem a anda é `plugins/gm/skills/_esteira/condutor.mjs`:
 um **processo à parte, como um CI**, que a skill `esteira` lança e acompanha. Subagente e workflow não
 servem: não rodam sessões headless com o protocolo. Por isso a sessão da `esteira` nunca espera CI nem
 agenda retorno; quem espera o CI e as sessões é o condutor.
@@ -189,7 +191,7 @@ nunca o repete. O resumo final vai na PR.
 
 ## O painel de papéis
 
-Um papel é um arquivo `skills/_papeis/<id>.md` com o mandato dele: o que olha, o que conta como
+Um papel é um arquivo `plugins/gm/skills/_papeis/<id>.md` com o mandato dele: o que olha, o que conta como
 bloqueante e a pergunta que sempre faz. Hoje são seis: `produto`, `arquiteto`, `seguranca`, `qa`,
 `dev-dominio` e `revisor`. O painel roda **por etapa** (spec, plano, código, qa) e **sob demanda**: tudo
 o que a esteira está prestes a propor e que cria infraestrutura, tira dado da máquina, mexe em acesso ou
@@ -221,7 +223,7 @@ formas, escrita no comentário `<!-- gm:g4 rodada=<rodada> -->`, uma linha por i
 4. **aceito**, só quando é `baixa`, com o motivo.
 
 Achado largado como “fora do escopo” sem card é defeito, e o portão recusa. Quem recusa é um script
-(`skills/_esteira/portao-pr.mjs`) chamado por um hook (`hooks/portao-pr.js`) em `gh pr create` e
+(`plugins/gm/skills/_esteira/portao-pr.mjs`) chamado por um hook (`plugins/gm/hooks/portao-pr.js`) em `gh pr create` e
 `gh pr merge`, e o `merge-dev.mjs` só aceita o G4 de **autor com escrita no repo**: comentário forjado
 de quem não está na lista de `autores` da política não conta. Em um repo com a `dev` protegida, o mesmo
 script pode ser o status check.
@@ -315,7 +317,7 @@ roda a prova.
 ## Como as skills perguntam
 
 Toda skill e passo com ponto de interação carrega, logo depois da prosa de missão, um bloco
-`## Como perguntar e como aprovar` — carimbado byte a byte, a partir de `skills/_comum/convencoes.md`.
+`## Como perguntar e como aprovar` — carimbado byte a byte, a partir de `plugins/gm/skills/_comum/convencoes.md`.
 Esta é a versão longa dele, para ler de fora da esteira; se as duas divergirem, a das skills é a que
 roda. Ele vale só nos momentos em que o humano **é** chamado: as paradas de `## As paradas` e o passo que
 o humano pediu para aprovar.
@@ -370,9 +372,9 @@ Toda skill e passo com ponto final carrega o mesmo bloco no fim, carimbado da me
 - **Despachado, não espera CI nem agenda retorno.** Quem espera o CI é o condutor.
 
 **Uma fonte, várias cópias.** Os três blocos (os dois acima e o `## Modo despachado`, abaixo) vivem em
-`skills/_comum/convencoes.md`; `node scripts/skills-comum.mjs` carimba as seções em toda skill e todo
+`plugins/gm/skills/_comum/convencoes.md`; `node scripts/skills-comum.mjs` carimba as seções em toda skill e todo
 passo que tem os cabeçalhos — todos ou nenhum —, e `--check` acusa cópia divergente: é a suíte do
-passo `entregar` para mudança em `skills/`. Carimbar, e não citar: medido em 2026-10-12, nenhuma das
+passo `entregar` para mudança em `plugins/*/skills/`. Carimbar, e não citar: medido em 2026-10-12, nenhuma das
 480 sessões da esteira do mantenedor leu o doc que o bloco citava, e `@arquivo` dentro de um
 `SKILL.md` só expande com caminho absoluto ou relativo ao `cwd`, calando quando não acha. Regra que a
 sessão precisa seguir fica no texto da skill; a fonte única garante que ela seja escrita uma vez.
@@ -414,7 +416,7 @@ escreve uma linha JSON com cinco campos:
 
 - `estado`: `classificada`, `sem-classificacao` ou `desligado`;
 - `categoria`: o id de uma das linhas **para** da tabela do `## Modo despachado` de
-  `skills/_comum/convencoes.md`, ou `gate-aberto`, ou `outro`;
+  `plugins/gm/skills/_comum/convencoes.md`, ou `gate-aberto`, ou `outro`;
 - `probabilidade`;
 - `escala`;
 - `porque`.
@@ -482,9 +484,9 @@ O que o `install` e o `sync` levam para `~/.claude` é o que o `manifesto.json` 
 - **O `sync` nunca remove o que não está em `antigas`.** A instalação não distingue uma skill que saiu
   do repo de uma skill de terceiro que o usuário instalou à mão, e a lista é o que separa as duas.
 - Nunca entram na sincronia, porque são de cada máquina: `brain.config.json`,
-  `~/.claude/brain-workspaces.json` e `brain-mcp/data/`.
+  `~/.claude/brain-workspaces.json` e `packages/brain-mcp/data/`.
 
-Mudou `brain-mcp/src/`? Depois do `push` é preciso `npm run build` **na instalação**: é o `dist/` que
+Mudou `packages/brain-mcp/src/`? Depois do `push` é preciso `npm run build` **na instalação**: é o `dist/` que
 roda. O teste do `sync` (`scripts/sync-teste.mjs`) roda numa cópia do repo, com `HOME` e
 `CLAUDE_CONFIG_DIR` temporários e uma instalação antiga falsa, e confere que nada é escrito no
 `~/.claude` real. Os `.ps1` seguem o mesmo contrato dos `.sh` e, sem `pwsh` na máquina, são conferidos
@@ -492,7 +494,7 @@ por leitura.
 
 ## O hook de contexto
 
-O `hooks/brain-contexto.js` injeta contexto do cérebro quando o prompt traz um alvo. Além do `/gm-*`
+O `plugins/brain/hooks/brain-contexto.js` injeta contexto do cérebro quando o prompt traz um alvo. Além do `/gm-*`
 com alvo, ele entende o marcador do condutor, `[esteira passo=<id> card=<repo>#<n> fase=<k>]`: resolve
 a entidade `card:<repo>#<n>` direto, sem busca aberta sobre o texto do passo (que é longo e genérico).
 Sem entidade, não injeta nada.

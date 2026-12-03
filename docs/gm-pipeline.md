@@ -1,0 +1,77 @@
+# The `gm` pipeline
+
+The plugin `gm` (skills `esteira`, `triage`, `card`, `release`) turns a request into a pull request on
+`dev` without you typing a command per step. You pass context (a request, a summary, a pasted
+conversation) and Claude drives the pipeline through the skill `esteira`, one station per session, with
+the GitHub project board as the source of truth. The full reference is
+[esteira-gm.md](esteira-gm.md), in Portuguese.
+
+## The route
+
+```
+request ─▶ triage / card ─▶ specify ─▶ plan ─▶ implement ─▶ qa ─▶ deliver ─▶ (release)
+```
+
+| Station | What it produces | Who reviews it |
+|---|---|---|
+| `triage`, `card` | a typed, deduplicated card with acceptance criteria | you, at gate G1 |
+| `especificar` | one spec, premises measured against the code | independent AI reviewer; the panel, if the spec is sensitive |
+| `planejar` | tasks in waves, disjoint `Toca:` file lists, explicit `Depende de:` | panel `plano` |
+| `implementar` | the code, one commit per green task, in a worktree of its own | tests |
+| `qa` | each acceptance criterion exercised as a user, with evidence | the QA itself |
+| `entregar` | findings handled, gate passed, PR to `dev`, merge | panel `codigo` |
+| `release` | the train: queue, G5, PR to `main`, tag, notes | **you** (the only one you trigger) |
+
+Routes: **Complete** (the default), **Short** for small changes, **Hotfix** for a real S1 in production
+(it stops and hands over to you).
+
+## The panel
+
+A panel is a set of reviewer roles, each a file in `plugins/gm/skills/_papeis/` with a mandate: what it
+looks at, what counts as a blocking finding and the question it always asks. Today: `produto`,
+`arquiteto`, `seguranca`, `qa`, `dev-dominio`, `revisor`. The panel runs per stage (spec, plan, code,
+QA) and on demand. Each run is an immutable **round** with an id, stored as JSON with the executor,
+model, the reviewed head and the findings.
+
+## The findings gate
+
+No PR opens or merges with an untreated finding. Each finding ends in one of four ways: fixed, refuted
+with evidence (`file:line` or command output), turned into a card, or accepted by a human. A finding
+dropped as "out of scope" without a card is a defect, and the gate refuses it. The gate is a script
+(`plugins/gm/skills/_esteira/portao-pr.mjs`) called by a hook (`plugins/gm/hooks/portao-pr.js`) on
+`gh pr create` and `gh pr merge`.
+
+## QA
+
+The `qa` step exercises each acceptance criterion through an adapter (`web-url`, `electron` or `cli`,
+chosen by the repo's `qa.superficie`), and a criterion cannot be skipped without a proven human origin.
+Evidence is stored where the repo policy says: in the repo, or outside it with only hashes in the PR.
+
+## When it stops for you: cases a to e
+
+Every question that reaches you carries the marker `<!-- gm:parada caso=<a-e> -->`. There are five cases,
+and the list does not grow for convenience:
+
+| Case | When |
+|---|---|
+| **a** | a release or hotfix: production is yours |
+| **b** | a product choice that the card, spec, request and recorded decisions do not answer, or a deviation from the spec |
+| **c** | a test or QA that cannot run or is red, a broken environment, a `CLAUDE.md` that does not declare what the step needs, a merge waiting for you |
+| **d** | the budget of a front (sessions, and USD when a paid API is used) ran out |
+| **e** | an irreversible action: deleting, credentials, cloud cost, private data leaving the machine, a permission change |
+
+A session driven by the conductor ends with its last line: `PROXIMO: passo:<id> <args>`,
+`PARADA caso=<a-e>: <reason>` or `FIM: <summary>`.
+
+## Policy comes from config, not from the skills
+
+Severity levels, evidence, business windows and the categories that make a spec "sensitive" are read
+from the effective config: the default preset (`gm-github`), then your [pack](pack.md), then the
+workspace. Board ids come from the `## Board` section of the workspace `CLAUDE.md`. The skills hold no
+ids and no domain text.
+
+## Plugin or installer
+
+`plugins/gm` carries the skills as `/gm:esteira`, `/gm:triage`, `/gm:card` and `/gm:release`; the legacy
+installer puts them in `~/.claude/skills` as `esteira`, `gm-triage`, `gm-card` and `gm-release`. Use one,
+not both (`brain doctor` warns when it finds both).

@@ -5,7 +5,7 @@ Servidor MCP local (stdio) que indexa o contexto de um produto e o expõe ao Cla
 **relaciona** (grafo card ↔ PR ↔ spec ↔ arquivo ↔ commit) e **lembra** (decisões gravadas na
 hora, não só no fim da sessão).
 
-Este documento é o mergulho técnico. Para instalar, veja o [README da raiz](../README.md).
+Este documento é o mergulho técnico. Para instalar, veja o [README da raiz](../../README.md) (em inglês; [em português](../../README.pt-BR.md)). O pacote npm se chama `brain-for-work` e traz o comando `brain` (`brain mcp`, `brain index`, `brain doctor`, `brain install-mcp`).
 
 ## O que indexa
 
@@ -126,7 +126,7 @@ Nada muda em disco: o `.md` do cofre, a tabela `decisoes` e o comentário `gm:de
 já registradas ela acerta, quantas marcas não correspondem a substituição e a latência que soma ao
 `lembrar`). Só envia com a flag do Jev ligada **e** `--enviar`; sem um dos dois, diz o que mandaria e
 sai com código `2`. Uma rodada com o padrão manda o `fato` de até 80 decisões novas e de até 400
-vizinhas, então ela depende da chave do Jev e da autorização de Leonardo para mandar trechos do cofre.
+vizinhas, então ela depende da chave do Jev e da autorização do mantenedor para mandar trechos do cofre.
 
 ## Frescor do índice
 
@@ -263,7 +263,7 @@ fonte; a resposta traz a linha final
 
 - **Ligar**: `roteador` em `BRAIN_JEV`, no ambiente do processo `claude` (ou no `env` do servidor `brain`
   em `~/.claude.json`), mais `TYPESAFE_API_KEY`. Os dois ficam no parágrafo do Jev acima; o contrato do
-  cliente está em `planning/42-filtro-jev/spec.md`. Tirar `roteador` da lista e reabrir a sessão desliga.
+  cliente está em a spec do card #42 (fora do repo). Tirar `roteador` da lista e reabrir a sessão desliga.
 - **O que vai ao Jev**: a query sem os espaços das pontas e cortada em 500 code points (um emoji fora
   do BMP conta como um, e o corte nunca parte um par surrogate), a instrução fixa e a lista de fontes
   com as descrições. Nunca trecho do corpus.
@@ -326,7 +326,7 @@ busca semântica continua valendo. É o modo que o `eval --base` usa contra o sn
 ### Jev (opcional, desligado)
 
 O hook `brain-contexto.js` e outros consumidores podem consultar o Jev (TypeSafe AI) por um cliente único,
-`hooks/jev.js`. **Vem desligado**: sem a variável abaixo o hook injeta exatamente como antes, e nada sai
+`plugins/brain/hooks/jev.js`. **Vem desligado**: sem a variável abaixo o hook injeta exatamente como antes, e nada sai
 da máquina sem o uso em `BRAIN_JEV` e `TYPESAFE_API_KEY`.
 
 - `BRAIN_JEV`: lista, separada por vírgula, dos usos ligados. Usos: `contexto`, `triagem`, `spec`, `parada`, `roteador`, `lembrar`. Sem curinga.
@@ -337,12 +337,12 @@ da máquina sem o uso em `BRAIN_JEV` e `TYPESAFE_API_KEY`.
   PowerShell), e com o uso em `BRAIN_JEV` e a chave definidos o cliente real rodaria.
 - `BRAIN_JEV_LIMIAR_CONTEXTO`: limiar de P(sim) do filtro do hook, entre 0 e 1 (padrão 0,5).
 
-O contrato do cliente está em `planning/42-filtro-jev/spec.md`, § *Contrato do cliente do Jev (estável)*.
+O contrato do cliente está em a spec do card #42 (fora do repo), § *Contrato do cliente do Jev (estável)*.
 
 ## Registro no Claude Code
 
 ```sh
-claude mcp add --scope user brain -- node <caminho>/brain-mcp/dist/index.js
+claude mcp add --scope user brain -- node <caminho>/packages/brain-mcp/dist/index.js
 ```
 
 Depois de mudar o código: `npm run build` (o servidor novo sobe na próxima sessão). Depois de mudar

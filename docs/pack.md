@@ -1,72 +1,75 @@
-# Pack de domínio
+*Português: [pack.pt-BR.md](pack.pt-BR.md)*
 
-O núcleo do Brain não sabe nada do seu negócio. Um **pack** é uma pasta com um `pack.json`, só de
-dados, que ensina ao núcleo o vocabulário e a política do seu domínio: sinônimos de busca, exemplos
-das descrições das tools, e a política que as skills `gm-*` usam (severidade, evidências, janelas de
-negócio, categorias sensíveis). Pack não carrega código nem permissão.
+# Domain pack
 
-O pack de exemplo, de uma loja fictícia, está em `packs/exemplo-comercio/pack.json`.
+The Brain core knows nothing about your business. A **pack** is a folder with a `pack.json`, data
+only, that teaches the core your domain's vocabulary and policy: search synonyms, examples for the
+tool descriptions, and the policy the `gm` pipeline uses (severity, evidence, business windows,
+sensitive categories). A pack carries no code and no permission.
 
-## Formato (`schemaVersion` 1)
+A pack for a fictional shop is in `packs/exemplo-comercio/pack.json`.
 
-Chaves obrigatórias: `schemaVersion` (inteiro `1`), `id` (`^[a-z0-9][a-z0-9-]{1,40}$`) e `version`
-(`^\d+\.\d+\.\d+$`). As demais são opcionais, e **chave desconhecida é erro**:
+## Format (`schemaVersion` 1)
 
-| Chave | O que é |
+Required keys: `schemaVersion` (integer `1`), `id` (`^[a-z0-9][a-z0-9-]{1,40}$`) and `version`
+(`^\d+\.\d+\.\d+$`). The others are optional, and **an unknown key is an error**:
+
+| Key | What it is |
 |---|---|
-| `nome`, `produto` | texto livre; `produto` entra nas descrições das tools |
-| `glossario` | lista de `{termo, definicao}` |
-| `sinonimos` | `{palavra: [sinônimos]}`, usado só na passada OR da busca |
-| `exemplos` | `buscaPalavraChave`, `buscaPergunta`, `repos` (lista), `card`, `arquivo` |
-| `politica` | veja abaixo |
+| `nome`, `produto` | free text; `produto` goes into the tool descriptions |
+| `glossario` | list of `{termo, definicao}` |
+| `sinonimos` | `{word: [synonyms]}`, used only in the OR pass of the search |
+| `exemplos` | `buscaPalavraChave`, `buscaPergunta`, `repos` (list), `card`, `arquivo` |
+| `politica` | see below |
 
-`politica`: `fluxoCritico` (com artigo: "a venda"), `evidencias` (lista), `severidade` (`S1`, `S2`,
-`S3`; cada nível aceita `resumo`, `complemento` e, só em `S1`, `criterios`), `janelas`
-(`{id, texto}`), `prazosExternos` (lista), `categoriasSensiveis` (`{id, rotulo, pergunta}`) e
-`ordemCategorias`. Ids de janela e de categoria casam `^[a-z][a-z0-9-]{1,30}$` e não se repetem.
-Toda string é não vazia.
+`politica`: `fluxoCritico` (with article: "the sale"), `evidencias` (list), `severidade` (`S1`, `S2`,
+`S3`; each level takes `resumo`, `complemento` and, in `S1` only, `criterios`), `janelas`
+(`{id, texto}`), `prazosExternos` (list), `categoriasSensiveis` (`{id, rotulo, pergunta}`) and
+`ordemCategorias`. Window and category ids match `^[a-z][a-z0-9-]{1,30}$` and are unique. Every
+string is non-empty.
 
-## Regras de mescla
+## Merge rules
 
-As camadas, da menos para a mais específica: padrão do produto, preset, pack, workspace.
+Layers, from least to most specific: product default, preset, pack, workspace.
 
-- `produto` e `exemplos`: a última camada que define vence (`exemplos`, campo a campo).
-- `sinonimos`: união por chave, normalizada (sem acento, minúsculo).
-- `politica.severidade`: nível a nível e campo a campo. `janelas`: união por `id`.
-- `politica.categoriasSensiveis`: união por `id`, preset primeiro. **Um pack não redefine o id de uma
-  categoria do preset** (erro: `categoria "<id>" já é do preset`).
-- `ordemCategorias`, se presente, é uma permutação exata dos ids efetivos (preset mais pack).
-- Chave `escrita`, `permissoes` ou qualquer outra fora da tabela → erro
-  (`chave não permitida em pack: <chave>`). `escrita` e `dados` só vêm do `brain.config.json`.
-- Política de pack exige preset; `"preset": null` desliga os dois.
+- `produto` and `exemplos`: the last layer that defines it wins (`exemplos`, field by field).
+- `sinonimos`: union by key, normalized (no accents, lowercase).
+- `politica.severidade`: level by level and field by field. `janelas`: union by `id`.
+- `politica.categoriasSensiveis`: union by `id`, preset first. **A pack cannot redefine the id of a
+  preset category** (error: `categoria "<id>" já é do preset`).
+- `ordemCategorias`, if present, is an exact permutation of the effective ids (preset plus pack).
+- A `escrita`, `permissoes` or any other key outside the table is an error
+  (`chave não permitida em pack: <key>`). `escrita` and `dados` come only from `brain.config.json`.
+- Pack policy needs a preset; `"preset": null` turns both off.
 
 ## CLI
 
 ```
-node hooks/config-efetiva.cjs validar-pack <pasta-ou-arquivo> [--preset <id>]
-node hooks/config-efetiva.cjs politica [--cwd <dir>]
-node hooks/config-efetiva.cjs mostrar [--cwd <dir>] [--mcp <brain.config.json>] [--json]
+node plugins/brain/hooks/config-efetiva.cjs validar-pack <folder-or-file> [--preset <id>]
+node plugins/brain/hooks/config-efetiva.cjs politica [--cwd <dir>]
+node plugins/brain/hooks/config-efetiva.cjs mostrar [--cwd <dir>] [--mcp <brain.config.json>] [--json]
 ```
 
-`validar-pack` roda o esquema e as regras de mescla contra o preset (padrão `gm-github`): código `0`
-se válido, `1` com um erro por linha. `politica` imprime a política efetiva do workspace do `--cwd`.
+`validar-pack` runs the schema and the merge rules against the preset (default `gm-github`): exit `0`
+if valid, `1` with one error per line. `politica` prints the effective policy of the workspace of
+`--cwd`.
 
-## Declarar um pack
+## Declaring a pack
 
-1. Copie `packs/exemplo-comercio/` para uma pasta sua e ajuste o `pack.json`.
-2. `node hooks/config-efetiva.cjs validar-pack <sua-pasta>` até sair `0`.
-3. Aponte o pack em **dois** lugares, que são lidos por processos diferentes:
-   - `brain.config.json` (o MCP): `"pack": "packs/exemplo-comercio"`
-   - `brain-workspaces.json` (hooks e skills), na entrada do workspace:
+1. Copy `packs/exemplo-comercio/` to a folder of your own and edit the `pack.json`.
+2. Run `node plugins/brain/hooks/config-efetiva.cjs validar-pack <your-folder>` until it exits `0`.
+3. Point at the pack in **two** places, read by different processes:
+   - `brain.config.json` (the MCP server): `"pack": "packs/exemplo-comercio"`
+   - `brain-workspaces.json` (hooks and skills), in the workspace entry:
      `"pack": "packs/exemplo-comercio"`
 
-   O valor aceita a pasta ou o arquivo, com `${VAR}` (`HOME`, `CLAUDE_HOME`, `BRAIN_ROOT`).
-4. `node hooks/config-efetiva.cjs mostrar --mcp <brain.config.json> --cwd <workspace>` confere o
-   resultado.
+   The value accepts a folder or a file, with `${VAR}` (`HOME`, `CLAUDE_HOME`, `BRAIN_ROOT`).
+4. `node plugins/brain/hooks/config-efetiva.cjs mostrar --mcp <brain.config.json> --cwd <workspace>`
+   shows the result.
 
-Atenção: um processo MCP atende **todos** os workspaces da config dele, então o pack do MCP vale
-para todos eles; já as skills leem o pack do workspace do diretório de trabalho. Quando os dois
-divergem, o `mostrar --mcp` imprime `aviso: pack do MCP (<a>) difere do pack do workspace <nome> (<b>)`.
+Note: one MCP process serves **all** the workspaces of its config, so the MCP's pack applies to all of
+them; the skills read the pack of the workspace of the working directory. When they differ,
+`mostrar --mcp` prints `aviso: pack do MCP (<a>) difere do pack do workspace <name> (<b>)`.
 
-Os arquivos de exemplo (`brain.config.example.json` e `templates/brain-workspaces.example.json`) não
-trazem `pack` de propósito: um caminho que não existe derrubaria uma instalação nova, que os copia.
+The example files (`brain.config.example.json` and `templates/brain-workspaces.example.json`) carry
+no `pack` on purpose: a path that does not exist would break a fresh install that copies them.
