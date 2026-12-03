@@ -102,7 +102,7 @@ one. Otherwise it runs after the gate is green, over the whole range of the bran
 code: the panel runs each role in its own executor.
 
 1. Write the range file if needed and run, from the worktree:
-   `node <skills>/_esteira/painel.mjs codigo --card <repo>#<n> --artefato <spec.md> --range origin/<base>..HEAD`
+   `node "<skills>/_esteira/painel.mjs" codigo --card <repo>#<n> --artefato <spec.md> --range origin/<base>..HEAD`
    (`--artefato` is the spec, or the `gm:spec-ref` text saved to a scratch file for an epic phase). Exit `0` = every
    opinion `ok`; `1` = some role `falhou` — a `falhou` is never "no findings": run the round again, and a second
    failure is `PARADA caso=c: painel falhou — <papel>`; `2` = usage or environment, fix it.
@@ -166,7 +166,7 @@ about what a user sees), the criteria are run as a user by the `qa` step, **not 
 
 With the tests green, every finding handled and the QA settled, run from the worktree:
 
-`node <skills>/_esteira/portao-pr.mjs --local --repo <owner>/<repo> --base <dev> --spec planning/<pasta>/spec.md --tratamento <arquivo> --card <n>`
+`node "<skills>/_esteira/portao-pr.mjs" --local --repo <owner>/<repo> --base <dev> --spec planning/<pasta>/spec.md --tratamento <arquivo> --card <n>`
 
 Exit `0` → the verdict, tied to the head, is recorded in `<git-common-dir>/esteira/vereditos/<head>.json`. Exit `1` →
 a refusal with the reason in `falhas`: handle what it names (a finding without handling, a stale opinion, a
@@ -226,7 +226,7 @@ If one fell: **do not open the PR.** A PR against a spec known to be wrong is bo
    title.
 4. `gh pr create --repo <owner>/<repo> --base <base> --title "..." --body-file <file>`.
 5. Post the handling file as the `<!-- gm:g4 rodada=<rodada> -->` comment of the PR (create-or-update).
-6. **Publish the opinions:** `node <skills>/_esteira/portao-pr.mjs --publicar --repo <owner>/<repo> --pr <n> --base <dev> --card <n>`.
+6. **Publish the opinions:** `node "<skills>/_esteira/portao-pr.mjs" --publicar --repo <owner>/<repo> --pr <n> --base <dev> --card <n>`.
    It requires the green local verdict of the PR head and posts the stored opinions as `gm:parecer` comments
    (idempotent). Exit `1` → handle what `falhas` names. This is the only write of the script.
 
@@ -272,14 +272,16 @@ F2 gate that `merge-dev.mjs` now applies; the source is rewritten in F4c): with 
 1. `--ci` is `sim` when the workspace `CLAUDE.md` declares a CI (*Typecheck do CI* with a command, or *Portão de
    teste* = `CI`), `nao` otherwise.
 2. Run, from the PR's worktree:
-   `node <skills>/_esteira/lib/merge-dev.mjs --repo <owner>/<repo> --pr <n> --spec planning/<pasta>/spec.md --base <dev> --ci <sim|nao>`
+   `node "<skills>/_esteira/lib/merge-dev.mjs" --repo <owner>/<repo> --pr <n> --spec planning/<pasta>/spec.md --base <dev> --ci <sim|nao>`
    Code `2` → stop with its message. Any other non-zero code, or no JSON line on stdout (a crash, `MODULE_NOT_FOUND`) →
    `PARADA caso=c: merge-dev.mjs falhou — <stderr>`; never improvise around it and never merge without its `merge`.
    Otherwise (code `0`) act on `acao`:
    - `atualizar` → `git merge origin/<base>` in the worktree (a conflict stops here, naming the files), the local gate
-     again, `git push`, then the `gm:g4 rodada=` comment updated with `Portão local: verde em <novo head>` and the local
-     verdict again (a join without conflict needs no new panel round; a conflict resolved by hand does, as in
-     `## PR já aberta` step 4), then `merge-dev.mjs` again. At most **two** updates; after that,
+     again, `git push`, then **always** a new panel round, as in `## PR já aberta` step 4 (the push of the join is a push to
+     an open PR): `--range <head_revisado of the previous round>..HEAD`, its findings handled, its
+     `gm:g4 rodada=<nova>` comment with `Portão local: verde em <novo head>`, the local verdict again. The gate only
+     accepts a round whose `head_revisado` is the head or an ancestor with an empty diff since
+     (`escolherRodada`), and a join brings the `dev` diff, so the old round never covers it. Then `merge-dev.mjs` again. At most **two** updates; after that,
      `PARADA caso=c: a PR não acompanha a dev depois de duas atualizações`.
    - `esperar-ci` → the session does not wait. Close with `PROXIMO: passo:entregar <pasta> --card <n> --merge`; the
      conductor waits for CI and dispatches again.

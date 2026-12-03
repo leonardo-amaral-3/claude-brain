@@ -6,7 +6,8 @@ is not a skill: it is a script for one session, and it does exactly **one** task
 blocks below, `<Base directory for this skill>` means `<skills>/esteira` (absolute; so `../../hooks/` is the `hooks/` beside `<skills>`);
 `<skills>` below is the **absolute, already expanded** path of the folder that holds `esteira/` (installed: the expansion of `$HOME/.claude/skills`, e.g. `/home/<user>/.claude/skills`; in a `claude-brain` checkout: `<repo>/skills` as an absolute path). Never write `~` inside the quoted commands (the shell does not expand it there), and never run a path relative to this file.
 
-The argument names the task file (relative to the repo root) and, when the dispatcher gives them, `--card <n>` and
+The argument names the task file (relative to the repo root), either alone or as `<pasta> --task <task file>`;
+`<pasta>` without `--task` leaves the choice to step 3 of `## Entrada`. The dispatcher may add `--card <n>` and
 `--branch <b>`. No human is in the session: the dispatch hands the front over, so `## Modo despachado` decides the
 commit and the artifacts of the card, and stops only at the cases of R9 (`gm:parada`).
 
