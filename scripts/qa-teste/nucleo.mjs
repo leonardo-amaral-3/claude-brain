@@ -510,6 +510,16 @@ console.log("\ncasa temporária do qa.mjs");
       q = rodar(r5.dir, [{ k: 1, texto: "suja a worktree", cli: sh("echo x > feito-no-qa.txt") }]);
       afirmar(q.status === 3 && /alterou a worktree/.test(q.saida?.parada?.motivo ?? ""), "critério que suja a worktree: código 3");
       afirmar(!existsSync(reg5), "e nenhum registro do head");
+      rmSync(join(r5.dir, "feito-no-qa.txt"), { force: true });
+      // Evidência `repo`: a pasta planning/<pasta>/qa/ é do próprio QA, mesmo com nome acentuado (que o
+      // git status sem -z poria entre aspas).
+      const cfgRepo = join(tmp, "qa-repo.json");
+      writeFileSync(cfgRepo, JSON.stringify({ qa: { superficie: "cli", evidencia: "repo" } }));
+      mkdirSync(join(r5.dir, "planning", "5-x", "qa", "anterior"), { recursive: true });
+      writeFileSync(join(r5.dir, "planning", "5-x", "qa", "anterior", "evidência antiga.txt"), "x\n");
+      q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--config", cfgRepo, "--planning", "5-x"]);
+      afirmar(q.status === 0 && q.saida.registro, `evidência repo (com acento no nome) não conta como worktree suja (${q.saida?.parada?.motivo ?? q.stderr})`);
+      rmSync(join(r5.dir, "planning"), { recursive: true, force: true });
     }
 
     console.log("sinal no meio do QA");

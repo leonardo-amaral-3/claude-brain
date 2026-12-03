@@ -92,11 +92,22 @@ const foraDoHeadDe = (dir, head, ignorar = null) => {
   const h = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" });
   if (h.status !== 0) return "git rev-parse HEAD falhou";
   if (h.stdout.trim() !== head) return `o HEAD é ${h.stdout.trim().slice(0, 12)}`;
-  const st = spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: dir, encoding: "utf8" });
+  // `-z`: caminho com espaço ou acento sai cru (sem aspas), e a renomeação traz a origem na entrada seguinte.
+  const st = spawnSync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], { cwd: dir, encoding: "utf8" });
   if (st.status !== 0) return "git status falhou";
-  const linhas = st.stdout.split("\n").filter(Boolean).filter((l) => !(ignorar && l.slice(3).startsWith(ignorar)));
-  if (linhas.length === 0) return null;
-  return `alterações não commitadas (${linhas.slice(0, 5).map((l) => l.slice(3)).join(", ")}${linhas.length > 5 ? ` e mais ${linhas.length - 5}` : ""})`;
+  const entradas = st.stdout.split("\0");
+  const caminhos = [];
+  for (let i = 0; i < entradas.length; i++) {
+    const e = entradas[i];
+    if (!e) continue;
+    const xy = e.slice(0, 2);
+    const caminho = e.slice(3);
+    if (xy[0] === "R" || xy[0] === "C") i++; // a origem da renomeação, que não importa aqui
+    if (ignorar && caminho.startsWith(ignorar)) continue;
+    caminhos.push(caminho);
+  }
+  if (caminhos.length === 0) return null;
+  return `alterações não commitadas (${caminhos.slice(0, 5).join(", ")}${caminhos.length > 5 ? ` e mais ${caminhos.length - 5}` : ""})`;
 };
 const parada = (motivo) => {
   console.log(JSON.stringify({ versao: 1, parada: { caso: "c", motivo } }));
