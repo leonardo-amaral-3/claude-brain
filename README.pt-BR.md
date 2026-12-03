@@ -51,8 +51,17 @@ Prefere gerenciador de pacotes? O comando `brain` está no npm:
 
 ```bash
 npm i -g brain-for-work
-brain install-mcp && brain index --full --embed --grafo && brain doctor
+mkdir -p ~/.brain-for-work
+# config mínima: uma raiz, a pasta que você quer indexar (acrescente outras depois)
+echo '{"produto":"meu-produto","roots":[{"path":"'"$PWD"'","source":"docs","repo":null}]}' > ~/.brain-for-work/brain.config.json
+export BRAIN_CONFIG=~/.brain-for-work/brain.config.json BRAIN_DB=~/.brain-for-work/brain.db BRAIN_DATA=~/.brain-for-work/data
+brain index --full --embed --grafo
+claude mcp add --scope user brain -e BRAIN_CONFIG="$BRAIN_CONFIG" -e BRAIN_DB="$BRAIN_DB" -e BRAIN_DATA="$BRAIN_DATA" -- brain mcp
+brain doctor
 ```
+
+Config e índice ficam em `~/.brain-for-work`, fora da pasta do npm, então uma atualização não os
+apaga. Deixe os três `export` no perfil do shell para o `brain index` achá-los da próxima vez.
 
 E a esteira e os hooks vêm como plugins do Claude Code, do marketplace deste repo:
 

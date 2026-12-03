@@ -50,8 +50,17 @@ Prefer a package manager? The `brain` command is on npm:
 
 ```bash
 npm i -g brain-for-work
-brain install-mcp && brain index --full --embed --grafo && brain doctor
+mkdir -p ~/.brain-for-work
+# a minimal config: one root, the folder you want indexed (add more roots later)
+echo '{"produto":"my-product","roots":[{"path":"'"$PWD"'","source":"docs","repo":null}]}' > ~/.brain-for-work/brain.config.json
+export BRAIN_CONFIG=~/.brain-for-work/brain.config.json BRAIN_DB=~/.brain-for-work/brain.db BRAIN_DATA=~/.brain-for-work/data
+brain index --full --embed --grafo
+claude mcp add --scope user brain -e BRAIN_CONFIG="$BRAIN_CONFIG" -e BRAIN_DB="$BRAIN_DB" -e BRAIN_DATA="$BRAIN_DATA" -- brain mcp
+brain doctor
 ```
+
+Config and index live in `~/.brain-for-work`, outside the npm folder, so an upgrade keeps them. Keep
+the three `export`s in your shell profile so `brain index` finds them next time.
 
 And the pipeline and hooks come as Claude Code plugins, from the marketplace in this repo:
 
