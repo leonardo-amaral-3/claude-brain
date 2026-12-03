@@ -289,7 +289,7 @@ try {
     // O que mudou entre o fim do `preparar` do adaptador e a trava não para (D9: pode ser outra sessão), mas não
     // some: vai na saída, com os caminhos, para o relatório do passo dizer.
     const naEspera = diferencasDaImpressao(antesDoAdaptador, antes);
-    if (naEspera.mudou) vivaMudouNaEspera = naEspera.caminhos.map((c) => `${c.caminho} (mtime ${c.mtime ?? "?"})`);
+    if (naEspera.mudou) vivaMudouNaEspera = { total: naEspera.total, caminhos: naEspera.caminhos.map((c) => `${c.caminho} (mtime ${c.mtime ?? "?"})`) };
     // O registro é do head: a worktree precisa SER o head, antes e depois dos critérios. Alteração
     // não commitada (ou outro commit no HEAD) faria verde um conteúdo que a PR não leva.
     const foraDoHead = foraDoHeadDe(repoDir, head, pastaDaEvidenciaNoRepo);
@@ -391,6 +391,8 @@ try {
       criteriosSha256,
       resultados,
     });
+    // Informativo, sem efeito no veredito: o portão mostra como nota, e o aviso não depende de a sessão repassar.
+    if (vivaMudouNaEspera) novo.viva_mudou_na_espera = vivaMudouNaEspera;
     try {
       mkdirSync(dirname(caminho), { recursive: true });
       // Escrita atômica: um processo morto no meio não deixa um registro truncado.

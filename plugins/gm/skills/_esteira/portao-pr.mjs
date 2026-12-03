@@ -324,6 +324,10 @@ function qaLocal({ a, configLida, head, git, falhas, notas, condicoes, transicao
   }
   const c = criteriosDoPortao({ registro, extras: extras(), card: `${a.repo}#${a.card}` });
   notas.push(...c.notas);
+  const naEspera = registro.viva_mudou_na_espera;
+  if (naEspera?.total > 0) {
+    notas.push(`qa: a instalação viva mudou enquanto o QA esperava a trava (${naEspera.total} arquivo(s): ${(naEspera.caminhos ?? []).join(", ")}); a rodada não parou (D9), confira se foi outra sessão`);
+  }
   const r = avaliarQa({ criterios: c.criterios, head, qa: qaDaConfig(configLida.config), falas: falas(), base: registro.base ?? a.cwd, exigir: true });
   condicoes.qa = r.ok;
   if (r.nota) notas.push(r.nota);

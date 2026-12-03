@@ -105,10 +105,10 @@ try {
   const base = ["--repo", "o/r", "--base", "dev", "--config", cfgPath];
   const local = (extra = []) => rodar(["--local", ...base, ...extra]);
   // O registro do head (#154), montado à mão: o que o `qa.mjs` grava em <git-common-dir>/esteira/qa/<card>/<head>.json.
-  const gravarRegistro = (dirGit, { card, head: h, base: b, criterios }) => {
+  const gravarRegistro = (dirGit, { card, head: h, base: b, criterios, extra = {} }) => {
     const dir = join(dirGit, "esteira", "qa", String(card));
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `${h}.json`), JSON.stringify({ versao: 1, card, head: h, base: b, criterios_sha256: null, atualizado: "2026-12-03T00:00:00.000Z", criterios }));
+    writeFileSync(join(dir, `${h}.json`), JSON.stringify({ versao: 1, card, head: h, base: b, criterios_sha256: null, atualizado: "2026-12-03T00:00:00.000Z", criterios, ...extra }));
   };
   const verificado = (k, h, arquivo, conteudo) => ({ k, texto: `critério ${k}`, estado: "verificado", motivo: null, evidencia: { head: h, arquivos: [arquivo], sha256: [sha(conteudo)], executor: "cli" } });
 
@@ -235,6 +235,11 @@ try {
     gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, v2] });
     const verde = exige();
     afirmar(verde.r.status === 0 && verde.saida.condicoes.qa === true && verde.saida.condicoes.transicao === true, "todos verificado, evidência no workspace fora do --cwd e intacta → 0");
+    afirmar(!(verde.saida.notas ?? []).some((n) => /esperava a trava/.test(n)), "sem aviso de espera no registro, nenhuma nota dele");
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, v2], extra: { viva_mudou_na_espera: { total: 7, caminhos: ["skills/a.md (mtime x)"] } } });
+    const comAviso = exige();
+    afirmar(comAviso.r.status === 0 && comAviso.saida.notas.some((n) => /instalação viva mudou enquanto o QA esperava a trava \(7 arquivo/.test(n)), "aviso de mudança na espera: o portão segue 0 e mostra a nota com o total");
+    gravarRegistro(dirGit2, { card: 154, head: h2, base: ws, criterios: [v1, v2] });
     writeFileSync(join(ws, "ev", "k2.txt"), "trocado");
     afirmar(recusaQa(exige()), "arquivo de evidência alterado depois → 1");
     writeFileSync(join(ws, "ev", "k2.txt"), "dois");

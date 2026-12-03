@@ -642,7 +642,9 @@ console.log("\ncasa temporária do qa.mjs");
       } catch {
         /* o afirmar mostra */
       }
-      afirmar(saidaJson?.viva_mudou_na_espera?.some((c) => c.startsWith("skills/esteira/na-espera.md")), `mas a saída diz o que mudou na espera (${JSON.stringify(saidaJson?.viva_mudou_na_espera)})`);
+      afirmar(saidaJson?.viva_mudou_na_espera?.total === 1 && saidaJson.viva_mudou_na_espera.caminhos.some((c) => c.startsWith("skills/esteira/na-espera.md")), `mas a saída diz o que mudou na espera, com o total (${JSON.stringify(saidaJson?.viva_mudou_na_espera)})`);
+      const regEspera = saidaJson?.registro && JSON.parse(readFileSync(saidaJson.registro, "utf8"));
+      afirmar(regEspera?.viva_mudou_na_espera?.total === 1, "e o registro do head guarda o aviso, para o portão mostrar");
     }
 
     console.log("--manter-casa e argumentos");
