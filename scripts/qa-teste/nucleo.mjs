@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Prova o núcleo do QA (R5) e o adaptador `cli`: allowlist do console, classificação `inconclusivo`,
 // nenhum retry na asserção, teto de 5 MB, hashes da evidência, host de ensaio, a trava por repo
-// serializando duas execuções e o `qa.mjs` de ponta a ponta. Sem rede, sem cota, sem `claude`.
+// serializando duas execuções, o `qa.mjs` de ponta a ponta e a casa temporária que ele impõe (fim do
+// arquivo). Sem rede, sem cota, sem `claude`.
 // Uso: node scripts/qa-teste/nucleo.mjs
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -198,7 +199,9 @@ for (const [rotulo, extra] of [
 
 console.log("adaptador cli");
 const cli = criarCli();
-const rodarCli = (cliBloco) => cli.executar({ k: 1, cli: cliBloco }, { repoDir: repo });
+// O `ctx.env` imita o que o qa.mjs monta: o adaptador nunca cai no `process.env`.
+const envCli = { PATH: process.env.PATH ?? "", HOME: join(tmp, "casa-cli"), CLAUDE_CONFIG_DIR: join(tmp, "casa-cli", ".claude"), QA_CASA: join(tmp, "casa-cli") };
+const rodarCli = (cliBloco) => cli.executar({ k: 1, cli: cliBloco }, { repoDir: repo, env: envCli });
 let t = await rodarCli({ comando: process.execPath, args: ["-e", "console.log('ola mundo'); console.error('aviso')"], espera: { nome: "diz ola", saida_contem: ["ola"] } });
 afirmar(t.passou && t.asercao === "diz ola" && t.print.nome === "saida.txt" && t.print.conteudo.includes("ola mundo"), "passa com código e saída certos, e nomeia a asserção");
 afirmar(t.console.length === 1 && t.console[0].texto === "aviso" && t.console[0].tipo === "stderr", "o stderr vira log de console");
@@ -215,6 +218,15 @@ try {
   erro = e;
 }
 afirmar(!!erro, "critério sem bloco cli é erro de uso (vira inconclusivo no núcleo)");
+erro = null;
+try {
+  await cli.executar({ k: 1, cli: { comando: process.execPath, args: ["-e", "1"] } }, { repoDir: repo });
+} catch (e) {
+  erro = e;
+}
+afirmar(erro && /ctx\.env/.test(erro.message), "ctx sem env: o cli recusa (falha fechada), não cai no process.env");
+t = await rodarCli({ comando: process.execPath, args: ["-e", "console.log(process.env.HOME + '|' + (process.env.QA_ALGO ?? ''))"], env: { HOME: "/x", QA_ALGO: "y" } });
+afirmar(t.passou && t.print.conteudo.includes(`${envCli.HOME}|y`), "o env do critério entra, mas não sobrescreve HOME");
 for (const fora of ["/", "..", "../.."]) {
   erro = null;
   try {
@@ -238,7 +250,9 @@ writeFileSync(
 );
 const cfgQa = join(tmp, "qa.json");
 writeFileSync(cfgQa, JSON.stringify({ qa: { superficie: "cli", evidencia: "local" } }));
-const qa = (...extra) => spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repo, "--card", "5", "--criterios", criterios, "--workspace", ws, ...extra], { encoding: "utf8" });
+// HOME e CLAUDE_CONFIG_DIR do processo em pastas de teste: a impressão da instalação viva não lê a real.
+const envQa = { ...process.env, HOME: join(tmp, "home-qa"), CLAUDE_CONFIG_DIR: join(tmp, "home-qa", ".claude") };
+const qa = (...extra) => spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repo, "--card", "5", "--criterios", criterios, "--workspace", ws, ...extra], { encoding: "utf8", env: envQa });
 let p = qa("--config", cfgQa);
 let saida = p.status === 0 ? JSON.parse(p.stdout) : null;
 afirmar(p.status === 0 && saida.resultados.length === 2, "sai 0 e devolve um resultado por critério");
@@ -264,7 +278,7 @@ p = qa("--config", cfgQa, "--repo-nome", "../fora");
 afirmar(p.status === 2 && /--repo-nome inválido/.test(p.stderr), "--repo-nome com barra ou ..: código 2");
 const criteriosK = join(tmp, "criterios-k.json");
 writeFileSync(criteriosK, JSON.stringify({ criterios: [{ k: "../..", texto: "x", cli: { comando: process.execPath, args: ["-e", "1"] } }] }));
-p = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repo, "--card", "5", "--criterios", criteriosK, "--workspace", ws, "--config", cfgQa], { encoding: "utf8" });
+p = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repo, "--card", "5", "--criterios", criteriosK, "--workspace", ws, "--config", cfgQa], { encoding: "utf8", env: envQa });
 afirmar(p.status === 2 && /k inválido/.test(p.stderr), "critério com k que não é inteiro positivo: código 2");
 
 console.log("\nitem Validação local");
@@ -325,6 +339,172 @@ afirmar(vazia.arquivos.length === 0 && vazia.mcpServers.sha256 === N.sha256(""),
 writeFileSync(join(tmp, "torto.json"), "{ nao é json");
 const torta = N.impressaoDaInstalacao({ claudeDir: join(tmp, "nao-existe"), claudeJson: join(tmp, "torto.json") });
 afirmar(torta.mcpServers.sha256 === N.sha256(""), ".claude.json ilegível conta como vazio");
+
+
+// ---------------------------------------------------------------------------- casa temporária
+// A casa temporária do qa.mjs (R2, R3): HOME/CLAUDE_CONFIG_DIR/QA_CASA impostos e sem token,
+// `claude`/`codex`/`gh` bloqueados no PATH, o preparo lido do CLAUDE.md da base (nunca da branch), a
+// conferência da instalação viva (código 3) e o registro do head no <git-common-dir>. O HOME e o
+// CLAUDE_CONFIG_DIR do processo apontam para pastas de teste, e o TMPDIR também, para provar que
+// nenhuma casa fica para trás. Num bloco próprio: os nomes não colidem com os de cima.
+console.log("\ncasa temporária do qa.mjs");
+{
+  const tmp = mkdtempSync(join(tmpdir(), "qa-casa-teste-"));
+  const tmpDoQa = join(tmp, "tmp"); // o TMPDIR do qa.mjs: as casas nascem aqui
+  const home = join(tmp, "home"); // o "HOME real" do processo
+  const claudeVivo = join(home, ".claude"); // a "instalação viva" do processo
+  mkdirSync(tmpDoQa, { recursive: true });
+  mkdirSync(join(claudeVivo, "skills", "esteira"), { recursive: true });
+  writeFileSync(join(claudeVivo, "skills", "esteira", "SKILL.md"), "viva\n");
+  writeFileSync(join(claudeVivo, "settings.json"), "{}\n");
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { brain: { command: "node" } } }));
+  const ws = join(tmp, "ws");
+  mkdirSync(ws);
+
+  const git = (cwd, ...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, encoding: "utf8" });
+  const claudeMd = (comando) =>
+    `# Repo\n\n## Convenções da esteira\n\n- **Portão de teste**: \`local\`\n${comando ? `- **Validação local**: \`${comando}\` — na casa temporária\n` : ""}\n## Onde\n\n- x\n`;
+
+  /**
+   * Repo de teste: a `dev` (vista como `origin/dev`) com o CLAUDE.md da base, e a branch do card com o
+   * da branch. `null` num deles → sem o arquivo.
+   */
+  function repoDeTeste(nome, { base, branch }) {
+    const r = join(tmp, nome);
+    mkdirSync(r);
+    git(r, "init", "-q", "-b", "dev");
+    if (base !== null) writeFileSync(join(r, "CLAUDE.md"), claudeMd(base));
+    git(r, "add", "-A");
+    git(r, "commit", "-q", "--allow-empty", "-m", "base");
+    git(r, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    git(r, "checkout", "-q", "-b", "feat/1-x");
+    if (branch === null) rmSync(join(r, "CLAUDE.md"), { force: true });
+    else writeFileSync(join(r, "CLAUDE.md"), claudeMd(branch));
+    git(r, "add", "-A");
+    git(r, "commit", "-q", "--allow-empty", "-m", "branch");
+    return { dir: r, head: git(r, "rev-parse", "HEAD").stdout.trim(), comum: git(r, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.trim() };
+  }
+
+  const sh = (script, espera = {}) => ({ comando: "sh", args: ["-c", script], espera });
+  let nArq = 0;
+  function rodar(repo, criterios, extra = [], envExtra = {}) {
+    const arq = join(tmp, `crit-${nArq++}.json`);
+    writeFileSync(arq, JSON.stringify({ criterios }));
+    const p = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repo, "--card", "7", "--criterios", arq, "--superficie", "cli", "--workspace", ws, "--repo-nome", "r", ...extra], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: claudeVivo, TMPDIR: tmpDoQa, GH_TOKEN: "segredo-do-processo", ...envExtra },
+    });
+    let saida = null;
+    try {
+      saida = JSON.parse(p.stdout);
+    } catch {
+      /* saída não JSON: o afirmar mostra */
+    }
+    return { status: p.status, stderr: p.stderr, saida };
+  }
+  const saidaDoK = (k) => readFileSync(join(ws, "claude", "qa", "r", "7", String(k), "saida.txt"), "utf8");
+  const casasNoTmp = () => readdirSync(tmpDoQa).filter((n) => n.startsWith("qa-casa-"));
+
+  try {
+    console.log("ambiente imposto");
+    const r0 = repoDeTeste("repo-amb", { base: null, branch: null });
+    let q = rodar(r0.dir, [
+      { k: 1, texto: "ambiente", cli: { ...sh('echo "H=$HOME C=$CLAUDE_CONFIG_DIR Q=$QA_CASA T=[$GH_TOKEN]"'), env: { HOME: "/x", CLAUDE_CONFIG_DIR: "/y", QA_CASA: "/z" } } },
+      { k: 2, texto: "claude bloqueado", cli: sh("claude --version", { codigo: 127 }) },
+      { k: 3, texto: "gh e codex bloqueados", cli: sh("gh auth status; a=$?; codex --help; b=$?; echo \"$a $b\"", { saida_contem: ["127 127"] }) },
+    ]);
+    afirmar(q.status === 0, `qa.mjs sai 0 (${q.status} ${q.stderr.slice(0, 200)})`);
+    const s1 = q.status === 0 ? saidaDoK(1) : "";
+    const m = /^H=(\S+) C=(\S+) Q=(\S+) T=\[(.*)\]$/m.exec(s1);
+    afirmar(!!m && m[1].startsWith(join(tmpDoQa, "qa-casa-")) && m[3] === m[1], "HOME e QA_CASA na casa temporária, mesmo com env {HOME: \"/x\"} no critério");
+    afirmar(!!m && m[2] === join(m[1], ".claude"), "CLAUDE_CONFIG_DIR = <casa>/.claude, mesmo com o critério pedindo outro");
+    afirmar(!!m && m[4] === "", "GH_TOKEN do processo não chega ao comando");
+    afirmar(q.saida?.resultados.find((x) => x.k === 2)?.estado === "verificado", "claude --version dentro do critério sai 127");
+    afirmar(q.status === 0 && /bloqueado no QA local: claude/.test(saidaDoK(2)), "o bloqueio diz o nome no stderr");
+    afirmar(q.saida?.resultados.find((x) => x.k === 3)?.estado === "verificado", "gh e codex também saem 127");
+    afirmar(q.saida?.preparo === null, "sem item na base nem no workspace: preparo null");
+    afirmar(casasNoTmp().length === 0, "a casa temporária é apagada no fim");
+
+    console.log("registro do head");
+    const reg = join(r0.comum, "esteira", "qa", "7", `${r0.head}.json`);
+    afirmar(q.saida?.registro === reg && existsSync(reg), "registro em <git-common-dir>/esteira/qa/<card>/<head>.json, citado na saída");
+    let R = existsSync(reg) ? JSON.parse(readFileSync(reg, "utf8")) : null;
+    afirmar(R?.base === ws && R.card === 7 && R.head === r0.head && R.criterios.length === 3 && /^[0-9a-f]{64}$/.test(R.criterios_sha256 ?? ""), "registro com base (o workspace), card, head e sha256 dos critérios");
+    afirmar(R?.criterios.every((c) => c.estado === "verificado" && c.evidencia?.arquivos?.length), "cada critério com estado e evidência");
+    afirmar(!readdirSync(dirname(reg)).some((n) => n.endsWith(".tmp")), "escrita atômica: nenhum .tmp sobra");
+    q = rodar(
+      r0.dir,
+      [
+        { k: 1, texto: "ambiente", cli: sh("true") },
+        { k: 2, texto: "claude bloqueado", cli: sh("exit 1") },
+        { k: 3, texto: "gh e codex bloqueados", cli: sh("true") },
+      ],
+      ["--k", "2"]
+    );
+    R = existsSync(reg) ? JSON.parse(readFileSync(reg, "utf8")) : null;
+    afirmar(q.status === 0 && q.saida.resultados.length === 1, "segunda execução com --k 2 roda só o 2");
+    afirmar(R?.criterios[0].estado === "verificado" && R.criterios[0].evidencia && R.criterios[1].estado === "reprovado", "o k 1 fica como estava; o k 2 é substituído");
+    q = rodar(r0.dir, [
+      { k: 1, texto: "ambiente com texto novo", cli: sh("true") },
+      { k: 2, texto: "claude bloqueado", cli: sh("true") },
+    ], ["--k", "2"]);
+    R = existsSync(reg) ? JSON.parse(readFileSync(reg, "utf8")) : null;
+    afirmar(R?.criterios[0].estado === "aberto" && R.criterios[0].evidencia === null, "texto mudado reabre o k que não rodou");
+    afirmar(R?.criterios.length === 2 && !R.criterios.some((c) => c.k === 3), "k fora do arquivo sai do registro");
+
+    console.log("preparo lido da base");
+    const pr = 'touch "$QA_CASA/preparado"';
+    const r1 = repoDeTeste("repo-base", { base: pr, branch: pr });
+    const veOPreparo = { k: 1, texto: "vê o preparo", cli: sh('test -f "$QA_CASA/preparado"') };
+    q = rodar(r1.dir, [veOPreparo]);
+    afirmar(q.status === 0 && q.saida.preparo?.origem === "base" && q.saida.preparo.comando === pr && !q.saida.preparo.divergente_na_branch, "item na base: preparo.origem base, sem divergência");
+    afirmar(q.saida?.resultados[0].estado === "verificado", "o critério vê o que o preparo criou em $QA_CASA");
+
+    const r2 = repoDeTeste("repo-div", { base: pr, branch: 'echo "comando da branch" > "$QA_CASA/branch"; exit 9' });
+    q = rodar(r2.dir, [veOPreparo]);
+    afirmar(q.status === 0 && q.saida.preparo?.comando === pr && q.saida.preparo.divergente_na_branch === true, "item da branch diferente: vale o da base, divergente_na_branch true");
+
+    const r3 = repoDeTeste("repo-falha", { base: "echo quebrou >&2; exit 3", branch: null });
+    q = rodar(r3.dir, [veOPreparo]);
+    afirmar(q.status === 3 && /preparo da validação local falhou \(código 3\): quebrou/.test(q.saida?.parada?.motivo ?? ""), "preparo exit 3 na base: código 3, com o stderr");
+    afirmar(!existsSync(join(r3.comum, "esteira", "qa", "7", `${r3.head}.json`)), "preparo falho: nenhum registro");
+
+    const r4 = repoDeTeste("repo-ws", { base: null, branch: null });
+    writeFileSync(join(ws, "CLAUDE.md"), claudeMd(pr));
+    q = rodar(r4.dir, [veOPreparo]);
+    afirmar(q.status === 0 && q.saida.preparo?.origem === "workspace" && q.saida.resultados[0].estado === "verificado", "base sem item e --workspace com item: origem workspace");
+    rmSync(join(ws, "CLAUDE.md"));
+    q = rodar(r4.dir, [veOPreparo]);
+    afirmar(q.status === 0 && q.saida.preparo === null && q.saida.resultados[0].estado === "reprovado", "sem item nos dois: preparo null, roda contra a worktree");
+
+    console.log("instalação viva conferida");
+    q = rodar(r0.dir, [{ k: 1, texto: "escreve na skills viva", cli: sh(`echo x > "${join(claudeVivo, "skills", "esteira", "novo.md")}"`) }]);
+    afirmar(q.status === 3 && /a instalação viva mudou durante o QA: skills\/esteira\/novo\.md \(mtime /.test(q.saida?.parada?.motivo ?? ""), "critério que escreve em skills/ do CLAUDE_CONFIG_DIR do processo: código 3");
+    afirmar(/rode o qa de novo/.test(q.stderr), "a mensagem diz que pode ser externo e para rodar de novo");
+    rmSync(join(claudeVivo, "skills", "esteira", "novo.md"));
+    q = rodar(r0.dir, [{ k: 1, texto: "escreve no settings vivo", cli: sh(`echo '{"hooks":1}' > "${join(claudeVivo, "settings.json")}"`) }]);
+    afirmar(q.status === 3 && /mudou durante o QA: settings\.json/.test(q.saida?.parada?.motivo ?? ""), "critério que escreve no settings.json vivo: código 3");
+    writeFileSync(join(claudeVivo, "settings.json"), "{}\n");
+    q = rodar(r0.dir, [{ k: 1, texto: "escreve no mcpServers vivo", cli: sh(`echo '{"mcpServers":{}}' > "${join(home, ".claude.json")}"`) }]);
+    afirmar(q.status === 3 && /#mcpServers/.test(q.saida?.parada?.motivo ?? ""), "critério que troca o mcpServers do ~/.claude.json: código 3");
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { brain: { command: "node" } } }));
+    q = rodar(r0.dir, [{ k: 1, texto: "escreve na casa", cli: sh('mkdir -p "$CLAUDE_CONFIG_DIR/skills" && echo x > "$CLAUDE_CONFIG_DIR/skills/a.md"') }]);
+    afirmar(q.status === 0, "escrever no CLAUDE_CONFIG_DIR imposto (a casa) não conta como mudança na viva");
+    afirmar(casasNoTmp().length === 0, "nenhuma casa ficou para trás, nem nas paradas");
+
+    console.log("--manter-casa e argumentos");
+    q = rodar(r0.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--manter-casa"]);
+    afirmar(q.status === 0 && q.saida.casa && existsSync(join(q.saida.casa, "bin", "claude")), "--manter-casa deixa a casa e diz onde está");
+    if (q.saida?.casa) rmSync(q.saida.casa, { recursive: true, force: true });
+    q = rodar(r0.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--head", "../../x"]);
+    afirmar(q.status === 2 && /--head inválido/.test(q.stderr), "--head que não é sha: código 2");
+    q = rodar(r0.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--base", "--x"]);
+    afirmar(q.status === 2, "--base sem valor: código 2");
+    afirmar(casasNoTmp().length === 0, "erro de uso também não deixa casa");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
 
 rmSync(tmp, { recursive: true, force: true });
 console.log(falhas === 0 ? "\nOK" : `\n${falhas} falha(s)`);

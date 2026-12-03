@@ -140,7 +140,10 @@ const critArq = join(tmp, "c.json");
 writeFileSync(critArq, JSON.stringify({ criterios: [critWeb()] }));
 const cfgArq = join(tmp, "qa.json");
 writeFileSync(cfgArq, JSON.stringify({ qa: { superficie: "web-url" } }));
-const qa = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repoQa, "--card", "5", "--criterios", critArq, "--config", cfgArq, "--head", "abc", "--workspace", join(tmp, "ws")], { encoding: "utf8" });
+const qa = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repoQa, "--card", "5", "--criterios", critArq, "--config", cfgArq, "--head", "abc", "--workspace", join(tmp, "ws")], {
+  encoding: "utf8",
+  env: { ...process.env, HOME: join(tmp, "home-qa"), CLAUDE_CONFIG_DIR: join(tmp, "home-qa", ".claude") },
+});
 afirmar(qa.status === 3 && JSON.parse(qa.stdout).parada.caso === "c" && /Playwright não resolve/.test(qa.stderr), "qa.mjs sem Playwright: saída 3 com PARADA caso=c e o motivo");
 afirmar(!existsSync(join(tmp, "ws")), "e nada é gravado como evidência");
 
