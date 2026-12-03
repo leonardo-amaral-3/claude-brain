@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 2
 Depende de: 1
 Toca: `manifesto.json`, `install.sh`, `install.ps1`, `sync.sh`, `sync.ps1`, `templates/settings.hooks.json`, `scripts/sync-teste.mjs`
