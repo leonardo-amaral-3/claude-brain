@@ -104,7 +104,7 @@ const foraDoHeadDe = (dir, head, ignorar = null) => {
     if (!e) continue;
     const xy = e.slice(0, 2);
     const caminho = e.slice(3);
-    if (xy[0] === "R" || xy[0] === "C") i++; // a origem da renomeação, que não importa aqui
+    if (/[RC]/.test(xy)) i++; // a origem da renomeação (no índice ou na worktree), que não importa aqui
     if (ignorar && caminho.startsWith(ignorar.prefixo)) {
       if (xy === "??") continue;
       if (ignorar.ks.has(caminho.slice(ignorar.prefixo.length).split("/")[0])) continue;
