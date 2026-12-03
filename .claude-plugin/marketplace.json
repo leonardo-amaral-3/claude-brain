@@ -17,5 +17,6 @@
       "description": "Esteira de entrega agêntica conduzida pelo Claude",
       "version": "0.2.0"
     }
-  ]
+  ],
+  "description": "Brain for Work: product memory for Claude Code (local hybrid index over specs, code, cards, PRs and decisions) plus an agentic delivery pipeline with a reviewer-role panel, handled findings and QA."
 }
