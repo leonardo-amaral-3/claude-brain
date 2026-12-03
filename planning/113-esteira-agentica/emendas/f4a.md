@@ -88,3 +88,43 @@ Registrada na task 5. Não muda contrato com outra fase: são opções do própr
 - `GM_FRENTE_QUEDA` (só para teste: `pid`, `pid:<estação>` ou `merge`) mata o condutor com SIGKILL no
   ponto exato (entre o spawn e a gravação do PID, ou entre o merge da task e a remoção da worktree),
   para os testes de queda da `### F4a` › Retomada não dependerem de corrida. Registrada na task 6.
+
+## E7 — O que o painel do G4 da F4a fechou
+
+Registrada na entrega (`/gm-ship`), depois do painel `revisor` + `arquiteto` + `seguranca`. Nada aqui
+muda contrato com outra fase: a pasta de vagas só é lida pela `lib/vagas.mjs`, e o `painel.mjs` segue
+intocado.
+
+- **Vaga com o início do processo.** A vaga passa a `<pid> <ficha> <inicio>`, com o campo 22 de
+  `/proc/<pid>/stat`. PID vivo com outro início é PID reaproveitado e vale como morto. Arquivo de dois
+  campos, e máquina sem `/proc`, ficam no teste só de PID. A sessão no estado ganha `pidInicio`, e a
+  retomada só adota, espera ou mata o processo que é de fato a filha.
+- **Recolha sob trava curta.** Soltar, recolher e trocar o PID de uma vaga acontecem sob `<k>.trava`
+  (também por `link`), relendo e conferindo antes de apagar. Isso troca o rename-e-devolve, que podia
+  dar a mesma vaga a dois. A janela que resta é o dono da trava curta morrer dentro dela, que dura
+  microssegundos. `.novo` e `.velha` com mais de 1 min são de processo caído e saem na criação do
+  semáforo. Vagas e estado ficam com modo 0600, e as pastas com 0700.
+- **Um condutor por frente.** `conduzir` toma `<estado>/condutor.trava` (PID e início). Um segundo
+  condutor da mesma frente sai sem tocar no estado.
+- **Estorno e gasto.** Sem vaga, ou com o `claude` que não abriu (sem PID), a unidade reservada volta
+  (`devolverOrcamento`, com o motivo em `orcamento.motivos`). O fallback GPT→Claude de um papel
+  acontece por dentro do `painel.mjs`, e o condutor só o vê no parecer (`executor_pedido: gpt`,
+  `executor: claude`). Por isso ele conta depois de feito (`registrarGasto`), mesmo acima do teto: o
+  orçamento não esconde uma sessão que já aconteceu, e a próxima reserva para em `caso=d`.
+- **Órfãos do painel.** As sessões de papel rodam com `GM_ESTEIRA_PAINEL=<estado>#<card>` no ambiente.
+  Na retomada, o condutor encerra o grupo de cada processo com essa marca, porque a saída deles ia por
+  pipe a um condutor que morreu. O painel então roda de novo no head. Quando um papel estoura o
+  orçamento no meio da rodada, o condutor espera os irmãos que já tinham vaga antes de parar.
+- **Sem `/proc`, intenção sem PID para.** O condutor não acha a filha nesse caso, e relançar a sessão
+  abriria uma segunda na mesma worktree. Por isso ele fecha a unidade em `PARADA` com o motivo.
+- **Repo sem painel `codigo`** não passa `rodada=` ao `entregar`. Antes passava um id `sem-painel-…`,
+  que não existe em `pareceres/`.
+- **Texto de terceiro.** A branch tirada da spec ou do `ls-remote` só passa com `[\w./-]` (ela vai para
+  GraphQL e para git). O comentário `gm:tasks` marcado é só o de autor com escrita (`author_association`
+  `OWNER`, `MEMBER` ou `COLLABORATOR`). As linhas do resumo no card perdem a menção (`@` com espaço de
+  largura zero) e ficam com até 600 caracteres. A spec copiada para a branch não pode ser link
+  simbólico.
+- **`iniciar` preserva o que não conhece.** Campos de uma fase seguinte e `retomadas` atravessam o
+  reinício. Só o que é da partida recomeça: `pid`, `batimento`, `terminal` e `fim`.
+- **Migração v1→v2** conta como reservadas as sessões de passo já abertas. O `frente.mjs` antigo não
+  rodava painel, então não há sessão de papel a contar.
