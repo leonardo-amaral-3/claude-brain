@@ -136,11 +136,12 @@ afirmar(quebrado.ok === false && /binário faltando/.test(quebrado.motivo), "pac
 const repoQa = join(tmp, "repo-qa");
 mkdirSync(repoQa);
 spawnSync("git", ["init", "-q"], { cwd: repoQa });
+spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: repoQa });
 const critArq = join(tmp, "c.json");
 writeFileSync(critArq, JSON.stringify({ criterios: [critWeb()] }));
 const cfgArq = join(tmp, "qa.json");
 writeFileSync(cfgArq, JSON.stringify({ qa: { superficie: "web-url" } }));
-const qa = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repoQa, "--card", "5", "--criterios", critArq, "--config", cfgArq, "--head", "abc", "--workspace", join(tmp, "ws")], {
+const qa = spawnSync(process.execPath, [join(qaDir, "qa.mjs"), "--repo", repoQa, "--card", "5", "--criterios", critArq, "--config", cfgArq, "--workspace", join(tmp, "ws")], {
   encoding: "utf8",
   env: { ...process.env, HOME: join(tmp, "home-qa"), CLAUDE_CONFIG_DIR: join(tmp, "home-qa", ".claude") },
 });

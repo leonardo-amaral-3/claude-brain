@@ -136,6 +136,12 @@ if (!head) {
 }
 // O head vira nome de arquivo do registro: só hexadecimal.
 if (!/^[0-9a-f]{3,64}$/i.test(head)) uso(`--head inválido: ${head} (sha hexadecimal)`);
+// Um sha abreviado vira o completo: o portão procura o registro pelo `git rev-parse HEAD` inteiro.
+{
+  const r = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${head}^{commit}`], { cwd: repoDir, encoding: "utf8" });
+  if (r.status !== 0) uso(`--head não é um commit do repo: ${head}`);
+  head = r.stdout.trim();
+}
 const base = o.base ?? "dev";
 if (!/^[\w./-]+$/.test(base) || base.startsWith("-") || base.includes("..")) uso(`--base inválido: ${base}`);
 let criteriosSha256;
