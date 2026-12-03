@@ -174,6 +174,7 @@ afirmar(op.env.HOME === "/casa" && op.env.CLAUDE_CONFIG_DIR === "/casa/.claude" 
   const aw = await E.criar({ repoDir: tmp, driver: dw, plataforma: "linux", env: { WAYLAND_DISPLAY: "wayland-1", XDG_RUNTIME_DIR: "/run/user/1" } });
   await aw.executar(critEl, ctx);
   afirmar(dw.reg.lancamentos[0].env.XDG_RUNTIME_DIR === "/run/user/1", "com Wayland, o XDG_RUNTIME_DIR passa (o socket mora nele)");
+  afirmar(dw.reg.lancamentos[0].env.DBUS_SESSION_BUS_ADDRESS === "disabled:", "mas o D-Bus de sessão vem desligado (o chaveiro fica fora)");
 }
 const perfilEl = op.args.find((x) => x.startsWith("--user-data-dir=")).split("=")[1];
 afirmar(!existsSync(perfilEl) && d.reg.fechados === 1, "o perfil é apagado e o app fechado no fim");

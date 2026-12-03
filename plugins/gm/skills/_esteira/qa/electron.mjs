@@ -14,8 +14,8 @@ import { join, resolve } from "node:path";
 import { ambienteDoApp, capturarConsole, executarPassos, resolverPlaywright } from "./playwright.mjs";
 
 // Do ambiente do processo, só o que abre a janela; o resto vem do ctx.env (a casa temporária). O
-// XDG_RUNTIME_DIR só com Wayland, que precisa dele para o socket: ele também abre o D-Bus de sessão
-// (e por ele o chaveiro), que o X11 não pede.
+// XDG_RUNTIME_DIR só com Wayland, que precisa dele para o socket. Como ele também levaria ao D-Bus de
+// sessão (`$XDG_RUNTIME_DIR/bus`, e por ele ao chaveiro), o app recebe DBUS_SESSION_BUS_ADDRESS=disabled:.
 const TELA = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"];
 const temXvfb = () => spawnSync("sh", ["-c", "command -v xvfb-run"], { encoding: "utf8" }).status === 0;
 
@@ -48,7 +48,7 @@ export async function criar({ repoDir, driver, resolver, importar, plataforma = 
       if (!b) throw new Error(`critério ${criterio.k}: falta o bloco "electron"`);
       const tela = Object.fromEntries(TELA.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
       if (env.WAYLAND_DISPLAY && env.XDG_RUNTIME_DIR) tela.XDG_RUNTIME_DIR = env.XDG_RUNTIME_DIR;
-      const envApp = ambienteDoApp(ctx, criterio, { tela, envDoCriterio: b.env ?? {} });
+      const envApp = { ...ambienteDoApp(ctx, criterio, { tela, envDoCriterio: b.env ?? {} }), DBUS_SESSION_BUS_ADDRESS: "disabled:" };
       const perfil = mkdtempSync(join(tmpdir(), "qa-perfil-"));
       const opcoes = {
         args: [resolve(repoDir, b.app ?? "."), `--user-data-dir=${perfil}`, ...(b.args ?? [])],
