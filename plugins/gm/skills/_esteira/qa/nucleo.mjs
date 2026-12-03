@@ -31,7 +31,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -76,6 +76,121 @@ export function filtrarConsole(entradas, allowlist) {
     (coberta ? ignoradas : sobra).push(e);
   }
   return { sobra, ignoradas };
+}
+
+// ---------------------------------------------------------------------------- validação local
+
+/**
+ * O comando de preparo que o workspace declara: dentro de `## Convenções da esteira`, a linha
+ * `- **Validação local**: \`<comando>\`` → o primeiro trecho entre crases. Sem a seção, ou sem o
+ * item nela, → `null`. Um item igual fora da seção não conta.
+ */
+export function itemValidacaoLocal(texto) {
+  if (typeof texto !== "string") return null;
+  const linhas = texto.split(/\r?\n/);
+  const ini = linhas.findIndex((l) => /^##\s+Convenções da esteira\s*$/.test(l));
+  if (ini < 0) return null;
+  for (let i = ini + 1; i < linhas.length; i++) {
+    if (/^#{1,2}\s/.test(linhas[i])) break; // a próxima seção de mesmo nível (ou acima) fecha esta
+    const m = /^\s*[-*]\s+\*\*Validação local\*\*\s*:\s*`([^`]+)`/.exec(linhas[i]);
+    if (m) return m[1].trim() || null;
+  }
+  return null;
+}
+
+/** O que da pasta do Claude entra na impressão da instalação viva (`plugins/` fica de fora: o Claude Code a reescreve). */
+export const ENTRADAS_DA_INSTALACAO = ["skills", "hooks", "settings.json", "settings.local.json", "brain-workspaces.json"];
+
+/**
+ * Impressão da instalação viva, para conferir antes e depois do QA que nada a mudou. O mundo vem
+ * injetado: `claudeDir` é a pasta real do Claude (quem chama resolve `CLAUDE_CONFIG_DIR` ou
+ * `~/.claude`) e `claudeJson` o `~/.claude.json` real.
+ *
+ * Devolve `{ arquivos: [{ caminho, sha256, mtime }], mcpServers: { caminho, sha256, mtime } }`:
+ * `arquivos` traz cada arquivo regular das `ENTRADAS_DA_INSTALACAO` (links seguidos), com o caminho
+ * relativo a `claudeDir` em `/`, em ordem; `mcpServers` é o sha256 de `JSON.stringify` dessa chave do
+ * `.claude.json` (o resto do arquivo fica de fora). Ausente ou ilegível conta como vazio. `mtime` é
+ * ISO ou `null`. Compare duas com `diferencasDaImpressao`.
+ */
+export function impressaoDaInstalacao({ claudeDir, claudeJson, entradas = ENTRADAS_DA_INSTALACAO }) {
+  const arquivos = [];
+  const mtimeDe = (st) => (st ? new Date(st.mtimeMs).toISOString() : null);
+  const statOuNulo = (f) => {
+    try {
+      return statSync(f);
+    } catch {
+      return null;
+    }
+  };
+  const vistos = new Set(); // pastas já percorridas (por realpath): um link circular não gira para sempre
+  const percorrer = (abs, rel) => {
+    const st = statOuNulo(abs);
+    if (!st) return;
+    if (st.isFile()) {
+      let dados;
+      try {
+        dados = readFileSync(abs);
+      } catch {
+        dados = Buffer.alloc(0); // ilegível conta como vazio
+      }
+      arquivos.push({ caminho: rel, sha256: sha256(dados), mtime: mtimeDe(st) });
+      return;
+    }
+    if (!st.isDirectory()) return;
+    let real;
+    try {
+      real = realpathSync(abs);
+    } catch {
+      return;
+    }
+    if (vistos.has(real)) return;
+    vistos.add(real);
+    let nomes;
+    try {
+      nomes = readdirSync(abs);
+    } catch {
+      return;
+    }
+    for (const n of nomes) percorrer(join(abs, n), `${rel}/${n}`);
+  };
+  if (claudeDir) for (const e of entradas) percorrer(join(claudeDir, e), e);
+  arquivos.sort((a, b) => (a.caminho < b.caminho ? -1 : a.caminho > b.caminho ? 1 : 0));
+
+  let servidores;
+  const stJson = claudeJson ? statOuNulo(claudeJson) : null;
+  try {
+    servidores = JSON.parse(readFileSync(claudeJson, "utf8"))?.mcpServers;
+  } catch {
+    servidores = undefined;
+  }
+  const mcpServers = {
+    caminho: claudeJson ? `${claudeJson}#mcpServers` : "#mcpServers",
+    sha256: sha256(servidores === undefined ? "" : JSON.stringify(servidores) ?? ""),
+    mtime: mtimeDe(stJson),
+  };
+  return { arquivos, mcpServers };
+}
+
+/**
+ * O que mudou entre duas impressões: arquivo novo, sumido ou com outro sha256, e a chave
+ * `mcpServers`. Devolve `{ mudou, total, caminhos: [{ caminho, mtime }] }`, com no máximo `limite`
+ * caminhos (o `mtime` é o mais novo que se tem do arquivo; sumido, o de antes).
+ */
+export function diferencasDaImpressao(antes, depois, limite = 5) {
+  const mapa = (imp) => new Map((imp?.arquivos ?? []).map((a) => [a.caminho, a]));
+  const a = mapa(antes);
+  const d = mapa(depois);
+  const mudados = [];
+  for (const c of [...new Set([...a.keys(), ...d.keys()])].sort()) {
+    const x = a.get(c);
+    const y = d.get(c);
+    if (!x || !y || x.sha256 !== y.sha256) mudados.push({ caminho: c, mtime: (y ?? x).mtime });
+  }
+  if (antes?.mcpServers?.sha256 !== depois?.mcpServers?.sha256) {
+    const m = depois?.mcpServers ?? antes?.mcpServers;
+    mudados.push({ caminho: m?.caminho ?? "#mcpServers", mtime: m?.mtime ?? null });
+  }
+  return { mudou: mudados.length > 0, total: mudados.length, caminhos: mudados.slice(0, limite) };
 }
 
 // ---------------------------------------------------------------------------- execução
