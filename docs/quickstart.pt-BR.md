@@ -12,7 +12,7 @@ preciso para sincronizar seus próprios cards e PRs.
 ## 1. Clonar e instalar
 
 ```sh
-git clone https://github.com/leonardo-amaral-3/claude-brain.git ~/brain-for-work
+git clone https://github.com/leonardo-amaral-3/brain-for-work.git ~/brain-for-work
 cd ~/brain-for-work
 ./install.sh            # Windows PowerShell: .\install.ps1
 ```

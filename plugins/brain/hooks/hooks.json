@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/brain-briefing.js",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/brain-briefing.js\"",
             "timeout": 15,
             "statusMessage": "Lendo o cerebro do produto..."
           }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/obsidian-diario.js",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/obsidian-diario.js\"",
             "timeout": 10
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/brain-contexto.js",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/brain-contexto.js\"",
             "timeout": 10,
             "statusMessage": "Perguntando ao cerebro..."
           }

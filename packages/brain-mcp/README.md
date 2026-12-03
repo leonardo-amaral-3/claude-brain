@@ -5,7 +5,7 @@ Servidor MCP local (stdio) que indexa o contexto de um produto e o expõe ao Cla
 **relaciona** (grafo card ↔ PR ↔ spec ↔ arquivo ↔ commit) e **lembra** (decisões gravadas na
 hora, não só no fim da sessão).
 
-Este documento é o mergulho técnico. Para instalar, veja o [README da raiz](https://github.com/leonardo-amaral-3/claude-brain/blob/main/README.md) (em inglês; [em português](https://github.com/leonardo-amaral-3/claude-brain/blob/main/README.pt-BR.md)). O pacote npm se chama `brain-for-work` e traz o comando `brain` (`brain mcp`, `brain index`, `brain doctor`, `brain install-mcp`).
+Este documento é o mergulho técnico. Para instalar, veja o [README da raiz](https://github.com/leonardo-amaral-3/brain-for-work/blob/main/README.md) (em inglês; [em português](https://github.com/leonardo-amaral-3/brain-for-work/blob/main/README.pt-BR.md)). O pacote npm se chama `brain-for-work` e traz o comando `brain` (`brain mcp`, `brain index`, `brain doctor`, `brain install-mcp`).
 
 ## O que indexa
 
@@ -245,7 +245,7 @@ seu índice. Sem o cache, o aquecimento tenta baixar ~465 MB, estoura o teto e t
 > do workspace do mantenedor. Num índice que não tem esses documentos, o alvo ausente vale `0` no
 > base e no head, e o portão sai com `0` sem ter medido nada. Troque os casos pelos seus antes de
 > confiar nele. O `colher` ainda exige cobertura presa ao workspace de origem, o que está registrado
-> em [#22](https://github.com/leonardo-amaral-3/claude-brain/issues/22).
+> em [#22](https://github.com/leonardo-amaral-3/brain-for-work/issues/22).
 
 A tabela `uso` registra toda chamada de tool: qual, argumentos, ms, tamanho da resposta, se veio
 vazia e, no `search_context`, se a semântica respondeu. `npm run uso` mostra p50 e p90 de verdade e a

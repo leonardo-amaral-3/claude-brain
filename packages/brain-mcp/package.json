@@ -7,7 +7,7 @@
   "author": "Leonardo Amaral",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leonardo-amaral-3/claude-brain.git",
+    "url": "git+https://github.com/leonardo-amaral-3/brain-for-work.git",
     "directory": "packages/brain-mcp"
   },
   "bin": {

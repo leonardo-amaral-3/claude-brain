@@ -30,7 +30,7 @@ Install Brain for Work in this machine and point it at the folder I am in now.
 
 1. Check that Node is 22 or newer (`node --version`) and that `git` exists. Stop and tell me if not.
 2. Clone the repo next to my projects, not inside the current folder:
-   git clone https://github.com/leonardo-amaral-3/claude-brain.git ~/brain-for-work
+   git clone https://github.com/leonardo-amaral-3/brain-for-work.git ~/brain-for-work
 3. Run the installer (macOS/Linux/Git Bash: `./install.sh`; Windows PowerShell: `.\install.ps1`)
    from ~/brain-for-work. It builds the MCP server, copies skills and hooks into ~/.claude and
    registers the MCP server `brain` with `claude mcp add --scope user brain -- node <dist/index.js>`.
@@ -46,10 +46,20 @@ Install Brain for Work in this machine and point it at the folder I am in now.
    Then tell me to restart Claude Code so the `mcp__brain__*` tools show up.
 ````
 
-Prefer a package manager? When published, `npm i -g brain-for-work` installs the `brain` command
-(`brain install-mcp`, `brain index`, `brain doctor`), and the Claude Code plugin marketplace in this
-repo (`.claude-plugin/marketplace.json`) will offer the plugins `brain` and `gm`. Neither is
-published yet; use the block above.
+Prefer a package manager? The `brain` command is on npm:
+
+```bash
+npm i -g brain-for-work
+brain install-mcp && brain index --full --embed --grafo && brain doctor
+```
+
+And the pipeline and hooks come as Claude Code plugins, from the marketplace in this repo:
+
+```text
+/plugin marketplace add leonardo-amaral-3/brain-for-work
+/plugin install brain@brain-for-work
+/plugin install gm@brain-for-work
+```
 
 Want to see it work before pointing it at your own files? Follow the
 [quickstart](docs/quickstart.md): it indexes a fictional shop in `examples/loja-exemplo` and asks
