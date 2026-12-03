@@ -1,22 +1,17 @@
 #!/usr/bin/env node
-// Testa o shim temporário da F0 do #113 que ainda resta: `skills/gm-frente/ondas.mjs` reexporta
-// `skills/_esteira/lib/ondas.mjs` e roda a mesma CLI, com a mesma saída e o mesmo código (os shims de
-// `merge-dev.mjs` e `sensivel.mjs` saíram na F4b, com as skills que os abrigavam). E, no layout
-// instalado (`<casa>/skills` + `<casa>/hooks`), o `sensivel.mjs` de `_esteira/lib/` acha o
-// `hooks/config-efetiva.cjs`. O shim de `ondas.mjs` sai na F4c, com o `gm-frente`.
+// Testa, no layout instalado (`<casa>/skills` + `<casa>/hooks`), que o `sensivel.mjs` de `_esteira/lib/` acha o
+// `hooks/config-efetiva.cjs`. Os shims de `merge-dev.mjs`, `sensivel.mjs` e `ondas.mjs` saíram (F4b e F4c do #113).
 // Sem rede, sem cota e sem framework. Uso: node scripts/esteira-lib-teste.mjs
 // Sai 0 se todos os cenários passam, 1 se algum falha.
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
-const LIBS = [["ondas.mjs", "gm-frente"]];
 const novo = (nome, base = raiz) => join(base, "skills", "_esteira", "lib", nome);
-const antigo = (nome, pasta, base = raiz) => join(base, "skills", pasta, nome);
 
 let falhas = 0;
 function afirmar(ok, msg) {
@@ -26,28 +21,6 @@ function afirmar(ok, msg) {
 
 const rodar = (script, argumentos, env = process.env) =>
   spawnSync(process.execPath, [script, ...argumentos], { cwd: raiz, env, encoding: "utf8", timeout: 60000 });
-const mesmo = (a, b) => a.status === b.status && a.stdout === b.stdout && a.stderr === b.stderr;
-
-console.log("shims: reexportam o módulo novo");
-for (const [nome, pasta] of LIBS) {
-  const n = await import(pathToFileURL(novo(nome)).href);
-  const a = await import(pathToFileURL(antigo(nome, pasta)).href);
-  const chaves = Object.keys(n).sort();
-  afirmar(JSON.stringify(Object.keys(a).sort()) === JSON.stringify(chaves), `${pasta}/${nome}: as mesmas ${chaves.length} exportações`);
-  afirmar(chaves.every((k) => a[k] === n[k]), `${pasta}/${nome}: cada exportação é a mesma referência`);
-  afirmar(typeof n.main === "function", `${pasta}/${nome}: o módulo novo exporta main`);
-}
-
-console.log("shims: rodam a mesma CLI (código, stdout e stderr iguais)");
-const CASOS = [
-  ["ondas.mjs", "gm-frente", ["--validar", "planning/100-brain-for-work/tasks/f1"], "--validar de pasta válida"],
-  ["ondas.mjs", "gm-frente", [], "sem modo (código 2)"],
-];
-for (const [nome, pasta, argumentos, rotulo] of CASOS) {
-  const n = rodar(novo(nome), argumentos);
-  const a = rodar(antigo(nome, pasta), argumentos);
-  afirmar(mesmo(n, a) && (n.stdout !== "" || n.stderr !== ""), `${pasta}/${nome} ${rotulo}: código ${a.status}, igual ao caminho novo`);
-}
 
 console.log("layout instalado: <casa>/skills/_esteira/lib → <casa>/hooks/config-efetiva.cjs");
 const tmp = mkdtempSync(join(tmpdir(), "esteira-lib-"));

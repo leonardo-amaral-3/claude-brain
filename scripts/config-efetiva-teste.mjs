@@ -602,8 +602,10 @@ console.log("cópias de hooks para pasta temporária e listas do sync levam o co
   for (const f of ["injecao.mjs", "jev.mjs", "telemetria.mjs"]) {
     afirmar(le("brain-mcp", "scripts", f).includes("config-efetiva.cjs"), `brain-mcp/scripts/${f} copia o config-efetiva.cjs`);
   }
-  afirmar(/HOOKS_VERSIONADOS='[^']*\bconfig-efetiva\.cjs\b/.test(le("sync.sh")), "sync.sh: HOOKS_VERSIONADOS inclui config-efetiva.cjs");
-  afirmar(/\$hooksVersionados = @\([^)]*'config-efetiva\.cjs'/.test(le("sync.ps1")), "sync.ps1: $hooksVersionados inclui config-efetiva.cjs");
+  // Desde a F4c do #113 a lista de hooks versionados mora em manifesto.json; os dois sync leem de lá.
+  const manifesto = JSON.parse(le("manifesto.json"));
+  afirmar(manifesto.hooks.includes("config-efetiva.cjs"), "manifesto.json: hooks inclui config-efetiva.cjs");
+  afirmar(/manifesto\.json/.test(le("sync.sh")) && /manifesto\.json/.test(le("sync.ps1")), "sync.sh e sync.ps1 leem os hooks do manifesto.json");
 }
 
 // ------------------------------------------------------------------------------------------
