@@ -113,7 +113,7 @@ try {
     afirmar(cardDe(x) === null && !x.chamadas[0].includes("--tratamento") && !x.chamadas[0].includes("--criterios"), "create: sem card reconhecível, não repassa nenhum dos dois (mesmo com a pasta do 117 presente)");
     mkdirSync(join(esteira, "card", "42"), { recursive: true });
     writeFileSync(join(esteira, "card", "42", "tratamento.md"), "do 42");
-    x = dispara(`gh pr create --body "Card: #42"`);
+    x = dispara(`gh pr create --head feat/117-x --body "Card: #42"`);
     afirmar(cardDe(x) === "42" && valorDe(x, "--tratamento") === join(esteira, "card", "42", "tratamento.md") && !x.chamadas[0].includes("--criterios"), "create: o card do corpo vale sobre a branch → repassa o tratamento.md do 42, não o do 117");
     rmSync(esteira, { recursive: true, force: true });
     afirmar(cardDe(dispara(`gh pr create --body "**Card:** #42\n\nresto"`)) === "42", "create: --card vem da linha Card: #n do --body");
