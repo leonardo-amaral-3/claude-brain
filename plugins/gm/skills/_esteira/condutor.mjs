@@ -1156,9 +1156,7 @@ class Condutor {
     return pr;
   }
 
-  // Espera de CI: quem espera é o condutor, nunca uma sessão filha. Devolve o estado em que parou de esperar:
-  // "verde", "vermelho" (algum check fail/cancel), "sem-ci" (nenhum check no repo), "ilegivel" ou "pendente"
-  // (estourou o teto). O caminho segue igual em todos.
+  // Espera de CI: quem espera é o condutor, nunca uma sessão filha.
   async esperarCi(u, pr) {
     const passo = Number(process.env.GM_FRENTE_CI_POLL_MS) || 60_000;
     const teto = Number(process.env.GM_FRENTE_CI_MAX_MS) || 60 * 60_000;
@@ -1171,12 +1169,12 @@ class Condutor {
       } catch {}
       if (buckets === null) {
         log(`#${u.card} sem leitura dos checks da PR #${pr.number} (${(r.stderr || "").trim().slice(0, 80)}); abro o --merge mesmo assim`);
-        return /no checks reported/i.test(r.stderr || "") ? "sem-ci" : "ilegivel";
+        return;
       }
-      if (!buckets.includes("pending")) return buckets.some((b) => b === "fail" || b === "cancel") ? "vermelho" : "verde";
+      if (!buckets.includes("pending")) return;
       if (agora() - inicio > teto) {
         log(`#${u.card} CI ainda pendente depois de ${Math.round(teto / 60000)} min; abro o --merge mesmo assim`);
-        return "pendente";
+        return;
       }
       u.estacao = "espera-ci";
       this.salvar();
