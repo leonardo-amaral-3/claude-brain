@@ -24,8 +24,9 @@
 //   - `ESTEIRA_PASSOS_DIR` troca a pasta dos passos (os testes usam uma temporária).
 //
 // Reta final da unidade (task 7, E4, R10), depois das ondas e antes de cada `entregar`:
-//   - QA: com `qa.superficie` na config efetiva do repo, o passo `qa` (F3) roda no head antes do painel;
-//     `PARADA caso=c` (ou qualquer PARADA) para a unidade;
+//   - QA: o passo `qa` (F3) roda sempre, no head, antes do painel (#154, D1); sem `qa.superficie` na config
+//     efetiva do repo, o argumento leva `--superficie cli`. `PARADA caso=c` (ou qualquer PARADA) para a unidade;
+//     `VOLTAS_QA` limita as voltas;
 //   - painel `codigo`: sem rodada gravada para o head da worktree, `executarPainel` do `painel.mjs` roda no
 //     próprio processo, com `reservar` ligado às vagas e ao orçamento (cada papel ocupa vaga e conta uma
 //     sessão); a rodada vai no argumento do `entregar` (`rodada=<id>`). Head que andou → rodada nova;
@@ -69,7 +70,13 @@ const AUTORES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MARCA_PAINEL = "GM_ESTEIRA_PAINEL";
 
 // ── utilidades ──────────────────────────────────────────────────────────────
-class Parada extends Error {}
+// #163: a parada leva o caso, para um estouro de orçamento que escape do painel seguir `d`.
+class Parada extends Error {
+  constructor(msg, caso = null) {
+    super(msg);
+    this.caso = caso;
+  }
+}
 const agora = () => Date.now();
 // Repo sem painel `codigo`: não há rodada, e o `entregar` não recebe `rodada=` (um id que não existe em
 // `pareceres/` confundiria quem o lê como id real).
@@ -157,6 +164,9 @@ function paraleloDoClaudeMd(workspace) {
   return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
 }
 // Estado terminal é de condutor que já saiu, por fresco que esteja o último batimento.
+// Modo task (#163): o que decide juntar é o ✅ que a sessão commitou, e não a linha; FIM conta como PROXIMO.
+// O ✅ é declarado pela sessão: quem garante a entrega são o QA e o painel depois das ondas.
+const fechouTask = (res) => res.tipo === "PROXIMO" || res.tipo === "FIM";
 const vivo = (est) => Boolean(est) && !est.terminal && agora() - Number(est.batimento || 0) < BATIMENTO_VIVO_MS;
 
 // ── iniciar ─────────────────────────────────────────────────────────────────
@@ -659,11 +669,13 @@ class Condutor {
     }
   }
 
+  // R9 (#113, #163): parada de unidade nunca sai sem caso. Sem caso — erro do condutor, guarda, sessão sem linha,
+  // push que falhou — é `c`: o ambiente ou o condutor não seguem sozinhos.
   parar(u, motivo, caso = null) {
     u.resultado = "parada";
     u.motivo = motivo;
-    u.caso = caso;
-    log(`unidade #${u.card} parou em ${u.estacao || "—"}${caso ? ` (caso ${caso})` : ""}: ${motivo}`);
+    u.caso = caso ?? "c";
+    log(`unidade #${u.card} parou em ${u.estacao || "—"} (caso ${u.caso}${caso ? "" : ", padrão"}): ${motivo}`);
     this.salvar();
   }
 
@@ -686,7 +698,7 @@ class Condutor {
       await this.reconciliarRetomada(u);
       await this.avaliarUnidade(u);
     } catch (e) {
-      this.parar(u, e instanceof Parada ? e.message : `erro: ${e.message}`);
+      this.parar(u, e instanceof Parada ? e.message : `erro: ${e.message}`, e instanceof Parada ? e.caso : null);
     }
   }
 
@@ -1136,36 +1148,44 @@ class Condutor {
 
       // 6: tudo ✅, sem PR → QA, painel `codigo` e `entregar`
       this.resumir(u, "implement", "tasks", [`Tasks fechadas e juntadas na \`${u.branch}\`: ${tasks.map((t) => t.id).join(", ")}.`]);
-      if (++guardas.ship > 1) return this.parar(u, "o passo entregar fechou em PROXIMO mas não há PR aberta da branch");
+      // Segunda passada sem PR: o `entregar` fechou em `PROXIMO: passo:qa` depois de commitar uma correção (o
+      // portão local recusa um head sem registro do QA). Head novo → volta pelo QA e pelo painel, limitada por
+      // `VOLTAS_QA`; mesmo head → para, como antes.
+      const headAgora = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+      if (guardas.ship++ > 0 && headAgora === u.qa?.head) {
+        // O caso comum é o QA não ter deixado registro verde nesse head: o motivo cita o head e o que o entregar pediu.
+        const pediu = u.ultimoShip ? `; o entregar pediu: ${u.ultimoShip}` : "";
+        return this.parar(u, `o passo entregar fechou em PROXIMO mas não há PR aberta da branch, e o head ${headAgora.slice(0, 12)} já passou pelo qa (sem registro verde?)${pediu}`);
+      }
       const rodada = await this.prepararEntrega(u, pasta, guardas);
       if (!rodada) return;
       u.estacao = "ship";
       this.salvar();
       const res = await sessaoDe("ship", `${pasta} --card ${u.card}${argRodada(rodada)}`, { via: "ship" });
+      u.ultimoShip = res.tipo === "PROXIMO" ? (res.linha ?? null) : null;
       if (this.tratar(u, res)) return;
     }
   }
 
   // ─ reta final (task 7) ─────────────────────────────────────────────────────
-  // QA (se o repo tem) e painel `codigo` no head da worktree. Devolve a rodada do head, ou null quando a
+  // QA (sempre) e painel `codigo` no head da worktree. Devolve a rodada do head, ou null quando a
   // unidade parou (o motivo já foi gravado).
   async prepararEntrega(u, pasta, guardas) {
     const head = () => git(u.worktree, "rev-parse", "HEAD").stdout.trim();
     const config = await this.configDoRepo(u);
-    if (config.qa?.superficie) {
-      const h = head();
-      if (u.qa?.head !== h) {
-        if (++guardas.qa > VOLTAS_QA) return this.parar(u, `o passo qa não fechou o head em ${VOLTAS_QA} voltas`), null;
-        u.estacao = "qa";
-        u.qaPendente = h;
-        this.salvar();
-        const desde = u.sessoes.length;
-        const res = await this.sessao(u, { estacao: "qa", arg: `${pasta} --card ${u.card}`, cwd: u.worktree, branchTxt: u.branch });
-        if (res.tipo === "PARADA" || res.tipo === "erro") return this.parar(u, `qa: ${res.motivo}`, res.caso ?? null), null;
-        u.qa = { head: h, linha: res.linha ?? null, em: agora() };
-        this.salvar();
-        this.resumir(u, "qa", h.slice(0, 12), [`QA no head \`${h.slice(0, 12)}\`: ${res.linha || res.tipo}.`, ...this.decididas(u, desde)]);
-      }
+    const hq = head();
+    if (u.qa?.head !== hq) {
+      if (++guardas.qa > VOLTAS_QA) return this.parar(u, `o passo qa não fechou o head em ${VOLTAS_QA} voltas`), null;
+      u.estacao = "qa";
+      u.qaPendente = hq;
+      this.salvar();
+      const desde = u.sessoes.length;
+      const arg = `${pasta} --card ${u.card}${config.qa?.superficie ? "" : " --superficie cli"}`;
+      const res = await this.sessao(u, { estacao: "qa", arg, cwd: u.worktree, branchTxt: u.branch });
+      if (res.tipo === "PARADA" || res.tipo === "erro") return this.parar(u, `qa: ${res.motivo}`, res.caso ?? null), null;
+      u.qa = { head: hq, linha: res.linha ?? null, em: agora() };
+      this.salvar();
+      this.resumir(u, "qa", hq.slice(0, 12), [`QA no head \`${hq.slice(0, 12)}\`: ${res.linha || res.tipo}.`, ...this.decididas(u, desde)]);
     }
     const h = head();
     // Rodada válida do head: todos os papéis `ok` (um `falhou` nunca vale como sem achados). Vale também a
@@ -1194,7 +1214,7 @@ class Condutor {
   }
 
   // Config efetiva do repo (`painel`, `qa`, `autores`), lida da worktree da unidade. Ilegível → padrões do
-  // painel (por_etapa do preset) sem QA, como em `prepararLimites`.
+  // painel (por_etapa do preset), sem superfície de QA declarada, como em `prepararLimites`.
   async configDoRepo(u) {
     try {
       const { lerConfig } = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "painel.mjs")).href);
@@ -1217,7 +1237,7 @@ class Condutor {
       const orc = reservarOrcamentoGravando(this.dir, this.est, motivo);
       if (!orc.ok) {
         estouro ||= orc.parada;
-        throw new Parada(orc.parada.motivo);
+        throw new Parada(orc.parada.motivo, orc.parada.caso);
       }
       let soltar;
       try {
@@ -1408,12 +1428,16 @@ class Condutor {
     if (alvos.length === 1) {
       const t = alvos[0];
       const res = await this.rodarTask(u, pasta, t, { cwd: u.worktree, branch: u.branch });
-      if (res.tipo !== "PROXIMO") {
+      if (!fechouTask(res)) {
         motivoParada = res.motivo;
         casoParada = res.caso ?? null;
+      } else if (!this.taskFechada(u, t.arquivo)) {
+        motivoParada = `a task ${t.id} fechou em ${res.tipo} mas não está ✅ no último commit da branch`;
+        casoParada = "c";
+      } else {
+        if (res.tipo === "FIM") log(`#${u.card} task ${t.id} fechou em FIM com ✅: aceita como PROXIMO`);
+        juntadas.push(t);
       }
-      else if (!this.taskFechada(u, t.arquivo)) motivoParada = `a task ${t.id} fechou em PROXIMO mas não está ✅ no último commit da branch`;
-      else juntadas.push(t);
     } else {
       const pasta_t = (t) => ({ branch: `${u.branch}-t${t.id}`, cwd: `${u.worktree}-t${t.id}` });
       git(this.est.checkout, "worktree", "prune");
@@ -1430,13 +1454,16 @@ class Condutor {
         const t = alvos[i];
         const { branch, cwd } = pasta_t(t);
         const res = resultados[i];
-        if (res.tipo !== "PROXIMO") {
+        if (!fechouTask(res)) {
           if (!motivoParada) casoParada = res.caso ?? null;
           motivoParada ||= res.motivo;
           continue;
         }
         if (!this.taskFechada(u, t.arquivo, branch)) {
-          motivoParada ||= `a task ${t.id} fechou em PROXIMO mas não está ✅ no último commit da branch dela`;
+          if (!motivoParada) {
+            casoParada = "c";
+            motivoParada = `a task ${t.id} fechou em ${res.tipo} mas não está ✅ no último commit da branch dela`;
+          }
           continue;
         }
         const conflito = this.juntarTask(u, t, branch, k);
@@ -1444,6 +1471,7 @@ class Condutor {
           motivoParada = conflito;
           break;
         }
+        if (res.tipo === "FIM") log(`#${u.card} task ${t.id} fechou em FIM com ✅: aceita como PROXIMO`);
         juntadas.push(t);
         queda("merge");
         const suja = this.limparWorktreeDeTask(u, cwd, branch);

@@ -138,7 +138,7 @@ Extra scope is what the review exists to catch: never reintroduce it by "fixing"
 not a bug becomes a commit only when it closes an acceptance criterion; otherwise it is `aceito` (if `baixa`) or
 `refutado` with the reason.
 
-**The handling file** (a scratch file outside the tree, e.g. `<git-common-dir>/esteira/tratamento-<rodada>.md`):
+**The handling file** (a scratch file outside the tree, **one per card**: `<git-common-dir>/esteira/card/<n>/tratamento.md`, rewritten each round with one line per finding the gate evaluates; the `portao-pr.js` hook reads it from there, so parallel fronts of the same repo never share it):
 
 ```markdown
 <!-- gm:g4 rodada=<rodada> -->
@@ -149,38 +149,59 @@ Portão local: verde em <sha do head> (<comandos> → <resultado>)
 <id>, <id>: aceito: <motivo>
 ```
 
+Write the whole file on each pass (never append), and delete `<git-common-dir>/esteira/card/<n>/criterios.json` when this
+pass has no `pulado`: a file left by an earlier pass or phase of the same card must not count in this one.
+
 One line per finding `id` (`<rodada>/<papel>-<n>`). The `Portão local:` line names the head where the local gate ran
 green; `merge-dev.mjs` reads it when the workspace declares no CI (`--ci nao`), and a head different from the PR's
-makes it stop. After the PR exists, **the same text** is posted as one comment
-on the PR (create-or-update by the marker); the gate reads only comments of an allowed author. A push after a fix
+makes it stop. After the PR exists, `--publicar` posts **the same bytes** the local gate judged as one comment on
+the PR (create-or-update by the marker, step 5 of `## Abrir a PR`); the gate reads only comments of an allowed author. A push after a fix
 makes the earlier verdict stale: run `## Painel codigo` again over the new head (a new round) and handle what it adds.
 
 Record every refuted finding and every deviation on the spot with `mcp__brain__lembrar`: why it did not hold, or what
 the spec now says. A refuted finding with no record comes back in the next review.
 
-## QA — só com superfície de usuário
+## QA — a validação local
 
-When the change has a user surface (the `qa.superficie` of the repo's effective config is set, or the criteria are
-about what a user sees), the criteria are run as a user by the `qa` step, **not here**.
+Every card's criteria are run by the `qa` step, **not here**, on every unit, with or without a user surface (without
+`qa.superficie` the `cli` adapter runs them). The run lives in the **head record**,
+`<git-common-dir>/esteira/qa/<card>/<head>.json`, written by `qa.mjs` in a temporary home it imposes, with the branch
+installed by the `Validação local` item of the base's `CLAUDE.md`. **The decision is the gate's, read from that
+record:** run the command of `## O portão local` below (it carries `--exigir-qa`) and read `falhas`.
 
-1. `mcp__brain__criterio`, `acao: "listar"`, `alvo: "<owner>/<repo>#<n>"`. Every criterion `verificado` **at the
-   current head** → continue.
-2. Otherwise close this pass with `PROXIMO: passo:qa <repo>#<n> --fase <k>`; the conductor dispatches the `qa` step
-   (`passo:qa`) and comes back to `passo:entregar` after it. Any criterion `reprovado` or `inconclusivo` at the
-   current head → it is not green: `PROXIMO: passo:implementar <pasta> --card <n>` with the criterion in the
-   argument, the conductor decides the routing.
-3. No user surface → say so in one line in the PR body and go on. A QA that cannot run is `PARADA caso=c` of the
-   `qa` step, never a skip made here.
+1. A failure that starts with `qa:` and says there is no record for the head, or a criterion `aberto` → close this
+   pass with `PROXIMO: passo:qa <repo>#<n> --fase <k>`; the conductor dispatches the `qa` step (`passo:qa`) and comes
+   back to `passo:entregar` after it.
+2. A criterion `reprovado` or `inconclusivo` in the record → it is not green: `PROXIMO: passo:implementar <pasta> --card <n>`
+   with the criterion in the argument, the conductor decides the routing.
+3. **After committing a fix for a finding** the head moved, and the new head has no record: the gate fails with `qa:`
+   and this pass closes in `PROXIMO: passo:qa <repo>#<n> --fase <k>` (rule 1). The conductor runs the QA and the
+   `codigo` panel again on that head and dispatches `entregar` once more. This step **never runs `qa.mjs` itself**:
+   the session that opens the PR does not produce its own evidence.
+
+The `criterio` tool (`acao: "listar"`) stays as a mirror and as the card comment; it is not the decision. A criterion
+`pulado` in the tool (a human's request, with its `fala_id`) is never run by the `qa` step and stays `aberto` in the
+record: write it to the `--criterios` file of the gate, `<git-common-dir>/esteira/card/<n>/criterios.json`, **before** reading `falhas`, or the gate sends it back to the
+`qa` step, which has nothing to run. A QA that cannot run is `PARADA caso=c` of the `qa` step, never a skip made here.
 
 ## O portão local
 
 With the tests green, every finding handled and the QA settled, run from the worktree:
 
-`node "<skills>/_esteira/portao-pr.mjs" --local --repo <owner>/<repo> --base <dev> --spec planning/<pasta>/spec.md --tratamento <arquivo> --card <n>`
+`node "<skills>/_esteira/portao-pr.mjs" --local --repo <owner>/<repo> --base <dev> --spec planning/<pasta>/spec.md --tratamento <git-common-dir>/esteira/card/<n>/tratamento.md [--criterios <git-common-dir>/esteira/card/<n>/criterios.json] --card <n> --exigir-qa`
+
+(`--criterios` only when this pass has a `pulado`.)
+
+With `--card` and `--exigir-qa` the gate **requires** the green local validation of the head, on every path (also on
+a PR with no opinion at all): it reads the head record of the card (`<git-common-dir>/esteira/qa/<card>/<head>.json`)
+and refuses, with a failure that starts with `qa:`, when there is no record, when a criterion is not `verificado`,
+when the evidence is of another head or when an evidence file changed. The `verificado` come only from the record. A
+`pulado` enters only through `--criterios <git-common-dir>/esteira/card/<n>/criterios.json` (a JSON with `card`, `k`, `estado: "pulado"` and the
+`fala_id` of the human's request); a `verificado` passed that way is ignored, with a note.
 
 Exit `0` → the verdict, tied to the head, is recorded in `<git-common-dir>/esteira/vereditos/<head>.json`. Exit `1` →
-a refusal with the reason in `falhas`: handle what it names (a finding without handling, a stale opinion, a
-criterion not `verificado`) and run it again; it is never bypassed and never edited around. Exit `2` → usage or
+a refusal with the reason in `falhas`: handle what it names (a finding without handling, a stale opinion, a `qa:`
+failure as `## QA` says) and run it again; it is never bypassed and never edited around. Exit `2` → usage or
 reading error: fix the argument. **A PR never opens without the green local verdict.**
 
 ## Antes de escrever o corpo: alguma decisão da spec caiu?
@@ -211,12 +232,19 @@ If one fell: **do not open the PR.** A PR against a spec known to be wrong is bo
    - [x] <critério 1 — como foi atendido, em meia linha>
    - [x] <critério 2 …>
 
+   ## Validação local
+   [um item por critério do registro do head, com o estado e o head em que rodou]
+   - [x] <k>. <critério> — <estado> no head `<sha12>` (evidência local, sha256 `<12>`)
+   Instalação: item Validação local do CLAUDE.md da base
+   <!-- ou "Instalação: worktree" quando a base não declara o item; nunca copie o comando -->
+
    ## Validação em dev
-   [checklist derivado dos critérios. Cada item começa por `[comando]` ou `[humano]`:
-    `[comando]` leva o comando em crase e o resultado esperado e roda pela sessão, sem pessoa;
-    `[humano]` diz o passo e quem valida — só esses vão ao humano]
-   - [ ] [comando] `node scripts/x.mjs` → código 0
+   [o que sobra depois do merge. Cada item começa por `[comando]` ou `[humano]`:
+    `[humano]` diz o passo e quem valida — é o que resta para validar depois do merge;
+    `[comando]` leva o comando em crase e o resultado esperado: é a rechecagem de integração que o trem do
+    `gm-release` roda no sha do corte, e já rodou verde no local]
    - [ ] [humano] <o passo, e quem valida>
+   - [ ] [comando] `node scripts/x.mjs` → código 0 (já verde no local em `<sha12>`)
 
    ## Contexto para revisão
    A especificação está no card #<n> (comentário `gm:spec`).
@@ -235,10 +263,16 @@ If one fell: **do not open the PR.** A PR against a spec known to be wrong is bo
    approves it after re-reading it against the criteria; it does not ask. Title: short, imperative, close to the card
    title.
 4. `gh pr create --repo <owner>/<repo> --base <base> --title "..." --body-file <file>`.
-5. Post the handling file as the `<!-- gm:g4 rodada=<rodada> -->` comment of the PR (create-or-update).
-6. **Publish the opinions:** `node "<skills>/_esteira/portao-pr.mjs" --publicar --repo <owner>/<repo> --pr <n> --base <dev> --card <n>`.
-   It requires the green local verdict of the PR head and posts the stored opinions as `gm:parecer` comments
-   (idempotent). Exit `1` → handle what `falhas` names. This is the only write of the script.
+5. **Publish the opinions and the handling:** `node "<skills>/_esteira/portao-pr.mjs" --publicar --repo <owner>/<repo> --pr <n> --base <dev> --card <n> --tratamento <git-common-dir>/esteira/card/<n>/tratamento.md`
+   (the same file the local gate judged). It requires the green local verdict of the PR head, posts the stored
+   opinions as `gm:parecer` comments and the handling file as the `<!-- gm:g4 rodada=<rodada> -->` comment
+   (create-or-update, only the exact bytes the `--local` judged), and ends by re-running the `portao` check of the
+   head (`gh run rerun`) when its run started before those comments; `check.acao` says what it did. Idempotent.
+   Exit `1` with a failure that starts with `check:` → run the same command again; never `gh run rerun` nor the
+   `gm:g4` by hand. Exit `2` whose message says `rodar de novo é seguro` (a `gh` that failed after some comments
+   were already posted) → the same: run the same command again. Any other exit `1` → handle what `falhas` names. Output with `condicoes.transicao: true` → the
+   PR has no `codigo` panel round, which this step never produces:
+   `PARADA caso=c: a PR caiu na regra antiga (sem gm:parecer); falta a rodada codigo do painel`.
 
 ## PR já aberta — parecer que chega depois
 
@@ -259,9 +293,9 @@ did, without its ceremony.
    enter the handling file, which holds only panel findings.
 4. **Every push to an open PR redoes the review of what it added:** the local gate; a panel `codigo` round over the
    **new** range only (`--range <head_revisado of the previous round>..HEAD`, read from that round's JSON); its
-   findings handled; the handling file of the new round, with the `Portão local:` line of the new head, posted as its
-   `<!-- gm:g4 rodada=<nova> -->` comment (step 5 of `## Abrir a PR`); `## O portão local` again; and step 6 of
-   `## Abrir a PR`. Without that comment `merge-dev.mjs` finds no handling for the round and stops. Do not toggle
+   findings handled; the handling file of the new round, with the `Portão local:` line of the new head, written over
+   `<git-common-dir>/esteira/card/<n>/tratamento.md`; `## O portão local` again; and step 5 of `## Abrir a PR` (the
+   `--publicar` with `--tratamento`, which posts it as the `<!-- gm:g4 rodada=<nova> -->` comment). Without that comment `merge-dev.mjs` finds no handling for the round and stops. Do not toggle
    draft→ready and do not ask for a re-review: that re-fires the whole review and burns quota.
 5. Then `## Board` (idempotent: a card already in 👀 Revisão stays), then `## Merge na dev`. Nothing pending and no new
    head → straight to them. `## Abrir a PR` never runs `gh pr create` for a branch whose PR already exists.
@@ -287,8 +321,9 @@ goes to production — `main` only moves through `gm-release`. The row `Merge na
    Otherwise (code `0`) act on `acao`:
    - `atualizar` → `git merge origin/<base>` in the worktree (a conflict stops here, naming the files), the local gate
      again, `git push`, then **always** a new panel round, as in `## PR já aberta` step 4 (the push of the join is a push to
-     an open PR): `--range <head_revisado of the previous round>..HEAD`, its findings handled, its
-     `gm:g4 rodada=<nova>` comment with `Portão local: verde em <novo head>`, the local verdict again. The gate only
+     an open PR): `--range <head_revisado of the previous round>..HEAD`, its findings handled, its handling file
+     with `Portão local: verde em <novo head>`, the local verdict again, and step 5 of `## Abrir a PR` (the
+     `--publicar` with `--tratamento`, which posts its `gm:g4 rodada=<nova>` comment). The gate only
      accepts a round whose `head_revisado` is the head or an ancestor with an empty diff since
      (`escolherRodada`), and a join brings the `dev` diff, so the old round never covers it. Then `merge-dev.mjs` again. At most **two** updates; after that,
      `PARADA caso=c: a PR não acompanha a dev depois de duas atualizações`.
@@ -327,7 +362,7 @@ session closes it on a "validado" outside the train.
 
 The step closes with the protocol line of `## Convenções de saída` below. The last line of the answer is exactly one of:
 
-- `PROXIMO: passo:qa <repo>#<n> --fase <k>` — user surface and the criteria are not `verificado` at the head.
+- `PROXIMO: passo:qa <repo>#<n> --fase <k>` — the local gate failed with `qa:`: no green head record (also after a fix commit moved the head).
 - `PROXIMO: passo:implementar <arquivo da task pendente> --card <n>` — a task is pending.
 - `PROXIMO: passo:implementar <pasta> --card <n>` with the criterion — a criterion came back `reprovado` (the conductor routes it).
 - `PROXIMO: passo:entregar <pasta> --card <n> --merge` — the PR is open and waits for CI.

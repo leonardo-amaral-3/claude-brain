@@ -125,7 +125,7 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
 Três portões valem para qualquer mudança, por ser repo público e por ter plugins e CLI: `node scripts/sem-dominio.mjs --termos <WS>/claude/brain-referencia/2026-12-02/termos.txt` sai `0`
 (sem `--permitir`; linha legítima que casa um termo leva `sem-dominio:ignorar`); mudou `.claude-plugin/`,
 `plugins/*/.claude-plugin/` ou um `hooks.json` → `node scripts/plugins-teste.mjs`; mudou `packages/brain-mcp/src/brain.ts`
-ou o `package.json` do pacote → `node packages/brain-mcp/scripts/cli-teste.mjs`; mudou `scripts/sem-dominio.mjs` →
+ou o `package.json` do pacote → `node packages/brain-mcp/scripts/cli-teste.mjs`; mudou o `package.json` ou o `package-lock.json` do pacote → também `node scripts/plugins-teste.mjs`; mudou `scripts/sem-dominio.mjs` →
 `node scripts/sem-dominio-teste.mjs`. Código `1` é **vermelho**; nenhum chama `claude`, `gh` nem a rede.
 
 Regras duras que **não** mudam: **o humano passa contexto e o Claude conduz a esteira** pela skill
@@ -149,6 +149,11 @@ As skills `gm-*` leem daqui o que é deste repo:
   `packages/brain-mcp/node_modules` faltando → parar com o motivo; prover fora do passo `entregar` (junction ao
   checkout principal ou `npm ci`).
 - **Segundo humano**: não.
+- **Validação local**: `./install.sh --skip-build` — o `qa.mjs` já roda numa casa temporária, com `claude`,
+  `codex` e `gh` bloqueados; a instalação viva nunca é tocada. O `install.sh` grava
+  `packages/brain-mcp/brain.config.json` na worktree (ignorado pelo git).
+- **Tag do release**: `v<versão do packages/brain-mcp/package.json>` — semver (ex.: v0.2.0), e não o calver do gm-release. Hotfix sobe o patch no package.json do pacote e nos arquivos que o acompanham (lock, os dois plugin.json, o marketplace.json), na própria PR. O npm publish é do mantenedor, à mão, depois do merge na main (ver docs/contributing.md, Releasing).
+- **Conferência do release**: `node scripts/plugins-teste.mjs` — também portão de quem muda o package.json ou o package-lock.json do pacote.
 
 ## Branches
 

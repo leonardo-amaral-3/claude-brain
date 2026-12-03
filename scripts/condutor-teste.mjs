@@ -780,7 +780,7 @@ console.log("épico: duas cadeias andam ao mesmo tempo, cada uma até a sua PR (
 
   // R1.3: o prompt gerado, no molde, só com isto
   const prompts = readdirSync(mu.estadoDir(78)).filter((f) => f.startsWith("prompt-")).sort();
-  afirmar(prompts.length === 2 * (1 + 2 + 1 + 1), `um prompt por sessão aberta (${prompts.length})`);
+  afirmar(prompts.length === 2 * (1 + 2 + 1 + 1 + 1), `um prompt por sessão aberta (planejar, duas tasks, qa, entregar e --merge) (${prompts.length})`);
   const todos = prompts.map((f) => readFileSync(join(mu.estadoDir(78), f), "utf8"));
   // O prompt é: marcador, corpo do passo, `Argumento: <arg>` e, depois, o bloco do despacho (o molde fixo).
   const molde = (t) => {
@@ -869,13 +869,13 @@ console.log("espera de CI: o condutor espera, depois abre o --merge");
   afirmar(mu.sessoes().length === 0, "com checks pendentes nenhuma sessão é aberta (nem o --merge)");
   escreverJson(join(mu.falso, "checks", "101.json"), [{ bucket: "pass" }, { bucket: "skipping" }]);
   const est = await esperarCondutor(mu, 5);
-  afirmar(unidade(est, 5).resultado === "concluida" && intervalos(mu).length === 1 && intervalos(mu)[0].estacao === "ship-merge", "sem pending → abre só o o passo entregar --merge, e a PR mergeada conclui a unidade");
+  afirmar(unidade(est, 5).resultado === "concluida" && igual(intervalos(mu).map((x) => x.estacao), ["qa", "ship-merge"]), "sem pending → abre só o qa (que roda sempre) e o passo entregar --merge, e a PR mergeada conclui a unidade");
 }
 {
   const mu = mundoSolo({ prs: [{ number: 101, state: "OPEN" }] });
   mu.iniciar();
   const est = await esperarCondutor(mu, 5);
-  afirmar(unidade(est, 5).resultado === "concluida" && intervalos(mu)[0].estacao === "ship-merge", "'no checks reported' → abre o --merge mesmo assim");
+  afirmar(unidade(est, 5).resultado === "concluida" && igual(intervalos(mu).map((x) => x.estacao), ["qa", "ship-merge"]), "'no checks reported' → abre o qa e o --merge mesmo assim");
 }
 {
   // ship sem PR: a guarda impede o laço
@@ -980,9 +980,83 @@ console.log("onda paralela: uma task fecha em PARADA, as outras ainda são junta
   mu.iniciar();
   const est = await esperarCondutor(mu, 5);
   const u = unidade(est, 5);
-  afirmar(u.resultado === "parada" && u.motivo === "task 2 travou", "a unidade para depois, com o motivo da task");
+  afirmar(u.resultado === "parada" && u.motivo === "task 2 travou" && u.caso === "b", `a unidade para depois, com o motivo e o caso da task (${u.caso}: ${u.motivo})`);
   afirmar(existsSync(join(mu.wtUnidade, "src", "a.txt")) && !existsSync(join(mu.wtUnidade, "src", "b.txt")), "a task 1, que fechou em PROXIMO, foi juntada; a 2 não");
   afirmar(mu.comentarios(5)[0].body.includes("- [x] 1 — a") && git(mu.checkout, "ls-remote", "origin", "feat/5-solo").split("\t")[0] === git(mu.wtUnidade, "rev-parse", "HEAD").trim(), "…e empurrada e marcada");
+}
+
+console.log("modo task: FIM com ✅ conta como PROXIMO, na onda paralela e na de uma task (#163)");
+{
+  const mu = mundoOnda({ claude: { comportamento: { "implement:5:1": { acao: "fim" }, "implement:5:3": { acao: "fim" } } }, duracaoMs: 300 });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  const wt = mu.wtUnidade;
+  afirmar(existsSync(join(wt, "src", "a.txt")) && existsSync(join(wt, "src", "b.txt")) && existsSync(join(wt, "src", "c.txt")), "as três tasks foram juntadas, a 1 e a 3 fechando em FIM");
+  const corpo = mu.comentarios(5)[0].body;
+  afirmar(corpo.includes("- [x] 1 — a") && corpo.includes("- [x] 2 — b") && corpo.includes("- [x] 3 — c"), `os três checkboxes marcados (${corpo})`);
+  afirmar(u.resultado === "concluida", `a frente segue até concluir, sem parar no FIM (${u.motivo || u.resultado})`);
+  const flog = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
+  afirmar(flog.includes("task 1 fechou em FIM com ✅: aceita como PROXIMO") && flog.includes("task 3 fechou em FIM com ✅: aceita como PROXIMO"), "o frente.log diz que o FIM com ✅ foi aceito como PROXIMO, nas duas ondas");
+}
+
+console.log("modo task: FIM sem ✅ para com caso c e motivo (#163)");
+{
+  const mu = mundoOnda({ claude: { comportamento: { "implement:5:3": { acao: "fim-sem-check" } } }, duracaoMs: 300 });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c", `FIM sem ✅ → parada com caso c (${u.resultado}, caso ${u.caso})`);
+  afirmar(u.motivo === "a task 3 fechou em FIM mas não está ✅ no último commit da branch", `o motivo nomeia a task e o FIM (${u.motivo})`);
+  afirmar(mu.comentarios(5)[0].body.includes("- [ ] 3 — c"), "o checkbox da task 3 não foi marcado");
+}
+
+console.log("modo task: FIM sem ✅ na onda paralela para com caso c (#163)");
+{
+  const mu = mundoOnda({ claude: { comportamento: { "implement:5:2": { acao: "fim-sem-check" } } }, duracaoMs: 300 });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c", `FIM sem ✅ na onda paralela → parada com caso c (${u.resultado}, caso ${u.caso})`);
+  afirmar(u.motivo === "a task 2 fechou em FIM mas não está ✅ no último commit da branch dela", `o motivo nomeia a task, o FIM e a branch dela (${u.motivo})`);
+  afirmar(existsSync(join(mu.wtUnidade, "src", "a.txt")), "a task 1, que fechou em PROXIMO com ✅, foi juntada");
+  const corpo = mu.comentarios(5)[0].body;
+  afirmar(corpo.includes("- [x] 1 — a") && corpo.includes("- [ ] 2 — b"), `só o checkbox da task 1 foi marcado (${corpo})`);
+  afirmar(!intervalos(mu).some((x) => x.task === "3"), "a onda seguinte não abriu");
+}
+
+console.log("parada de unidade nunca sai sem caso (#163)");
+{
+  const mu = mundoOnda({ claude: { comportamento: { "implement:5:3": { acao: "semlinha" } } }, duracaoMs: 300 });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c", `sessão de task sem linha → parada com o caso c padrão (${u.resultado}, caso ${u.caso})`);
+  afirmar(String(u.motivo).includes("saída sem linha de despacho"), `o motivo diz que a sessão saiu sem linha (${u.motivo})`);
+}
+
+console.log("modo task: PROXIMO sem ✅ para com caso c (#163)");
+{
+  const mu = mundoOnda({ claude: { comportamento: { "implement:5:3": { acao: "proximo-sem-check" } } }, duracaoMs: 300 });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c", `PROXIMO sem ✅ → parada com caso c (${u.resultado}, caso ${u.caso})`);
+  afirmar(u.motivo === "a task 3 fechou em PROXIMO mas não está ✅ no último commit da branch", `o motivo nomeia a task e o PROXIMO (${u.motivo})`);
+  afirmar(mu.comentarios(5)[0].body.includes("- [ ] 3 — c"), "o checkbox da task 3 não foi marcado");
+}
+
+console.log("passo implementar: em modo task a linha é PROXIMO (#163)");
+{
+  const texto = readFileSync(join(aqui, "..", "plugins", "gm", "skills", "esteira", "passos", "implementar.md"), "utf8");
+  const linhas = texto.split("\n");
+  const ini = linhas.findIndex((l) => l.startsWith("In **task mode** (`--task`) the task is one piece of a wave"));
+  const fimPar = ini < 0 ? -1 : linhas.findIndex((l, i) => i > ini && l.trim() === "");
+  const paragrafo = ini < 0 ? "" : linhas.slice(ini, fimPar < 0 ? undefined : fimPar).join("\n");
+  afirmar(
+    linhas.includes("- `FIM: <resumo>` — only when there is nothing left to deliver, and never in task mode.") && paragrafo.includes("PROXIMO: passo:implementar") && paragrafo.includes("PROXIMO: passo:entregar"),
+    "o passo implementar fecha o FIM em modo task e o parágrafo do modo task cita os dois PROXIMO",
+  );
 }
 
 console.log("retomada: matar o condutor no meio da onda e iniciar de novo (R1.5)");
@@ -1109,7 +1183,7 @@ console.log("F4a: o condutor chamado direto leva um card solo até a PR mergeada
   const ini = iniciarFrente(mu, 5, [], { script: CONDUTOR });
   const est = await esperarCondutor(mu, 5);
   afirmar(ini.status === 0 && unidade(est, 5).resultado === "concluida", `concluida (${unidade(est, 5).motivo || ""})`);
-  afirmar(est.versao === 2 && est.orcamento.reservado === 7 && est.orcamento.teto === 40, `estado v2 conta 7 sessões (4 da cadeia e 3 papéis do painel) no orçamento padrão de 40 (${JSON.stringify(est.orcamento)})`);
+  afirmar(est.versao === 2 && est.orcamento.reservado === 8 && est.orcamento.teto === 40, `estado v2 conta 8 sessões (5 da cadeia, o qa entre elas, e 3 papéis do painel) no orçamento padrão de 40 (${JSON.stringify(est.orcamento)})`);
   afirmar(unidade(est, 5).sessoes.every((x) => typeof x.intencao === "number" && typeof x.pid === "number"), "cada sessão gravou a intenção e depois o PID");
   const vagas = join(mu.cfg, "esteira", "vagas");
   afirmar(existsSync(vagas) && readdirSync(vagas).length === 0, "as vagas ficam em <CLAUDE_HOME>/esteira/vagas/ e saem todas soltas no fim");
@@ -1150,7 +1224,7 @@ console.log("F4a: várias frentes sob o mesmo semáforo global (R8)");
 {
   const r = await duasFrentes(1);
   afirmar(unidade(r.e5, 5).resultado === "concluida" && unidade(r.e6, 6).resultado === "concluida", `teto 1: as duas frentes concluem (${unidade(r.e5, 5).motivo || ""} ${unidade(r.e6, 6).motivo || ""})`);
-  afirmar(r.iv.length === 8 && !r.qualquer, `teto global 1: nenhuma das ${r.iv.length} sessões das duas frentes se sobrepõe`);
+  afirmar(r.iv.length === 10 && !r.qualquer, `teto global 1: nenhuma das ${r.iv.length} sessões das duas frentes se sobrepõe`);
 }
 {
   const r = await duasFrentes(2);
@@ -1175,7 +1249,7 @@ console.log("F4a: orçamento da frente (E5, R9 d)");
   // Teto maior na retomada: segue de onde estava.
   mu.iniciar(["--reabrir", "--orcamento", "10"]);
   const est3 = await esperarCondutor(mu, 5);
-  afirmar(unidade(est3, 5).resultado === "concluida" && est3.orcamento.reservado === 7, `com teto 10 a frente conclui, e a conta continua (${est3.orcamento.reservado})`);
+  afirmar(unidade(est3, 5).resultado === "concluida" && est3.orcamento.reservado === 8, `com teto 10 a frente conclui, e a conta continua (${est3.orcamento.reservado})`);
 }
 
 console.log("F4a/F4c: protocolo de despacho — o passo vai com marcador e arquivo; passo sem arquivo para a unidade");
@@ -1314,6 +1388,7 @@ function comQa(mu) {
   escreverJson(join(mu.cfg, "brain-workspaces.json"), { workspaces: [{ nome: "t", prefixo: mu.ws, qa: { superficie: "cli" } }] });
   writeFileSync(join(mu.passos, "qa.md"), "# Passo qa\n\nExecute os critérios.\n");
 }
+const argumentoDe = (mu, f) => /^Argumento: (.*)$/m.exec(readFileSync(join(mu.estadoDir(5), f), "utf8"))?.[1];
 const marcadores = (mu, n) => mu.comentarios(n).map((c) => /<!-- gm:resumo card=\d+ etapa=(\S+) chave=(\S+) -->/.exec(c.body)).filter(Boolean).map((m) => `${m[1]}:${m[2]}`);
 const semRepetir = (lista) => new Set(lista).size === lista.length;
 
@@ -1354,6 +1429,52 @@ console.log("F4a reta final: repo com qa → o passo qa roda antes do painel");
   afirmar(qa.filter((x) => x.evento === "inicio").length === 1 && fimQa < inicioPainel, "uma sessão de qa, terminada antes do primeiro papel do painel");
   afirmar(readFileSync(join(mu.estadoDir(5), "prompt-5-qa-1.txt"), "utf8").split("\n")[0] === "[esteira passo=qa card=own/repo#5 fase=1]", "o qa sai pelo protocolo novo, com o passo da F3");
   afirmar(u.qa?.head === rodadasCodigo(u)[0]?.head, "o qa vale para o head que o painel revisou");
+  afirmar(argumentoDe(mu, "prompt-5-qa-1.txt") === "5-solo --card 5", "com superfície declarada, o argumento do qa vai sem --superficie");
+}
+
+console.log("#154: o passo qa roda sempre; sem superfície declarada, com --superficie cli (R1, D1)");
+{
+  const mu = mundoSolo();
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "concluida", `concluida (${u.motivo || ""})`);
+  const qa = mu.sessoes().filter((x) => x.estacao === "qa");
+  const fimQa = qa.find((x) => x.evento === "fim")?.t ?? Infinity;
+  const inicioPainel = Math.min(...papeisDoPainel(mu).map((x) => x.inicio));
+  afirmar(qa.filter((x) => x.evento === "inicio").length === 1 && fimQa < inicioPainel, "sem qa.superficie: uma sessão de qa, terminada antes do primeiro papel do painel");
+  afirmar(argumentoDe(mu, "prompt-5-qa-1.txt") === "5-solo --card 5 --superficie cli", `o argumento do qa leva --superficie cli (${argumentoDe(mu, "prompt-5-qa-1.txt")})`);
+  afirmar(u.qa?.head === rodadasCodigo(u)[0]?.head, "o qa vale para o head que o painel revisou");
+}
+
+console.log("#154: o entregar commita e pede o qa sem PR → nova volta de qa e painel no head novo, limitada por VOLTAS_QA");
+{
+  const mu = mundoSolo({ claude: { comportamento: { "ship:5": { acao: "pedir-qa", commitar: true, vezes: 1 } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "concluida", `concluida depois da segunda volta (${u.motivo || ""})`);
+  const ordem = intervalos(mu).map((x) => x.estacao).filter((e) => e !== "implement" && e !== "plan-tasks");
+  afirmar(igual(ordem, ["qa", "ship", "qa", "ship", "ship-merge"]), `qa, entregar, qa de novo, entregar e --merge (${ordem.join(", ")})`);
+  const rodadas = rodadasCodigo(u);
+  afirmar(rodadas.length === 2 && rodadas[0].head !== rodadas[1].head && u.qa?.head === rodadas[1].head, "o segundo qa e o segundo painel valem para o head novo, o do commit do entregar");
+  const qas = intervalos(mu).filter((x) => x.estacao === "qa");
+  const papeis = papeisDoPainel(mu).map((x) => x.inicio).sort((a, b) => a - b);
+  afirmar(qas[1]?.fim < papeis[3], "o segundo qa termina antes do segundo painel");
+  afirmar(argumentoDe(mu, "prompt-5-qa-2.txt") === "5-solo --card 5 --superficie cli", "o segundo qa também leva --superficie cli");
+}
+{
+  const mu = mundoSolo({ claude: { comportamento: { "ship:5": { acao: "pedir-qa", commitar: false, vezes: 1 } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "parada" && /^o passo entregar fechou em PROXIMO mas não há PR aberta da branch, e o head [0-9a-f]{12} já passou pelo qa/.test(u.motivo ?? "") && /o entregar pediu: PROXIMO: passo:qa/.test(u.motivo), `sem commit novo, a unidade para, citando o head e o que o entregar pediu (${u.motivo})`);
+  afirmar(mu.sessoes().filter((x) => x.evento === "inicio" && x.estacao === "qa").length === 1, "e o qa não roda de novo no mesmo head");
+}
+{
+  const mu = mundoSolo({ claude: { comportamento: { "ship:5": { acao: "pedir-qa", commitar: true } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "parada" && u.motivo === "o passo qa não fechou o head em 3 voltas", `passado o VOLTAS_QA, a unidade para (${u.motivo})`);
+  const inicios = (e) => mu.sessoes().filter((x) => x.evento === "inicio" && x.estacao === e).length;
+  afirmar(inicios("qa") === 3 && inicios("ship") === 3, `três voltas de qa e de entregar, nenhuma a mais (${inicios("qa")} qa, ${inicios("ship")} entregar)`);
 }
 {
   const mu = mundoSolo({ claude: { comportamento: { "qa:5": { acao: "parada", motivo: "sem fixture de login", caso: "c" } } } });
@@ -1395,7 +1516,7 @@ console.log("F4a resumo por etapa no card (R10)");
   const u = unidade(est, 5);
   const noCard = marcadores(mu, 5);
   const naPr = marcadores(mu, u.pr);
-  afirmar(igual(noCard.map((m) => m.split(":")[0]), ["implement", "painel", "entregar"]), `um comentário por etapa no card, na ordem (${noCard.join(", ")})`);
+  afirmar(igual(noCard.map((m) => m.split(":")[0]), ["implement", "qa", "painel", "entregar"]), `um comentário por etapa no card, na ordem (${noCard.join(", ")})`);
   afirmar(igual(naPr, [`final:pr-${u.pr}`]), `o resumo final vai na PR (${naPr.join(", ")})`);
   const painel = mu.comentarios(5).find((c) => c.body.includes("etapa=painel"))?.body || "";
   afirmar(/Divergências: nenhuma\./.test(painel) && /Custo até aqui: \d+ de 40 sessões/.test(painel) && painel.includes(rodadasCodigo(u)[0]?.rodada), "o resumo do painel traz a rodada, as divergências e o custo em sessões");

@@ -36,6 +36,31 @@ vermelho, e `2` significa que a medição não aconteceu (também vermelho).
 
 Nenhum teste chama `claude`, `codex` ou `gh` de verdade, e nenhum toca a rede nem o seu `~/.claude`.
 
+## Release
+
+- A versão mora em `packages/brain-mcp/package.json`. O `package-lock.json`, os dois `plugin.json` e as
+  duas entradas de `.claude-plugin/marketplace.json` levam o mesmo número, o servidor MCP o lê em tempo
+  de execução, e `node scripts/plugins-teste.mjs` falha quando eles divergem. Suba todos juntos, numa
+  branch de card, antes da PR do release.
+- Semver: funcionalidade nova sobe o minor, correção sobe o patch. Hotfix na `main` sobe o patch na
+  própria PR.
+- A tag do release é `v<essa versão>` (ex.: `v0.2.0`), na `main`, depois do merge da PR do release — e
+  não a tag de calendário que a skill `release` usa por padrão (este repo a declara no `CLAUDE.md`, item
+  **Tag do release**).
+- As notas da `v0.2.0` levam uma linha dizendo que quem já tinha o plugin `gm` instalado o reinstala: a
+  `main` já anunciava o `gm` 0.2.0 com conteúdo mais antigo, e um cliente que compara números pode não
+  atualizar.
+- Antes do primeiro release semver, o mantenedor protege as tags `v*` nas configurações do repositório
+  (as travas da tag acima são instrução para a skill `release`, não código).
+- O `npm publish` roda **depois** do merge na `main`, à mão, pelo mantenedor (a conta do npm tem 2FA),
+  dentro de `packages/brain-mcp`, a partir de um checkout em que `git status --porcelain` sai vazio e o
+  `HEAD` é a tag (`git rev-parse HEAD` = `git rev-parse v<versão>^{}`). Antes dele:
+  `node scripts/plugins-teste.mjs` sai `0`; `rm -rf dist && npm ci && npm run build`, e então
+  `npm run smoke` contra a config e o índice do próprio mantenedor (o smoke sobe o servidor e confere
+  que o `initialize` anuncia a versão); `npm pack --dry-run` lista o que sai. O `dist/` não é
+  versionado, então sem isso um build velho seria publicado, e o npm nunca aceita o mesmo número duas
+  vezes. Nada na esteira publica.
+
 ## O que nunca entra
 
 O repo é público. Nenhum dado de cliente, de empresa ou de produto: nem em spec, fixture, golden, mensagem

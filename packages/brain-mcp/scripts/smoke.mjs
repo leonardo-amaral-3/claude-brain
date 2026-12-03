@@ -80,7 +80,9 @@ const init = await request("initialize", {
   clientInfo: { name: "smoke", version: "0" },
 });
 if (!init.result?.serverInfo?.name) fail("initialize sem serverInfo");
-console.log("initialize OK:", init.result.serverInfo.name, "| instructions:", !!init.result.instructions);
+const versaoPacote = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+if (init.result.serverInfo.version !== versaoPacote) fail(`initialize anuncia a versão ${init.result.serverInfo.version}, e o package.json diz ${versaoPacote}`);
+console.log("initialize OK:", init.result.serverInfo.name, init.result.serverInfo.version, "| instructions:", !!init.result.instructions);
 notify("notifications/initialized", {});
 
 const list = await request("tools/list", {});
