@@ -5,7 +5,8 @@
 //
 //   node condutor.mjs iniciar  --card <owner>/<repo>#<n> --workspace <dir> --checkout <dir> --base <dev>
 //                              --entrega-arquivo <arquivo> [--paralelo <n>] [--orcamento <n>] [--spec <caminho>]
-//                              [--limite-min <m>] [--reabrir]
+//                              [--limite-min <m>] [--reabrir] [--cadeia <k>] [--origem <owner>/<repo>#<n>]
+//                              [--teto-cadeia <t>] [--teto-achados <t>]
 //   node condutor.mjs conduzir --dir <pasta de estado>
 //   node condutor.mjs estado   --dir <pasta de estado> [--esperar <s>]
 //
@@ -33,6 +34,17 @@
 //   - `entregar` (e `entregar --merge` com a PR aberta) corrige os achados e só então abre ou mergeia a PR.
 //   - Resumo por etapa no card (R10): um comentário `<!-- gm:resumo card=<n> etapa=<e> chave=<k> -->` por
 //     etapa, conferido no card antes de escrever (nunca repetido na retomada); o resumo final vai na PR.
+//
+// Achado vira frente (#161). Uma sessão que tria um achado num card novo anuncia no card de origem
+// (`<!-- gm:achado card=<owner>/<repo>#<m> -->`, ou a linha fixa de `## Origem` como rede no fim). O condutor
+// varre os anúncios de autor com escrita depois de cada sessão (só o card da unidade, fora da vaga) e no fim
+// (tudo, com a rede), e lança `iniciar` para o card achado com `--cadeia k+1`, `--origem` e os tetos herdados,
+// no mesmo semáforo e com orçamento próprio. Não despacha (e diz o motivo no card de origem): outro repo, já
+// conduzido, desligado, fechado, autor sem escrita, fora do board, S1 (`caso=a`), teto da cadeia (padrão 2) ou
+// de achados por frente (padrão 3, os dois `caso=d`). Cada achado é tratado uma vez (`achados` no estado e o
+// marcador `gm:achado-frente` no card de origem); falha vai ao log e ao estado e nunca para a frente. O
+// arquivo `<CLAUDE_HOME>/esteira/sem-despacho` desliga o despacho em todas as frentes da máquina. Frente com
+// `cadeia >= 1` não mergeia sozinha: com a PR aberta e o CI verde, para com `caso=c` antes do `--merge`.
 import { spawn, spawnSync } from "node:child_process";
 import {
   closeSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync,
@@ -66,6 +78,15 @@ const BATIMENTO_RENOVA_MS = 30_000;
 const ESTE_ARQUIVO = fileURLToPath(import.meta.url);
 const FINAIS = new Set(["concluida", "parada", "pulada"]);
 const AUTORES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+// Achado vira frente (#161): tetos herdados pela frente despachada, prazo de cada chamada da varredura (abaixo do
+// `BATIMENTO_VIVO_MS`), os marcadores que a skill `gm-triage` escreve e o desligamento global.
+export const TETO_CADEIA_PADRAO = 2;
+export const TETO_ACHADOS_PADRAO = 3;
+export const GH_VARREDURA_MS = 60_000;
+export const MARCA_ACHADO = /<!-- gm:achado card=([\w.-]+)\/([\w.-]+)#(\d+) -->/g;
+export const ORIGEM_ACHADO = /achado durante o passo [a-z-]+ do card ([\w.-]+\/[\w.-]+)#(\d+)/;
+export const marcaFrente = (card, resultado) => `<!-- gm:achado-frente card=${card} resultado=${resultado} -->`;
+export const semDespacho = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "esteira", "sem-despacho");
 // Marca no ambiente das sessões de papel do painel: a retomada acha por ela as que o condutor caído deixou.
 const MARCA_PAINEL = "GM_ESTEIRA_PAINEL";
 
@@ -150,6 +171,13 @@ function inteiroOpcional(v) {
   return Number.isInteger(n) && n >= 1 ? n : false;
 }
 
+// Um inteiro >= 0 vindo da CLI (cadeia e tetos do #161), ou null quando a opção não veio; `false` quando veio inválida.
+function inteiroNaoNegativo(v) {
+  if (v === undefined) return null;
+  if (typeof v !== "string" || !/^\d+$/.test(v)) return false;
+  return Number(v);
+}
+
 // A linha `Paralelo` do `## Convenções da esteira` do CLAUDE.md do workspace (`- **Paralelo**: 3`).
 function paraleloDoClaudeMd(workspace) {
   const arq = join(workspace, "CLAUDE.md");
@@ -182,6 +210,17 @@ function iniciar(o) {
   if (orcamento === false) return erroArg(`--orcamento inválido: ${o.orcamento}`);
   const limiteMin = o["limite-min"] === undefined ? 120 : Number(o["limite-min"]);
   if (!(limiteMin > 0)) return erroArg(`--limite-min inválido: ${o["limite-min"]}`);
+  const inteiros = {};
+  for (const f of ["cadeia", "teto-cadeia", "teto-achados"]) {
+    inteiros[f] = inteiroNaoNegativo(o[f]);
+    if (inteiros[f] === false) return erroArg(`--${f} inválido: ${o[f]}`);
+  }
+  let origem = null;
+  if (o.origem !== undefined) {
+    const oc = parseCard(o.origem === true ? "" : o.origem);
+    if (!oc) return erroArg(`--origem inválido: ${o.origem} (esperava <owner>/<repo>#<n>)`);
+    origem = `${oc.repoCompleto}#${oc.n}`;
+  }
 
   const dir = pastaDeEstado(card);
   let est;
@@ -223,6 +262,12 @@ function iniciar(o) {
     inicio: anterior.inicio || agora(),
     terminal: false,
     unidades,
+    // Achado vira frente (#161): estado antigo lê com os padrões.
+    cadeia: inteiros.cadeia ?? anterior.cadeia ?? 0,
+    origem: origem ?? anterior.origem ?? null,
+    tetoCadeia: inteiros["teto-cadeia"] ?? anterior.tetoCadeia ?? TETO_CADEIA_PADRAO,
+    tetoAchados: inteiros["teto-achados"] ?? anterior.tetoAchados ?? TETO_ACHADOS_PADRAO,
+    achados: anterior.achados || {},
   };
   // O estado vai para o disco antes do spawn: o filho o lê no construtor.
   salvarEstado(dir, novo);
@@ -240,6 +285,19 @@ function iniciar(o) {
 }
 
 // ── estado ──────────────────────────────────────────────────────────────────
+// O orçamento da frente que um achado despachou (R7), lido do estado dela; sem frente ou ilegível → null.
+function orcamentoDoAchado(chave, resultado) {
+  if (resultado !== "despachada" && resultado !== "ja-conduzido") return null;
+  const card = parseCard(chave);
+  if (!card) return null;
+  try {
+    const o = carregarEstado(pastaDeEstado(card))?.orcamento;
+    return o ? { reservado: o.reservado, teto: o.teto } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function estadoCmd(o) {
   if (!o.dir || o.dir === true) return erroArg("falta --dir");
   const resumo = () => {
@@ -284,6 +342,14 @@ async function estadoCmd(o) {
       condutor: vivo(est) ? "vivo" : "morto",
       orcamento: est.orcamento ? { reservado: est.orcamento.reservado, teto: est.orcamento.teto } : null,
       unidades: est.unidades.map((u) => ({ card: u.card, estacao: u.estacao, pr: u.pr ?? null, resultado: u.resultado ?? null, motivo: u.motivo ?? null, caso: u.caso ?? null })),
+      cadeia: est.cadeia ?? 0,
+      achados: Object.entries(est.achados || {}).map(([card, a]) => ({
+        card,
+        resultado: a.resultado,
+        caso: a.caso ?? null,
+        cadeia: a.cadeia ?? null,
+        orcamento: orcamentoDoAchado(card, a.resultado),
+      })),
     }),
   );
   return 0;
@@ -1100,6 +1166,15 @@ class Condutor {
         if (++guardas.merge > 3) return this.parar(u, `a PR #${pr.number} não foi mergeada depois de 3 passadas do passo entregar --merge`);
         await this.resumirEntrega(u, pr);
         await this.esperarCi(u, pr);
+        // R3b (#161): frente despachada por achado não mergeia sozinha; o merge na dev é onde um humano lê.
+        const k = this.est.cadeia ?? 0;
+        if (k >= 1) {
+          this.resumir(u, "merge", `pr-${pr.number}`, [
+            "<!-- gm:parada caso=c -->",
+            `Frente despachada por achado (cadeia ${k}): a PR #${pr.number} está pronta e o CI passou; o merge na dev espera o humano.`,
+          ]);
+          return this.parar(u, `frente despachada por achado (cadeia ${k}): a PR #${pr.number} está pronta; o merge na dev espera o humano`, "c");
+        }
         const rodada = await this.prepararEntrega(u, pasta, guardas);
         if (!rodada) return;
         u.estacao = "ship-merge";

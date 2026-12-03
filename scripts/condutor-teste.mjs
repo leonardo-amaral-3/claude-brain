@@ -1499,5 +1499,68 @@ console.log("G4 da F4a: um condutor por frente, gm:tasks só de quem escreve, pa
   try { process.kill(-orfa.pid, "SIGKILL"); } catch {}
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Achado vira frente (#161): flags do iniciar, campos do estado e a frente despachada que não mergeia (R3b).
+console.log("achado vira frente (#161): flags, estado com cadeia e achados, frente despachada não mergeia");
+{
+  const mu = mundoSolo();
+  for (const [flag, valor] of [["--cadeia", "-1"], ["--teto-cadeia", "x"], ["--teto-achados", "-2"], ["--origem", "lixo"]]) {
+    const r = mu.iniciar([flag, valor]);
+    afirmar(r.status === 2 && r.stderr.includes(`${flag} inválido: ${valor}`), `iniciar ${flag} ${valor} → código 2 com a mensagem da flag (${r.status}: ${r.stderr.trim()})`);
+  }
+  afirmar(!existsSync(join(mu.estadoDir(5), "estado.json")), "nenhuma flag inválida cria a pasta de estado");
+}
+{
+  // Estado antigo, sem os campos novos: o `estado` lê com os padrões.
+  const mu = mundoSolo();
+  const dir = mu.estadoDir(5);
+  mkdirSync(dir, { recursive: true });
+  escreverJson(join(dir, "estado.json"), { versao: 2, card: `${OWNER}/${REPO}#5`, terminal: true, batimento: 0, orcamento: { teto: 40, reservado: 3, motivos: [] }, unidades: [] });
+  const r = rodar("node", [CONDUTOR, "estado", "--dir", dir], { env: mu.env });
+  let j = null;
+  try { j = JSON.parse(r.stdout); } catch {}
+  afirmar(r.status === 0 && j?.cadeia === 0 && igual(j?.achados, []), `estado antigo lê com cadeia 0 e achados [] (${r.stdout.trim() || r.stderr.trim()})`);
+  // Um achado despachado traz o orçamento da frente dele; um sem frente, null.
+  const e = lerJson(join(dir, "estado.json"));
+  e.cadeia = 1;
+  e.achados = {
+    [`${OWNER}/${REPO}#9`]: { origem: 5, resultado: "despachada", caso: null, cadeia: 2 },
+    [`${OWNER}/${REPO}#10`]: { origem: 5, resultado: "teto-cadeia", caso: "d", cadeia: 2 },
+  };
+  escreverJson(join(dir, "estado.json"), e);
+  mkdirSync(mu.estadoDir(9), { recursive: true });
+  escreverJson(join(mu.estadoDir(9), "estado.json"), { versao: 2, card: `${OWNER}/${REPO}#9`, terminal: true, batimento: 0, orcamento: { teto: 40, reservado: 1, motivos: [] }, unidades: [] });
+  const r2 = rodar("node", [CONDUTOR, "estado", "--dir", dir], { env: mu.env });
+  let j2 = null;
+  try { j2 = JSON.parse(r2.stdout); } catch {}
+  afirmar(
+    j2?.cadeia === 1 &&
+      igual(j2?.achados, [
+        { card: `${OWNER}/${REPO}#9`, resultado: "despachada", caso: null, cadeia: 2, orcamento: { reservado: 1, teto: 40 } },
+        { card: `${OWNER}/${REPO}#10`, resultado: "teto-cadeia", caso: "d", cadeia: 2, orcamento: null },
+      ]),
+    `estado traz cadeia e achados com o orçamento da despachada (${r2.stdout.trim()})`,
+  );
+}
+{
+  // Critério 5: frente despachada (cadeia 1) com a PR aberta e o CI verde para com caso=c, sem abrir o --merge.
+  const mu = mundoSolo({ prs: [{ number: 101, state: "OPEN" }] });
+  escreverJson(join(mu.falso, "checks", "101.json"), [{ bucket: "pass" }]);
+  const r = mu.iniciar(["--cadeia", "1", "--origem", `${OWNER}/${REPO}#4`]);
+  afirmar(r.status === 0, `a frente despachada nasce (${r.stderr.trim()})`);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(est.cadeia === 1 && est.origem === `${OWNER}/${REPO}#4` && est.tetoCadeia === 2 && est.tetoAchados === 3 && igual(est.achados, {}), "o estado grava cadeia, origem, os tetos padrão e achados vazio");
+  afirmar(u.resultado === "parada" && u.caso === "c" && /PR #101/.test(u.motivo) && /merge na dev espera o humano/.test(u.motivo), `a unidade para com caso=c citando a PR (${u.caso}: ${u.motivo})`);
+  afirmar(!mu.sessoes().some((x) => x.estacao === "ship-merge"), "nenhuma sessão ship-merge");
+  afirmar(mu.comentarios(5).some((c) => c.body.includes("<!-- gm:parada caso=c -->") && c.body.includes("PR #101")), "comentário no card com <!-- gm:parada caso=c -->");
+  // Retomar com --reabrir não muda: a regra é da cadeia.
+  const r2 = mu.iniciar(["--reabrir"]);
+  afirmar(r2.status === 0, "retomada com --reabrir");
+  const est2 = await esperarCondutor(mu, 5);
+  afirmar(est2.cadeia === 1 && unidade(est2, 5).caso === "c" && !mu.sessoes().some((x) => x.estacao === "ship-merge"), "a cadeia atravessa o reinício e a unidade para de novo, sem --merge");
+  afirmar(mu.comentarios(5).filter((c) => c.body.includes("<!-- gm:parada caso=c -->")).length === 1, "o comentário da parada não se repete");
+}
+
 console.log(falhas === 0 ? "\ntudo verde" : `\n${falhas} falha(s)`);
 process.exit(falhas === 0 ? 0 : 1);
