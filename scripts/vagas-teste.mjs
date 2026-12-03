@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const lib = join(aqui, "..", "skills", "_esteira", "lib", "vagas.mjs");
-const { criarVagas, pastaDeVagas } = await import(pathToFileURL(lib).href);
+const { criarVagas, pastaDeVagas, inicioDoProcesso, processoVivo, tomarTravaDeProcesso } = await import(pathToFileURL(lib).href);
 
 let falhas = 0;
 const afirmar = (ok, msg) => {
@@ -111,7 +111,7 @@ const maxJuntos = (iv) => {
   const filha = spawn(process.execPath, ["-e", "setTimeout(()=>{},3000)"]);
   afirmar(lib.trocarPid(filha.pid) === true, "trocarPid devolve true");
   const conteudo = readFileSync(join(v.dir, "1"), "utf8");
-  afirmar(conteudo.startsWith(`${filha.pid} `) && conteudo.endsWith(lib.ficha), "a vaga guarda o PID da filha e a mesma ficha");
+  afirmar(conteudo.startsWith(`${filha.pid} `) && conteudo.split(" ")[1] === lib.ficha, "a vaga guarda o PID da filha e a mesma ficha");
   const outro = criarVagas({ env, teto: 1, passoMs: 5, esperaMs: 80 });
   let erro = null;
   await outro.reservar("b").catch((e) => (erro = e));
@@ -139,6 +139,56 @@ const maxJuntos = (iv) => {
 {
   const env = novoEnv();
   afirmar(pastaDeVagas(env) === join(env.CLAUDE_CONFIG_DIR, "esteira", "vagas"), "pasta em <CLAUDE_HOME>/esteira/vagas");
+}
+
+// 8. PID reaproveitado: a vaga guarda o início do processo; PID vivo com outro início vale como morto.
+{
+  const env = novoEnv();
+  const v = criarVagas({ env, teto: 1, passoMs: 5, esperaMs: 300 });
+  const meu = inicioDoProcesso(process.pid);
+  afirmar(meu === null || processoVivo(process.pid, meu), "o próprio processo, com o início certo, está vivo");
+  if (meu !== null) {
+    afirmar(!processoVivo(process.pid, "1"), "mesmo PID com outro início vale como morto (PID reaproveitado)");
+    writeFileSync(join(v.dir, "1"), `${process.pid} ficha-de-outro 1`);
+    const l = await v.reservar("x");
+    afirmar(l.vaga === 1 && readFileSync(join(v.dir, "1"), "utf8").split(" ")[1] === l.ficha, "vaga de PID reaproveitado é recolhida");
+    l();
+  } else console.log("ok: (sem /proc: o caso do PID reaproveitado não se aplica)");
+}
+
+// 9. Vários processos disputando a mesma vaga morta: a recolha nunca dá a vaga a dois (teto 1).
+{
+  const env = novoEnv();
+  const log = join(casa, "log9");
+  writeFileSync(log, "");
+  const v = criarVagas({ env, teto: 1 });
+  const morto = spawnSync(process.execPath, ["-e", "0"]).pid;
+  writeFileSync(join(v.dir, "1"), `${morto} ficha-morta`);
+  await rodarFilhos(env, log, 1, 6, 60);
+  const iv = intervalos(log);
+  afirmar(iv.length === 6 && maxJuntos(iv) === 1, `6 processos sobre uma vaga morta: nunca dois juntos (viu ${maxJuntos(iv)})`);
+}
+
+// 10. Faxina: `.novo` velho de processo caído sai na criação do semáforo; trava de processo exclusiva.
+{
+  const env = novoEnv();
+  const v0 = criarVagas({ env, teto: 1 });
+  const sobra = join(v0.dir, "1.abc.novo");
+  writeFileSync(sobra, "x");
+  const { utimesSync } = await import("node:fs");
+  utimesSync(sobra, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
+  criarVagas({ env, teto: 1 });
+  afirmar(!existsSync(sobra), "`.novo` órfão mais velho que 1 min é removido");
+  const trava = join(casa, "trava-condutor");
+  const s1 = tomarTravaDeProcesso(trava);
+  const s2 = tomarTravaDeProcesso(trava);
+  afirmar(typeof s1 === "function" && s2 === null, "trava de processo: o segundo não entra enquanto o primeiro vive");
+  s1();
+  const morto = spawnSync(process.execPath, ["-e", "0"]).pid;
+  writeFileSync(trava, `${morto} ficha`);
+  const s3 = tomarTravaDeProcesso(trava);
+  afirmar(typeof s3 === "function", "trava de dono morto é tomada");
+  s3();
 }
 
 rmSync(casa, { recursive: true, force: true });

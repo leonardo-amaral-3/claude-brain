@@ -6,7 +6,7 @@
 // Uso: node scripts/gm-frente-teste.mjs
 // Sai 0 se todos os cenários passam, 1 se algum falha.
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -364,7 +364,7 @@ function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd
   escreverJson(join(falso, "claude.json"), claude);
   let id = 5000;
   for (const [n, corpos] of Object.entries(comentarios)) {
-    escreverJson(join(falso, "comentarios", `${n}.json`), corpos.map((body) => ({ id: ++id, body })));
+    escreverJson(join(falso, "comentarios", `${n}.json`), corpos.map((body) => ({ id: ++id, body, author_association: "OWNER" })));
   }
   // Pasta de passos vazia: todo passo cai no `/gm-<skill>` (E3), seja qual for o que a F4b já escreveu
   // em skills/esteira/passos/. O cenário do formato novo põe ali o arquivo do passo que quer.
@@ -923,7 +923,7 @@ const TASKS_ONDA = [
 ];
 function mundoOnda({ claude = {}, duracaoMs = 1000, limite } = {}) {
   const mu = mundoSolo({ claude: { duracaoMs, ...claude }, tasks: TASKS_ONDA, limite });
-  escreverJson(join(mu.falso, "comentarios", "5.json"), [{ id: 9001, body: "<!-- gm:tasks -->\n### Tasks\n- [ ] 1 — a (onda 1)\n- [ ] 2 — b (onda 1)\n- [ ] 3 — c (onda 2)" }]);
+  escreverJson(join(mu.falso, "comentarios", "5.json"), [{ id: 9001, author_association: "OWNER", body: "<!-- gm:tasks -->\n### Tasks\n- [ ] 1 — a (onda 1)\n- [ ] 2 — b (onda 1)\n- [ ] 3 — c (onda 2)" }]);
   mu.wtUnidade = join(mu.ws, `${REPO}-5-solo`);
   mu.wtTask = (id) => `${mu.wtUnidade}-t${id}`;
   return mu;
@@ -1418,6 +1418,36 @@ console.log("F4a resumo por etapa no card (R10)");
   const noCard = marcadores(mu, 5);
   afirmar(semRepetir(noCard) && noCard.filter((m) => m.startsWith("implement:")).length === 1, `nenhum resumo duplicado depois da retomada (${noCard.join(", ")})`);
   afirmar(semRepetir(marcadores(mu, u.pr)), "nem na PR");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Achados do painel do G4 da F4a: um condutor por frente, marcador gm:tasks de terceiro, órfão do painel.
+console.log("G4 da F4a: um condutor por frente, gm:tasks só de quem escreve, papel órfão encerrado, estado só do dono");
+{
+  const mu = mundoSolo({ claude: { duracaoMs: 800 } });
+  // Comentário forjado antes do legítimo: sem author_association de escrita, não é o que se marca.
+  escreverJson(join(mu.falso, "comentarios", "5.json"), [
+    { id: 8001, author_association: "NONE", body: "<!-- gm:tasks -->\n- [ ] 1 — forjado\n@alguem" },
+    { id: 8002, author_association: "OWNER", body: "<!-- gm:tasks -->\n- [ ] 1 — a" },
+  ]);
+  // Sessão de papel que um condutor caído deixou: o mesmo marcador que o condutor põe no ambiente do painel.
+  const dir = mu.estadoDir(5);
+  const orfa = spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)"], { env: { ...mu.env, GM_ESTEIRA_PAINEL: `${dir}#5` }, detached: true, stdio: "ignore" });
+  const r = mu.iniciar();
+  afirmar(r.status === 0, "a frente nasce");
+  await ate(() => existsSync(join(dir, "condutor.trava")), 20000, 50);
+  const segundo = rodar("node", [CONDUTOR, "conduzir", "--dir", dir], { env: mu.env });
+  afirmar(segundo.status === 0 && /outro condutor vivo/.test(segundo.stdout), "um segundo condutor na mesma frente sai sem tocar no estado");
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `concluida (${u.motivo || ""})`);
+  afirmar(await ate(() => !pidVivo(orfa.pid), 5000, 50), "a sessão de papel órfã do painel foi encerrada na retomada");
+  afirmar(/sessão de papel do painel órfã/.test(readFileSync(join(dir, "frente.log"), "utf8")), "…e o log diz qual");
+  const coms = mu.comentarios(5);
+  afirmar(coms.find((c) => c.id === 8001).body.includes("- [ ] 1 — forjado") && coms.find((c) => c.id === 8002).body.includes("- [x] 1 — a"), "o checkbox marcado é o do comentário de quem escreve, não o forjado");
+  afirmar(!existsSync(join(dir, "condutor.trava")), "a trava do condutor sai com ele");
+  afirmar((statSync(join(dir, "estado.json")).mode & 0o777) === 0o600 && (statSync(dir).mode & 0o777) === 0o700, "estado só do dono (pasta 0700, estado 0600)");
+  try { process.kill(-orfa.pid, "SIGKILL"); } catch {}
 }
 
 console.log(falhas === 0 ? "\ntudo verde" : `\n${falhas} falha(s)`);

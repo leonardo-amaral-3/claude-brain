@@ -12,9 +12,15 @@
 //   reservarOrcamento(est, motivo)       consome 1 unidade na memória:
 //                                        {ok:true, reservado, teto} | {ok:false, parada:{caso:"d", motivo}}
 //   reservarOrcamentoGravando(dir, est, motivo)   idem, e grava no disco ANTES de devolver (antes do disparo)
+//   devolverOrcamento(est, motivo)       estorna 1 unidade quando se sabe que o disparo não aconteceu
+//                                        (sem vaga, `claude` que não abriu); o chamador grava em seguida
+//   registrarGasto(est, motivo)          conta 1 unidade já gasta, mesmo acima do teto (a sessão que o
+//                                        painel abriu por dentro, como o fallback GPT→Claude do papel)
 //   registrarIntencao(u, {id, estacao, task, prompt?, saida?, erro?})   põe a sessão em `u.sessoes`
 //                                        com `intencao` e sem `pid`; o chamador grava o estado em seguida
-//   registrarPid(u, id, pid)             grava o PID da filha na sessão (depois do spawn)
+//   registrarPid(u, id, pid, inicio?)    grava o PID da filha na sessão (depois do spawn) e o instante de
+//                                        partida dela (`/proc/<pid>/stat`), para um PID reaproveitado não
+//                                        passar pela filha na retomada
 //   CLASSES                              'encerrada' | 'intencao-sem-pid' | 'viva' | 'morta-com-saida' | 'perdida'
 //   classificarSessao(s, {pidVivo, temSaida})   uma classe por sessão, sem efeito colateral
 //   reconciliar(est, {pidVivo, temSaida})       [{unidade, sessao, classe}] das sessões sem `fim`
@@ -32,9 +38,10 @@ export const CLASSES = Object.freeze({
   PERDIDA: "perdida",
 });
 
+// Estado, prompts e saídas falam de repo que pode ser privado: só o dono lê (0600).
 export function escreverAtomico(arquivo, conteudo) {
   const tmp = `${arquivo}.tmp-${process.pid}`;
-  writeFileSync(tmp, conteudo);
+  writeFileSync(tmp, conteudo, { mode: 0o600 });
   renameSync(tmp, arquivo);
 }
 
@@ -43,7 +50,9 @@ export function migrarEstado(est, { orcamento } = {}) {
     throw new Error(`versão de estado desconhecida: ${est && est.versao} (este condutor lê a ${[...VERSOES_LIDAS].join(" e ")})`);
   }
   if (est.versao === 2) return est;
-  // v1: nada se perde; só ganha o orçamento (as sessões já abertas contam como reservadas).
+  // v1: nada se perde; só ganha o orçamento (as sessões já abertas contam como reservadas). As sessões de
+  // papel do painel nunca estiveram em `u.sessoes` (o frente.mjs antigo não rodava painel): a contagem é a
+  // das sessões de passo, e um v1 em voo começa com o que de fato abriu.
   const gasto = (est.unidades || []).reduce((n, u) => n + (u.sessoes || []).length, 0);
   return { ...est, versao: VERSAO, orcamento: { teto: orcamento ?? ORCAMENTO_PADRAO, reservado: gasto, motivos: [] } };
 }
@@ -75,23 +84,37 @@ export function reservarOrcamentoGravando(dir, est, motivo = "") {
   return r;
 }
 
+export function devolverOrcamento(est, motivo = "") {
+  const o = est.orcamento;
+  if (!o || o.reservado <= 0) return;
+  o.reservado -= 1;
+  (o.motivos ||= []).push(`estorno: ${motivo}`);
+}
+
+export function registrarGasto(est, motivo = "") {
+  est.orcamento ||= { teto: ORCAMENTO_PADRAO, reservado: 0, motivos: [] };
+  est.orcamento.reservado += 1;
+  (est.orcamento.motivos ||= []).push(motivo);
+}
+
 export function registrarIntencao(u, { id, estacao, task = null, prompt = null, saida = null, erro = null, agora = Date.now() }) {
   const reg = { id, pid: null, estacao, task, inicio: agora, fim: null, intencao: agora, prompt, saida, erro };
   (u.sessoes ||= []).push(reg);
   return reg;
 }
 
-export function registrarPid(u, id, pid) {
+export function registrarPid(u, id, pid, inicio = null) {
   const s = (u.sessoes || []).find((x) => x.id === id);
   if (!s) throw new Error(`sessão ${id} não registrada`);
   s.pid = pid;
+  s.pidInicio = inicio;
   return s;
 }
 
 export function classificarSessao(s, { pidVivo = () => false, temSaida = () => false } = {}) {
   if (s.fim) return CLASSES.ENCERRADA;
   if (s.pid == null) return CLASSES.INTENCAO_SEM_PID;
-  if (pidVivo(s.pid)) return CLASSES.VIVA;
+  if (pidVivo(s.pid, s.pidInicio ?? null)) return CLASSES.VIVA;
   return temSaida(s) ? CLASSES.MORTA_COM_SAIDA : CLASSES.PERDIDA;
 }
 

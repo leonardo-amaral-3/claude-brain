@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Testa skills/_esteira/lib/frente-estado.mjs (#113 F4a). Sem rede nem cota. Uso: node scripts/frente-estado-teste.mjs
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -81,6 +81,26 @@ try { E.carregarEstado(dir); } catch (e) { erro = e.message; }
 afirmar(/versão de estado desconhecida: 9/.test(erro), "versão desconhecida continua erro");
 afirmar(E.carregarEstado(join(dir, "nada")) === null, "sem estado devolve null");
 afirmar(!existsSync(join(dir, "estado.json.tmp-" + process.pid)), "sem temporário sobrando");
+
+console.log("estorno, gasto, início do PID e modo");
+{
+  const e = { orcamento: { teto: 2, reservado: 2, motivos: ["a", "b"] } };
+  E.devolverOrcamento(e, "b sem vaga");
+  afirmar(e.orcamento.reservado === 1 && e.orcamento.motivos.at(-1) === "estorno: b sem vaga", "estorno devolve 1 unidade e diz por quê");
+  E.devolverOrcamento({ orcamento: { teto: 1, reservado: 0, motivos: [] } }, "x");
+  E.registrarGasto(e, "fallback");
+  E.registrarGasto(e, "fallback 2");
+  afirmar(e.orcamento.reservado === 3, "gasto já feito conta mesmo acima do teto");
+  const u = { sessoes: [] };
+  E.registrarIntencao(u, { id: "s1", estacao: "ship" });
+  E.registrarPid(u, "s1", 4242, "999");
+  afirmar(u.sessoes[0].pidInicio === "999", "o início do processo vai junto do PID");
+  const vistos = [];
+  E.classificarSessao(u.sessoes[0], { pidVivo: (p, i) => (vistos.push([p, i]), true) });
+  afirmar(vistos[0][0] === 4242 && vistos[0][1] === "999", "classificar passa o início ao pidVivo (PID reaproveitado não passa por vivo)");
+  E.salvarEstado(dir, { versao: 2 });
+  afirmar((statSync(join(dir, "estado.json")).mode & 0o777) === 0o600, "estado.json só para o dono (0600)");
+}
 
 rmSync(dir, { recursive: true, force: true });
 console.log(falhas ? `\n${falhas} falha(s)` : "\ntudo ok");
