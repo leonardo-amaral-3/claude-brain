@@ -49,7 +49,7 @@ function rodarDiario() {
     'Garanta tambem as tags de dominio no frontmatter (alem de claude-sessao) e a secao ## Retomar.\n' +
     'Nao peca confirmacao nem faca perguntas: escreva a nota e responda so com o caminho do arquivo.';
   const cmd = ['claude', '-p', '--resume', p.sid, '--fork-session', '--session-id', forkId,
-    '--model', MODELO, '--permission-mode', 'bypassPermissions', '--strict-mcp-config'].join(' ');
+    '--model', MODELO, '--permission-mode', 'bypassPermissions', '--strict-mcp-config'].join(' '); // sem-dominio:ignorar (nome do modo da CLI)
   try {
     cp.execSync(cmd, {
       input: prompt, encoding: 'utf8', timeout: 420000, maxBuffer: 64 * 1024 * 1024,
@@ -127,8 +127,8 @@ function limparFork(forkId) {
 function safeLs(d) { try { return fs.readdirSync(d); } catch { return []; } }
 
 // O --resume so enxerga a sessao a partir do diretorio cujo nome codificado bate com a
-// pasta do transcript. Nem sempre e o cwd da sessao: uma sessao aberta em notoria/ e
-// movida para modulo-processos/ grava em C--Users-lokin-notoria e o resume falharia ali.
+// pasta do transcript. Nem sempre e o cwd da sessao: uma sessao aberta em loja/ e
+// movida para loja-api/ grava em C--Users-fulano-loja e o resume falharia ali.
 // Decodificar o nome da pasta e ambiguo (segmentos tem hifen), entao subimos a arvore
 // a partir do cwd e comparamos o nome CODIFICADO de cada ancestral.
 function cwdDoResume() {

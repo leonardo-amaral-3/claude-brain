@@ -43,8 +43,8 @@ const FIM_SUJO = new Set(['/', BS, '.', ',', ';', ':']);
 // candidatos, os acertos de feature saltam de 42 para 179 e a busca lexica encolhe de 154 para 18.
 // Ordem: o token inteiro, depois cada segmento do mais FUNDO para o mais raso, deduplicado.
 // Separador `/` E `\` — o corpus tem os dois, porque o Windows cola caminho com barra invertida.
-//   processos/planning/reagrupamento-aih-por-dominio
-//   -> [o caminho inteiro, "reagrupamento-aih-por-dominio", "planning", "processos"]
+//   loja/planning/estorno-parcial-de-pedido
+//   -> [o caminho inteiro, "estorno-parcial-de-pedido", "planning", "loja"]
 const candidatosDe = (arg) => {
   let t = String(arg || '').trim().split(/\s+/)[0] || '';
   t = t.replace(/^["']+/, '').replace(/["']+$/, '');
@@ -83,13 +83,13 @@ const COLS_ENT = ['id', 'tipo', 'chave', 'titulo', 'repo', 'status', 'data', 'do
 const CAMPOS_ENT = COLS_ENT.join(', ');
 const CAMPOS_VIZ = COLS_ENT.map((c) => 'e.' + c).join(', '); // as mesmas colunas, qualificadas
 
-// O repo sai do CAMINHO, nunca de ws.repos: o workspace `notoria` nao tem essa chave, tem
+// O repo sai do CAMINHO, nunca de ws.repos: um workspace definido por `exceto` nao tem essa chave, tem
 // `exceto`. Segmentos do cwd abaixo do prefixo do workspace, do mais FUNDO para o mais raso; o
 // primeiro que existir como repo de card no indice ganha.
 //   ~/pessoal/claude-brain                                 -> claude-brain
-//   ~/notoria/processos/modulo-processos                   -> modulo-processos
+//   ~/loja/apps/loja-api                                   -> loja-api
 //   ~/pessoal/operations-center/.claude-worktrees/feat-31-x -> operations-center
-//   ~/notoria/processos                                    -> null (`processos` nao e repo com card)
+//   ~/loja/apps                                            -> null (`apps` nao e repo com card)
 //   ~/pessoal (raiz do workspace)                          -> null (nao sobra segmento)
 // Os dois `null` sao o comportamento certo, nao falha: sem repo, quem decide e a unicidade do
 // numero no workspace (passo 3), e se ele for ambiguo nao se adivinha. Medido: resolve o repo em
@@ -127,7 +127,7 @@ const daquiRepoDe = (ws) => {
 // operations-center). Se o passo 3 ambiguo caisse no passo 4, `/gm-spec #11` dentro do claude-brain
 // injetaria uma feature sobre fila de pedidos — resposta confiante e errada, que e pior do que nao
 // injetar. O numero 11 e o caso patologico e esta no indice: e card em TRES repos
-// (processos-criticas, operations-center, claude-brain); filtrado para o workspace `pessoal` sobram
+// (loja-api, operations-center, claude-brain); filtrado para o workspace `pessoal` sobram
 // 2 -> ambiguo -> passo 5 -> `#11` tem 3 chars -> nao injeta. Quem carrega o caso do card #11 e o
 // passo 2 (repo do cwd), nao o passo 3.
 const resolverEntidade = (db, ws, arg, cwd) => {
@@ -171,8 +171,8 @@ const resolverEntidade = (db, ws, arg, cwd) => {
   if (cards.length) return cards.length === 1 ? cards[0] : null;
 
   // 4. Numero -> feature `<n>-*` unica, com o MESMO filtro de workspace (entidades.repo esta
-  //    preenchido em 59/59 features). Sem ele, o `#11` do claude-brain pescaria a feature da
-  //    Notoria.
+  //    preenchido em 59/59 features). Sem ele, o `#11` do claude-brain pescaria a feature de
+  //    outro workspace.
   const feats = db
     .prepare('SELECT ' + CAMPOS_ENT + " FROM entidades WHERE tipo='feature' AND chave LIKE 'feature:'||?||'-%'")
     .all(n)

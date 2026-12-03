@@ -730,6 +730,14 @@ async function main(estado) {
     }
   }
 
+  // O golden set é do consumidor (tem o domínio dele) e não vem no repo: sem BRAIN_GOLDEN e sem scripts/golden.json
+  // não há o que medir, e dizer isso com a saída 2 evita passar por "medido". O portão público é `npm run eval:exemplo`.
+  if (!process.env.BRAIN_GOLDEN && !existsSync(caminhoGolden)) {
+    return naoMedi([
+      "falta o golden set: aponte BRAIN_GOLDEN=<golden.json> (o do seu produto; formato em README.md, `## Qualidade da busca`)",
+      "ou use `npm run eval:exemplo`, que mede o exemplo público (examples/loja-exemplo)",
+    ]);
+  }
   let golden;
   try {
     golden = JSON.parse(readFileSync(caminhoGolden, "utf8"));

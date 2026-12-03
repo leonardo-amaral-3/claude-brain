@@ -3,7 +3,7 @@
 //
 // POR QUE EXISTE: a Regra 3 é texto, e texto perde. Medido em 2026-09-22 sobre os transcripts
 // deste usuário: a Regra 1, escrita com o mesmo cuidado no mesmo arquivo, perde 18:1 para o
-// lembrete de bypass permissions, que é injetado a cada turno e chega mais perto da decisão.
+// lembrete do modo sem permissões, que é injetado a cada turno e chega mais perto da decisão.
 // Este hook não persuade — ele NEGA.
 //
 // O QUE NEGA, e por quê esses dois:

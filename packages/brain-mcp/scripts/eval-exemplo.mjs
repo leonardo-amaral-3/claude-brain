@@ -21,7 +21,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { aquecer, argumentosDaBusca, caminhosDaResposta } from "./eval.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const exemplo = resolve(root, "..", "examples", "loja-exemplo");
+const exemplo = resolve(root, "..", "..", "examples", "loja-exemplo");
 
 /** Pergunta uma vez ao servidor, contra o banco dado, e devolve os caminhos do top-5. */
 async function perguntarAoServidor(env, caso) {
