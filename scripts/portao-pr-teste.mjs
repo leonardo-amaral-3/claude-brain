@@ -639,6 +639,22 @@ try {
     afirmar(legado(g4Antigo(head, ["| a1 | x.mjs:1 | talvez |"])).r.status === 1, "transição: achado sem tratamento no gm:g4 antigo → recusa");
     afirmar(legado(g4Antigo("0".repeat(40), [])).r.status === 1, "transição: Head final que não é o head → recusa");
     afirmar(legado(g4Antigo(head, []), "NONE", "intruso").r.status === 1, "transição: gm:g4 de autor não permitido → recusa");
+
+    // O hook, na máquina: `--autores-da-config` lê os `autores` do workspace (repo de organização: o dono não é gente).
+    const wsArq = join(raiz, "workspaces.json");
+    const doHook = (corpo, login, flag = true) => {
+      novoEstado({ pr: { comments: [{ author: { login }, authorAssociation: "MEMBER", body: corpo }] } });
+      return rodar(["--so-comentarios", ...(flag ? ["--autores-da-config"] : []), "--repo", "o/r", "--base", "dev", "--pr", "7"], { BRAIN_WORKSPACES: wsArq });
+    };
+    const valido = g4Antigo(head, [`| a1 | x.mjs:1 | corrigido em ${correcao.slice(0, 9)} |`]);
+    writeFileSync(wsArq, JSON.stringify({ workspaces: [{ nome: "t", prefixo: raiz, autores: ["pessoa"] }] }));
+    afirmar(doHook(valido, "pessoa").r.status === 0, "--autores-da-config: gm:g4 de autor configurado no workspace → verde");
+    const fora = doHook(valido, "intruso");
+    afirmar(fora.r.status === 1 && fora.saida.falhas.some((f) => /autores: pessoa/.test(f)), "--autores-da-config: gm:g4 de autor de fora → recusa, e a falha diz quem pode");
+    afirmar(doHook(valido, "pessoa", false).r.status === 1, "sem a flag (o CI), a config não é lida: só o dono do repo");
+    writeFileSync(wsArq, JSON.stringify({ workspaces: [{ nome: "t", prefixo: raiz }] }));
+    const semAutores = doHook(valido, "pessoa");
+    afirmar(semAutores.r.status === 1 && semAutores.saida.falhas.some((f) => /autores: o\)/.test(f)), "workspace sem `autores`: vale o dono do repo, e a falha mostra isso");
   }
 
   console.log("uso");

@@ -205,7 +205,8 @@ function montarArgumentos(inv, cwdBase) {
     if (r.status === 0 && /^[1-9][0-9]*$/.test(r.stdout.trim())) numero = r.stdout.trim();
   }
   if (!numero) return null;
-  return { cwd, argumentos: ['--so-comentarios', '--repo', repo, '--base', base, '--pr', numero] };
+  // Na maquina a config existe: os `autores` dela valem (o CI, sem ela, cai no dono do repo).
+  return { cwd, argumentos: ['--so-comentarios', '--autores-da-config', '--repo', repo, '--base', base, '--pr', numero] };
 }
 
 function avaliar(entrada) {

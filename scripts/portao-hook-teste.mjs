@@ -123,7 +123,7 @@ try {
     afirmar(cardDe(dispara("gh pr create --head topico --fill")) === null, "create: sem card reconhecível, não inventa --card");
     afirmar(cardDe(dispara(`gh pr create --body "Card: #0"`)) === null, "create: Card: #0 não vira --card (o portão sairia 2, que não bloqueia)");
     x = dispara("gh pr merge 12");
-    afirmar(JSON.stringify(x.chamadas[0]) === JSON.stringify(["--so-comentarios", "--repo", "o/r", "--base", "dev", "--pr", "12"]), "merge: --so-comentarios com o número da PR");
+    afirmar(JSON.stringify(x.chamadas[0]) === JSON.stringify(["--so-comentarios", "--autores-da-config", "--repo", "o/r", "--base", "dev", "--pr", "12"]), "merge: --so-comentarios com o número da PR e os autores da config da máquina");
     x = dispara("gh -R outro/repo pr merge 4");
     afirmar(x.chamadas[0].includes("outro/repo"), "o --repo do comando vale sobre o origin");
   }
