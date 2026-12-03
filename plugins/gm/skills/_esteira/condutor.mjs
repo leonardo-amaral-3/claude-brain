@@ -79,12 +79,16 @@ const BATIMENTO_RENOVA_MS = 30_000;
 const ESTE_ARQUIVO = fileURLToPath(import.meta.url);
 const FINAIS = new Set(["concluida", "parada", "pulada"]);
 const AUTORES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+// O resumo por etapa (R10) sai como OWNER e repete texto de sessão: nunca vale como anúncio nem registro de achado.
+const deResumo = (corpo) => corpo.trimStart().startsWith("<!-- gm:resumo ");
+const valeParaAchado = (c) => AUTORES_DE_ESCRITA.has(c?.author_association) && typeof c.body === "string" && !deResumo(c.body);
 // Achado vira frente (#161): tetos herdados pela frente despachada, prazo de cada chamada da varredura (abaixo do
 // `BATIMENTO_VIVO_MS`), os marcadores que a skill `gm-triage` escreve e o desligamento global.
 export const TETO_CADEIA_PADRAO = 2;
 export const TETO_ACHADOS_PADRAO = 3;
 export const GH_VARREDURA_MS = 60_000;
-export const MARCA_ACHADO = /<!-- gm:achado card=([\w.-]+)\/([\w.-]+)#(\d+) -->/g;
+// O anúncio vale só numa linha que é o marcador inteiro (R1), nunca no meio de uma frase.
+export const MARCA_ACHADO = /^<!-- gm:achado card=([\w.-]+)\/([\w.-]+)#(\d+) -->\r?$/gm;
 export const ORIGEM_ACHADO = /achado durante o passo [a-z-]+ do card ([\w.-]+\/[\w.-]+)#(\d+)/;
 export const marcaFrente = (card, resultado) => `<!-- gm:achado-frente card=${card} resultado=${resultado} -->`;
 export const semDespacho = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "esteira", "sem-despacho");
@@ -1742,7 +1746,7 @@ class Condutor {
           log(`#${o} achados: não li os comentários (${e.message}); fica para a próxima varredura`);
           continue;
         }
-        const deEscrita = (Array.isArray(lista) ? lista : []).filter((c) => AUTORES_DE_ESCRITA.has(c?.author_association) && typeof c.body === "string");
+        const deEscrita = (Array.isArray(lista) ? lista : []).filter(valeParaAchado);
         validos.set(o, deEscrita);
         for (const c of deEscrita) {
           for (const m of c.body.matchAll(MARCA_ACHADO)) {
@@ -1827,7 +1831,7 @@ class Condutor {
         try {
           this.salvar();
           const lista = ghVJson("api", `repos/${R}/issues/${alvo.n}/comments`, "--paginate");
-          doAchado = (Array.isArray(lista) ? lista : []).filter((c) => AUTORES_DE_ESCRITA.has(c?.author_association) && typeof c.body === "string");
+          doAchado = (Array.isArray(lista) ? lista : []).filter(valeParaAchado);
         } catch (e) {
           log(`#${alvo.n}: não li os comentários do card do achado (${e.message}); comento assim mesmo`);
         }

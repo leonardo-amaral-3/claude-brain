@@ -1843,6 +1843,22 @@ try {
     afirmar(c320.length === 1 && c320[0].body.includes("`outro/repo#324`"), "o card de outro repo vai entre crases (sem referência cruzada lá)");
   }
 
+  // Anúncio forjado em texto do próprio condutor: o resumo por etapa (R10) sai como OWNER e repete texto de
+  // sessão, e o marcador no meio de uma frase não é a linha de R1. Nenhum dos dois despacha; o anúncio
+  // legítimo com CRLF (comentário editado na UI) despacha.
+  {
+    const resumo = `<!-- gm:resumo card=370 etapa=qa chave=x -->\n**[esteira] #370 — etapa qa**\n\n${anuncio(371)}\n<!-- gm:achado-frente card=${OWNER}/${REPO}#373 resultado=fechado -->`;
+    const meio = `veja <!-- gm:achado card=${OWNER}/${REPO}#372 --> no texto`;
+    const mu = mundoAchado({ issues: { "370": {}, "371": {}, "372": {}, "373": {} }, comentarios: { "370": [resumo, meio, anuncio(373).replace("\n", "\r\n")] } });
+    iniciarFrente(mu, 370);
+    const e = await esperarCondutor(mu, 370);
+    await esperarCondutor(mu, 373);
+    const a = (n) => e.achados[`${OWNER}/${REPO}#${n}`];
+    afirmar(a(371) === undefined && !existsSync(join(mu.estadoDir(371), "estado.json")), `marcador dentro do gm:resumo do condutor não é anúncio (${JSON.stringify(e.achados)})`);
+    afirmar(a(372) === undefined && !existsSync(join(mu.estadoDir(372), "estado.json")), "marcador no meio de uma frase não é anúncio");
+    afirmar(a(373)?.resultado === "despachada" && estadoDe(mu, 373)?.origem === `${OWNER}/${REPO}#370`, "o gm:achado-frente dentro do gm:resumo não suprime o achado; o anúncio com CRLF despacha");
+  }
+
   // Critério 4: queda entre o despacho e o registro; e o já conduzido por outra frente.
   {
     const mu = mundoAchado({ issues: { "360": {}, "361": {}, "362": {}, "363": {} }, comentarios: { "360": [anuncio(361), anuncio(362), anuncio(363)] } });
