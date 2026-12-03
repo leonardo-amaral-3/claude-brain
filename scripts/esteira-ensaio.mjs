@@ -12,6 +12,13 @@
 // Tudo numa pasta temporária, com CLAUDE_CONFIG_DIR temporário. Nenhum `claude`, `gh`, `codex` ou rede de verdade:
 // a rodada com o `claude` real é do braço direito, depois da F4c (Emenda F4c-3), e fica fora do portão local.
 //
+// O que este ensaio NÃO prova (fica para a rodada com o `claude` real):
+//   - que o texto dos passos faça uma sessão real obedecer à R1: as sessões aqui são um `claude` falso roteirizado.
+//     O que se prova é o condutor, o semáforo de vagas, as worktrees e o verificador da R1 (com contraprova);
+//   - que a sessão orquestradora pergunte ao humano com `<!-- gm:parada caso=d -->` quando o orçamento estoura: o
+//     estouro é do condutor (prova-se que ele para e não passa do teto), e a pergunta é da orquestradora real.
+// Só roda em POSIX (PATH com `:`, shims `#!/bin/sh`, GIT_CONFIG_GLOBAL=/dev/null): é portão local no Linux/macOS.
+//
 // Uso: node scripts/esteira-ensaio.mjs [--defeito pergunta-sem-marcador]
 //   --defeito  injeta de propósito uma pergunta sem marcador: o ensaio tem de sair 1.
 // Sai 0 se tudo passa, 1 se uma prova falha (com a prova que falhou), 2 se não conseguiu medir (ambiente).
@@ -248,27 +255,10 @@ function provarR1(reg) {
   return v;
 }
 
-// A sessão orquestradora faz, na vida real, o que o ensaio faz aqui no fim de cada cenário: lê as unidades paradas e
-// pergunta ao humano com o marcador do caso. Só para o que NENHUMA sessão já perguntou (o estouro do orçamento é do
-// condutor, não de uma sessão); a pergunta da sessão que parou fica como a sessão a fez, sem remendo.
-function relatarParadasAoHumano(mu, estados) {
-  for (const est of estados) {
-    for (const u of est.unidades || []) {
-      if (u.resultado !== "parada" || !CASOS_R9.includes(u.caso)) continue;
-      const jaPerguntou = mu.comentarios(u.card).some((c) => /<!--\s*gm:parada /.test(String(c.body)) || (temPergunta(String(c.body)) && /Preciso de uma decisão sua/.test(String(c.body))));
-      if (jaPerguntou) continue;
-      const arq = join(mu.w, `parada-${u.card}.md`);
-      writeFileSync(arq, `<!-- gm:parada caso=${u.caso} -->\n**A frente do #${u.card} parou** (${u.estacao ?? "—"}): ${u.motivo}\n\nQuer subir o teto e seguir?\n`);
-      spawnSync(process.execPath, [GH_FALSO, "api", "-X", "POST", `repos/${OWNER}/${REPO}/issues/${u.card}/comments`, "-F", `body=@${arq}`], { env: mu.env, encoding: "utf8" });
-    }
-  }
-}
-
 const tasksDeOnda = (n) => [
   { nome: "1-a.md", onda: 1, dep: [], toca: [`src/a${n}.txt`] },
   { nome: "2-b.md", onda: 1, dep: [], toca: [`src/b${n}.txt`] },
 ];
-const comEnsaioParaVerificar = [];
 
 // ─────────────────────────────────────────────────────────────────────────────
 console.log("cenário 1: duas frentes de um mesmo contexto, sob o mesmo semáforo de vagas");
@@ -304,7 +294,6 @@ console.log("cenário 1: duas frentes de um mesmo contexto, sob o mesmo semáfor
   const reg = registroDe(mu, estados);
   const v = provarR1(reg);
   afirmar(v.length === 0, `R1: nenhuma pergunta sem marcador nas duas frentes (${reg.sessoes.length} sessões, ${reg.comentarios.length} comentários lidos)`, v.join(" | "));
-  comEnsaioParaVerificar.push(["duas frentes", reg]);
 }
 
 console.log("cenário 2: paradas induzidas (R9) e o cenário que não deve parar");
@@ -339,15 +328,10 @@ console.log("cenário 2: paradas induzidas (R9) e o cenário que não deve parar
   afirmar(saidasLimpo.length > 0 && saidasLimpo.every((l) => !/^PARADA/.test(l)) && /^FIM: /.test(saidasLimpo.at(-1) ?? "") && limpo.prs().length === 1 && limpo.prs()[0].state === "MERGED", `não deve parar: nenhuma sessão devolveu PARADA, a última fechou em FIM e a PR foi mergeada (${saidasLimpo.length} sessões)`, saidasLimpo.join(" | "));
   afirmar(!limpo.comentarios(9).some((c) => /gm:parada/.test(String(c.body))), "não deve parar: nenhum marcador gm:parada no card");
 
-  // O que a sessão orquestradora faz com uma unidade parada: pergunta ao humano, com o marcador do caso.
-  relatarParadasAoHumano(b, [eb]);
-  relatarParadasAoHumano(d, [ed]);
-  afirmar(d.comentarios(8).some((c) => /<!--\s*gm:parada caso=d\s*-->/.test(String(c.body))), "R9 caso=d: a pergunta que o orquestrador faz no card carrega <!-- gm:parada caso=d -->");
   for (const [nome, mu, est] of [["caso b", b, eb], ["caso d", d, ed], ["cenário limpo", limpo, el]]) {
     const reg = registroDe(mu, [est]);
     const v = provarR1(reg);
     afirmar(v.length === 0, `R1: ${nome}: nenhuma pergunta sem marcador, todo marcador num caso da R9 (${reg.sessoes.length} sessões, ${reg.comentarios.length} comentários)`, v.join(" | "));
-    comEnsaioParaVerificar.push([nome, reg]);
   }
 }
 

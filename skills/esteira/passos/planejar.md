@@ -276,7 +276,7 @@ the rest of the step runs as written. The argument may add stops; it never turns
 | Aprovar artefato do próprio card: critérios, card, spec, tasks, corpo da PR, comentário | `gm-card`; passos `especificar`, `planejar`, `entregar` | **decide** — Aprovar, depois da crítica que o passo exige |
 | Caminho entre os que a skill oferece: rota, profundidade, recorte, escopo, abordagem | `gm-card` · `Rota`; passo `especificar` · `Profundidade`, `Recorte`; `gm-triage` · `Escopo` | **decide** pela regra da própria skill |
 | Segundo revisor de spec sensível | passo `especificar` · `2º revisor` | **para** — salvo quando o argumento autoriza seguir sem ele, por nome; aí o revisor de IA independente roda igual. Workspace que declara não ter segundo humano: a pergunta nem existe |
-| Commit e push na branch do card | passo `implementar` · `Commit`; a correção de achados | **decide**, com a verificação verde |
+| Commit e push na branch do card | passo `implementar` · `Commit`; a correção de achados | **decide**, com a verificação verde — só na branch do card (`feat/<n>-*`, `fix/<n>-*`); nunca `--force`, nunca `--no-verify`, nunca push em `dev` ou `main` |
 | Fila no fim, sem decisão da spec caída | passo `implementar` · `Fim da fila` | **decide**: fechar e abrir a PR |
 | Checkout principal com alteração | passo `implementar` · `Árvore suja` | **decide**: deixar onde estão |
 | Alvo ambíguo: repo, card, pasta, PR | `Repo`, `Card`, `Pasta`, `PR alvo`, `Destino` | **para** — o argumento nomeia o alvo |

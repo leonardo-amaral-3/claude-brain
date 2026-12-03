@@ -76,6 +76,11 @@ $hooksVersionados = @($manifesto.hooks)
 $antigasSkills = @($manifesto.antigas.skills | Where-Object { $_ })
 $antigasHooks = @($manifesto.antigas.hooks | Where-Object { $_ })
 if ($manifestoSkills.Count -eq 0 -or $hooksVersionados.Count -eq 0) { throw 'manifesto.json sem skills ou sem hooks.' }
+# skills e hooks viram caminho de copia: so nome simples, sem / nem .. nem espaco.
+foreach ($lista in @('skills', 'hooks')) {
+  $ruins = @(@($manifesto.$lista) | Where-Object { -not ($_ -is [string]) -or $_ -notmatch '^[A-Za-z0-9_][A-Za-z0-9._-]*$' })
+  if ($ruins.Count) { throw "nome invalido em $lista do manifesto.json: $($ruins -join ', ')" }
+}
 
 # ------------------------------------------------ de qual worktree veio a instalacao viva
 # O destino e unico e global (~/.claude) e as worktrees sao varias: sem marcador, a ultima que
@@ -385,7 +390,7 @@ if (Test-Path $skillsVivas) {
 
 # O que saiu do manifesto (`antigas`) e continua instalado. So o que o manifesto nomeia: skill ou hook de
 # terceiro nunca entra aqui. O nome e conferido antes de virar caminho (nada de barra nem `..`).
-function NomeSeguro([string]$n) { return $n -and $n -ne '.' -and $n -ne '..' -and $n -notmatch '[\\/]' }
+function NomeSeguro([string]$n) { return $n -and $n -ne '.' -and $n -ne '..' -and $n -notmatch '[\\/\s]' }
 $antigasInstaladas = @()
 foreach ($n in $antigasSkills) {
   if (-not (NomeSeguro $n)) { Aviso "nome invalido em antigas.skills: $n"; continue }
@@ -413,9 +418,13 @@ function TrataAntigas {
     Write-Host 'Nada foi removido. Rode `.\sync.ps1 push -RemoverAntigas` para tirar essa lista da instalacao.'
     return
   }
+  if ($DryRun) { Write-Host "DRY-RUN: $($antigasInstaladas.Count) item(ns) seriam removidos; nada foi removido." -ForegroundColor Magenta; return }
   $r = 0
   foreach ($a in $antigasInstaladas) {
-    Remove-Item -LiteralPath $a -Recurse -Force
+    $item = Get-Item -LiteralPath $a -Force
+    # Junction ou symlink: remove so o link. Remove-Item -Recurse seguiria o link e apagaria o alvo.
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $item.Delete() }
+    else { Remove-Item -LiteralPath $a -Recurse -Force }
     Write-Host "  - removido: $a" -ForegroundColor Green
     $r++
   }

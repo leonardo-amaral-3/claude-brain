@@ -54,10 +54,13 @@ manifesto() {
     const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
     let v = m;
     for (const c of process.argv[2].split(".")) v = (v || {})[c];
+    // skills e hooks viram caminho de copia: so nome simples, sem / nem .. nem espaco.
+    const ruim = (["skills", "hooks"].includes(process.argv[2]) && Array.isArray(v) ? v : []).filter((n) => typeof n !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(n));
+    if (ruim.length) { process.stderr.write("erro: nome invalido em " + process.argv[2] + " do manifesto.json: " + JSON.stringify(ruim) + "\n"); process.exit(2); }
     process.stdout.write(Array.isArray(v) ? v.join(" ") : "");' "$MANIFESTO" "$1"
 }
 MANIFESTO_SKILLS="$(manifesto skills)" || { echo "erro: $MANIFESTO ilegivel." >&2; exit 2; }
-HOOKS_VERSIONADOS="$(manifesto hooks)"
+HOOKS_VERSIONADOS="$(manifesto hooks)" || exit 2
 ANTIGAS_SKILLS="$(manifesto antigas.skills)"
 ANTIGAS_HOOKS="$(manifesto antigas.hooks)"
 [ -n "$MANIFESTO_SKILLS" ] && [ -n "$HOOKS_VERSIONADOS" ] || { echo "erro: $MANIFESTO sem skills ou sem hooks." >&2; exit 2; }
@@ -239,7 +242,7 @@ fi
 
 # O que saiu do manifesto (`antigas`) e continua instalado. So o que o manifesto nomeia: skill ou hook
 # de terceiro nunca entra aqui. O nome e conferido antes de virar caminho (nada de barra nem `..`).
-nome_seguro() { case "$1" in ''|.|..|*/*|*\\*) return 1 ;; esac; return 0; }
+nome_seguro() { case "$1" in ''|.|..|*/*|*\\*|*[[:space:]]*) return 1 ;; esac; return 0; }
 ANTIGAS_INSTALADAS=()
 for n in $ANTIGAS_SKILLS; do
   nome_seguro "$n" || { aviso "nome invalido em antigas.skills: $n"; continue; }
