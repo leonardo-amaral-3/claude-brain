@@ -22,7 +22,8 @@
 // `--card` é o card da própria PR no `--local` (depois de aberta, vem do `Card: #n` do corpo): um achado
 // tratado como `card #<esse>` é recusado, porque não adia nada.
 // Saída: uma linha JSON {modo, ok, head, rodada, condicoes, falhas[], notas[]} (o --publicar soma
-// `publicados` e `tratamento`: "publicado", "atualizado", "igual" ou null). Código 0 verde, 1 recusa com
+// `publicados`, `tratamento` ("publicado", "atualizado", "igual" ou null) e `check` ({acao, run?} ou null na
+// recusa). A espera pela execução em curso: BRAIN_PORTAO_ESPERA_S e BRAIN_PORTAO_INTERVALO_S. Código 0 verde, 1 recusa com
 // motivo, 2 uso ou leitura (mensagem em pt-BR no stderr). Lê `gh` do ambiente; nada de segredo em arquivo.
 //
 // Transição (até a F4c): uma PR sem nenhum `gm:parecer` segue a regra antiga, o `gm:g4` de hoje.
@@ -41,6 +42,8 @@ const MODOS = ["--local", "--publicar", "--so-comentarios"];
 const COM_VALOR = ["--repo", "--pr", "--base", "--spec", "--tratamento", "--criterios", "--config", "--autores", "--papeis", "--head", "--card", "--cwd"];
 const SEM_VALOR = ["--exigir-qa"];
 const LIMITE_COMENTARIO = 60000;
+const WORKFLOW_PORTAO = "portao.yml";
+const STATUS_NA_FILA = new Set(["queued", "waiting", "pending", "requested"]);
 
 class ErroDeUso extends Error {}
 
@@ -227,11 +230,13 @@ function rodar(a) {
     const v = lerVeredito(git, head);
     if (!(v?.head === head && v.ok === true && v.condicoes?.transicao === true)) {
       falhas.push(`veredito local: nenhum veredito verde para o head ${head.slice(0, 9)} (rode --local nesse sha)`);
-      return { modo: "publicar", ok: false, head, rodada: null, condicoes, falhas, notas, publicados: [], tratamento: null };
+      return { modo: "publicar", ok: false, head, rodada: null, condicoes, falhas, notas, publicados: [], tratamento: null, check: null };
     }
     notas.push("transição: nenhum parecer a publicar; vale a regra antiga (gm:g4) até a F4c");
     if (a.tratamento) notas.push("transição: o tratamento segue a regra antiga (gm:g4 sem rodada); não publicado");
-    return { modo: "publicar", ok: true, head, rodada: null, condicoes: { transicao: true }, falhas, notas, publicados: [], tratamento: null };
+    // O passo `entregar` para na transição: reexecutar ali só gastaria uma execução.
+    notas.push("transição: o check segue a regra antiga; nada reexecutado");
+    return { modo: "publicar", ok: true, head, rodada: null, condicoes: { transicao: true }, falhas, notas, publicados: [], tratamento: null, check: { acao: "transicao" } };
   }
   if (semParecer && a.modo === "local") {
     notas.push("transição: nenhum parecer local; vale a regra antiga (gm:g4) até a F4c");
@@ -297,7 +302,7 @@ function rodar(a) {
     // O tratamento também: o `--publicar` só publica o corpo com este sha256.
     gravarVeredito(git, head, { ...saida, pareceres_sha256: rodada.rodada ? impressaoDosPareceres(doDisco.map((l) => l.parecer), rodada.rodada) : null, tratamento_sha256: tratamentoSha });
   }
-  if (a.modo === "publicar") return { modo: "publicar", ...publicar({ a, gh, git, ok, saida, rodada, pareceres, doDisco: doDisco.map((l) => l.parecer), comentarios, autores }) };
+  if (a.modo === "publicar") return { modo: "publicar", ...publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco: doDisco.map((l) => l.parecer), comentarios, autores }) };
   return resultado(a, saida);
 }
 
@@ -424,8 +429,9 @@ function regraAntiga({ a, comentarios, head, notas, falhas, condicoes, autores }
 }
 
 // `--publicar`: o veredito local do head da PR precisa estar verde; publica o que ainda não está na PR.
-// Ordem: as recusas (antes de qualquer escrita), os `gm:parecer` que faltam, o tratamento `gm:g4 rodada=`.
-function publicar({ a, gh, git, ok, saida, rodada, pareceres, doDisco, comentarios, autores }) {
+// Ordem: as recusas (antes de qualquer escrita), os `gm:parecer` que faltam, o tratamento `gm:g4 rodada=` e,
+// por último, a reexecução do check `portao` do head.
+function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, comentarios, autores }) {
   const veredito = lerVeredito(git, saida.head);
   const falhas = [...saida.falhas];
   if (!veredito) falhas.push(`veredito local: nenhum veredito para o head ${saida.head.slice(0, 9)} (rode --local nesse sha)`);
@@ -444,7 +450,7 @@ function publicar({ a, gh, git, ok, saida, rodada, pareceres, doDisco, comentari
       else if (corpoTratamento.length > LIMITE_COMENTARIO) throw new ErroDeUso(`tratamento grande demais para um comentário (${corpoTratamento.length} caracteres)`);
     }
   }
-  if (falhas.length > 0 || !ok) return { ...saida, ok: false, falhas, publicados: [], tratamento: null };
+  if (falhas.length > 0 || !ok) return { ...saida, ok: false, falhas, publicados: [], tratamento: null, check: null };
 
   const jaPublicados = new Set(lerPareceresDeComentarios({ comentarios, autores }).lidos.map((l) => l.parecer?.id_parecer).filter(Boolean));
   const publicados = [];
@@ -465,9 +471,100 @@ function publicar({ a, gh, git, ok, saida, rodada, pareceres, doDisco, comentari
 
   const tratamento = corpoTratamento === null ? null : publicarTratamento({ a, gh, dir, corpo: corpoTratamento, rodada: rodada.rodada, comentarios, autores, publicados });
 
-  // Passo seguinte (a reexecução do check `portao` do head) entra aqui, depois de todas as escritas.
+  const notas = [...saida.notas];
+  const check = reexecutarCheck({ a, gh, pr, head: saida.head, autores, falhas, notas });
 
-  return { ...saida, ok: falhas.length === 0, falhas, publicados, tratamento };
+  return { ...saida, ok: falhas.length === 0, falhas, notas, publicados, tratamento, check };
+}
+
+/** Espera total e intervalo (segundos) da execução em curso: inteiros ≥ 0 até o teto; fora disso, o padrão. */
+export function configDaEspera(env = process.env) {
+  const ler = (nome, padrao, teto) => {
+    const v = env[nome];
+    if (typeof v !== "string" || !/^[0-9]+$/.test(v.trim())) return padrao;
+    const n = Number(v.trim());
+    return n <= teto ? n : padrao;
+  };
+  return { espera: ler("BRAIN_PORTAO_ESPERA_S", 120, 600), intervalo: ler("BRAIN_PORTAO_INTERVALO_S", 10, 60) };
+}
+
+const dormir = (ms) => {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+/**
+ * Reexecuta o check `portao` do head quando a execução mais recente (evento `pull_request`, na branch da PR)
+ * começou antes do último `gm:parecer`/`gm:g4` permitido, qualquer que seja a conclusão: ela não leu os
+ * comentários. Começou depois, ou está na fila → já os lê. Em curso e anterior → espera limitada. Não espera
+ * o resultado da reexecução (o verde é do condutor e do `merge-dev.mjs`).
+ */
+function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas }) {
+  // Os comentários relidos depois das escritas: os que este --publicar criou entram no marco.
+  const v = gh(["pr", "view", a.pr, "--repo", a.repo, "--json", "comments"]);
+  if (v.status !== 0) throw new ErroDeUso(`gh pr view falhou antes de reexecutar o check: ${v.stderr.trim()} (rodar --publicar de novo é seguro)`);
+  const relidos = jsonDe(v.stdout, "gh pr view")?.comments;
+  let marco = null;
+  for (const c of Array.isArray(relidos) ? relidos : []) {
+    if (typeof c?.body !== "string" || !(c.body.includes("<!-- gm:parecer") || c.body.includes("<!-- gm:g4"))) continue;
+    if (!comentarioPermitido(c, autores)) continue;
+    const t = Date.parse(c.createdAt);
+    if (Number.isFinite(t) && (marco === null || t > marco)) marco = t;
+  }
+
+  const listar = () => {
+    const r = gh(["run", "list", "--repo", a.repo, "--workflow", WORKFLOW_PORTAO, "--commit", head, "--json", "databaseId,status,conclusion,event,headBranch,startedAt,createdAt", "--limit", "20"]);
+    if (r.status !== 0) return { erro: r.stderr.trim() };
+    const linhas = jsonDe(r.stdout, "gh run list");
+    const doHead = (Array.isArray(linhas) ? linhas : []).filter((x) => x?.event === "pull_request" && x?.headBranch === pr.headRefName);
+    doHead.sort((x, y) => (Date.parse(x.createdAt) || 0) - (Date.parse(y.createdAt) || 0));
+    return { run: doHead.at(-1) ?? null };
+  };
+
+  const { espera, intervalo } = configDaEspera();
+  const limite = Date.now() + espera * 1000;
+  for (;;) {
+    const l = listar();
+    if (l.erro !== undefined) {
+      if (/HTTP 404|not found/i.test(l.erro)) {
+        notas.push(`o repo não tem o workflow ${WORKFLOW_PORTAO} na branch padrão: nada a reexecutar`);
+        return { acao: "sem-workflow" };
+      }
+      falhas.push(`check: gh run list falhou: ${l.erro}; rode --publicar de novo (idempotente)`);
+      return { acao: "erro" };
+    }
+    const run = l.run;
+    if (run === null) {
+      notas.push(`nenhuma execução do portao para o head ${head.slice(0, 9)}; a que o evento pull_request criar lê os comentários`);
+      return { acao: "sem-execucao" };
+    }
+    const id = run.databaseId;
+    if (marco === null) return { acao: "nada-a-ler", run: id };
+    if (STATUS_NA_FILA.has(run.status)) {
+      notas.push(`a execução ${id} ainda está na fila: lê os comentários quando rodar`);
+      return { acao: "ja-le", run: id };
+    }
+    const inicio = Date.parse(run.startedAt);
+    if (Number.isFinite(inicio) && inicio > marco) {
+      notas.push(`a execução ${id} começou depois dos comentários: não reexecutada`);
+      return { acao: "ja-le", run: id };
+    }
+    if (run.status !== "completed") {
+      const resta = limite - Date.now();
+      if (resta <= 0) {
+        falhas.push(`check: a execução ${id} do portao começou antes dos comentários e ainda roda; rode --publicar de novo (idempotente)`);
+        return { acao: "em-andamento", run: id };
+      }
+      dormir(Math.min(intervalo * 1000, resta));
+      continue;
+    }
+    const r = gh(["run", "rerun", String(id), "--repo", a.repo]);
+    if (r.status !== 0) {
+      falhas.push(`check: gh run rerun falhou: ${r.stderr.trim()}; rode --publicar de novo (idempotente)`);
+      return { acao: "erro", run: id };
+    }
+    notas.push(`a execução ${id} do portao começou antes dos comentários: reexecutada`);
+    return { acao: "reexecutado", run: id };
+  }
 }
 
 /**

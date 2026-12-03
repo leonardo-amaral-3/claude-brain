@@ -24,6 +24,9 @@ const sha = (t) => createHash("sha256").update(t).digest("hex");
 // O `gh` falso: o estado inteiro mora em $GH_FALSO (JSON). `pr comment` acrescenta um comentário do login
 // (`e.login`, padrão `dono`) com `url` (id numérico) e `createdAt` de um relógio no estado; `api user` devolve
 // o login; `api -X PATCH repos/<r>/issues/comments/<id> -F body=@<arq>` troca o corpo e anota em `e.patches`.
+// `run list` lê `e.runs`, uma lista de estados sucessivos (cada chamada consome o primeiro enquanto houver mais
+// de um); `e.runsErro` (true → o 404 de workflow inexistente; texto → esse stderr) sai 1. `run rerun <id>`
+// acrescenta o id a `e.reruns` (`e.rerunErro` → sai 1).
 const GH_FALSO = `#!/usr/bin/env node
 const fs = require("node:fs");
 const f = process.env.GH_FALSO;
@@ -52,6 +55,18 @@ if (grupo === "api" && acao === "-X" && id === "PATCH") {
   if (!c || !campo.startsWith("body=@")) { process.stderr.write("HTTP 404: Not Found\\n"); process.exit(1); }
   c.body = fs.readFileSync(campo.slice("body=@".length), "utf8");
   (e.patches = e.patches ?? []).push(m[1]);
+  fs.writeFileSync(f, JSON.stringify(e)); process.exit(0);
+}
+if (grupo === "run" && acao === "list") {
+  if (e.runsErro) { process.stderr.write((e.runsErro === true ? "HTTP 404: workflow portao.yml not found on the default branch" : e.runsErro) + "\\n"); process.exit(1); }
+  const runs = e.runs ?? [[]];
+  const atual = runs[0] ?? [];
+  if (runs.length > 1) { runs.shift(); e.runs = runs; fs.writeFileSync(f, JSON.stringify(e)); }
+  process.stdout.write(JSON.stringify(atual)); process.exit(0);
+}
+if (grupo === "run" && acao === "rerun") {
+  if (e.rerunErro) { process.stderr.write(e.rerunErro + "\\n"); process.exit(1); }
+  (e.reruns = e.reruns ?? []).push(Number(id));
   fs.writeFileSync(f, JSON.stringify(e)); process.exit(0);
 }
 process.stderr.write("gh falso: comando não previsto: " + args.join(" ") + "\\n"); process.exit(64);
@@ -106,7 +121,8 @@ try {
   const A1 = `${RODADA}/revisor-1`;
 
   const estado = join(raiz, "estado.json");
-  const novoEstado = (extra = {}) => writeFileSync(estado, JSON.stringify({ pr: { state: "OPEN", headRefOid: head, comments: [], ...extra.pr }, issues: extra.issues ?? {}, ...(extra.login ? { login: extra.login } : {}) }));
+  // Sem `runs`, o `run list` do falso devolve a lista vazia (`sem-execucao`): o check não muda o que o caso testa.
+  const novoEstado = (extra = {}) => writeFileSync(estado, JSON.stringify({ pr: { state: "OPEN", headRefOid: head, headRefName: "feat/117-x", comments: [], ...extra.pr }, issues: extra.issues ?? {}, runs: extra.runs ?? [[]], ...(extra.runsErro ? { runsErro: extra.runsErro } : {}), ...(extra.rerunErro ? { rerunErro: extra.rerunErro } : {}), ...(extra.login ? { login: extra.login } : {}) }));
   const lerEstado = () => JSON.parse(readFileSync(estado, "utf8"));
   const rodar = (args, env = {}) => {
     const r = spawnSync(process.execPath, [script, ...args], { cwd: clone, encoding: "utf8", timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: estado, CLAUDE_CONFIG_DIR: casa, ...ambienteGit, ...env } });
@@ -343,9 +359,6 @@ try {
     afirmar(transicaoTrat.r.status === 0 && transicaoTrat.saida.tratamento === null && transicaoTrat.saida.notas.includes("transição: o tratamento segue a regra antiga (gm:g4 sem rodada); não publicado") && lerEstado().pr.comments.length === 0, "transição com --tratamento → 0, nada publicado, com a nota");
     gravarPareceres(head);
     local(["--tratamento", tratamentoArq]);
-    const chamadas = readFileSync(estado + ".chamadas", "utf8").split("\n").filter(Boolean);
-    const escritas = chamadas.filter((c) => !/^(pr view|issue view|api user) /.test(c));
-    afirmar(escritas.length > 0 && escritas.every((c) => c.startsWith("pr comment ") || c.startsWith("api -X PATCH ")), "as escritas do script são `gh pr comment` e `gh api -X PATCH`");
   }
 
   console.log("--publicar: o tratamento (gm:g4 rodada=)");
@@ -408,6 +421,119 @@ try {
     afirmar(readFileSync(estado + ".chamadas", "utf8").split("\n").filter((c) => c.startsWith("api user")).length === 2, "o login do gh só é lido quando o último gm:g4 da rodada tem corpo diferente (os dois casos acima)");
 
     // O --local seguinte do --so-comentarios parte de um veredito do head com o tratamento de hoje.
+    preparar();
+  }
+
+  console.log("--publicar: reexecução do check portao");
+  {
+    const linhaOk = `${A1}: corrigido em ${correcao.slice(0, 9)}\n`;
+    const preparar = () => {
+      gravarPareceres(head);
+      writeFileSync(tratamentoArq, linhaOk);
+      const l = local(["--tratamento", tratamentoArq]);
+      if (l.r.status !== 0) throw new Error(`--local de preparo: ${l.r.stdout}${l.r.stderr}`);
+    };
+    const pub = (env = {}) => rodar(["--publicar", ...base, "--pr", "7", "--tratamento", tratamentoArq], env);
+    // Os comentários do falso nascem em 2026-12-03T12:00:0N; ANTES e DEPOIS ficam dos dois lados.
+    const ANTES = "2026-12-03T11:00:00Z";
+    const DEPOIS = "2026-12-03T13:00:00Z";
+    const corrida = (status, conclusion, startedAt, extra = {}) => ({ databaseId: 900, status, conclusion, event: "pull_request", headBranch: "feat/117-x", startedAt, createdAt: "2026-12-03T10:00:00Z", ...extra });
+    const chamadas = () => (existsSync(estado + ".chamadas") ? readFileSync(estado + ".chamadas", "utf8").split("\n").filter(Boolean) : []);
+    const desde = (n) => chamadas().slice(n);
+    const lists = (cs) => cs.filter((c) => c.startsWith("run list ")).length;
+    const reruns = () => lerEstado().reruns ?? [];
+    const comEstado = (mudar) => { const e = lerEstado(); mudar(e); writeFileSync(estado, JSON.stringify(e)); };
+
+    preparar();
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]] });
+    let n = chamadas().length;
+    const c1 = pub();
+    afirmar(c1.r.status === 0 && c1.saida.check?.acao === "reexecutado" && c1.saida.check.run === 900 && reruns().length === 1 && reruns()[0] === 900, "publicou + execução completed/failure iniciada antes → um run rerun com o id, `reexecutado`");
+    afirmar(desde(n).some((c) => c === "run rerun 900 --repo o/r") && desde(n).some((c) => c.startsWith(`run list --repo o/r --workflow portao.yml --commit ${head} `)), "o run list filtra pelo workflow portao.yml e pelo head; o rerun leva o repo");
+
+    novoEstado({ runs: [[corrida("completed", "success", ANTES)]] });
+    const c2 = pub();
+    afirmar(c2.r.status === 0 && c2.saida.check?.acao === "reexecutado" && reruns().length === 1, "completed/success iniciada antes de um gm:parecer → rerun (verde anterior não vale)");
+
+    // Nada novo a publicar: a sessão que morreu entre publicar e reexecutar.
+    novoEstado();
+    pub();
+    comEstado((e) => { e.runs = [[corrida("completed", "failure", ANTES)]]; });
+    const c3 = pub();
+    afirmar(c3.r.status === 0 && c3.saida.publicados.length === 0 && c3.saida.tratamento === "igual" && c3.saida.check?.acao === "reexecutado" && reruns().length === 1, "nada novo + completed/failure iniciada antes do último comentário → rerun");
+    comEstado((e) => { e.runs = [[corrida("completed", "failure", DEPOIS)]]; e.reruns = []; });
+    const c4 = pub();
+    afirmar(c4.r.status === 0 && c4.saida.check?.acao === "ja-le" && c4.saida.check.run === 900 && reruns().length === 0, "nada novo + completed/failure iniciada depois do último comentário (vermelho de verdade) → nenhum rerun, `ja-le`");
+
+    // Logo depois de um rerun, a tentativa nova começou depois dos comentários.
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)], [corrida("completed", "failure", DEPOIS, { attempt: 2 })]] });
+    const c5a = pub();
+    const c5b = pub();
+    afirmar(c5a.saida?.check?.acao === "reexecutado" && c5b.r.status === 0 && c5b.saida.check?.acao === "ja-le" && reruns().length === 1, "segundo --publicar logo depois de um rerun (startedAt posterior) → nenhum rerun");
+
+    novoEstado({ runs: [[corrida("queued", null, null)]] });
+    const c6 = pub();
+    afirmar(c6.r.status === 0 && c6.saida.check?.acao === "ja-le" && reruns().length === 0, "execução na fila (`queued`) → nenhum rerun, `ja-le`");
+
+    novoEstado({ runs: [[corrida("in_progress", null, DEPOIS)]] });
+    n = chamadas().length;
+    const c7 = pub({ BRAIN_PORTAO_ESPERA_S: "30", BRAIN_PORTAO_INTERVALO_S: "1" });
+    afirmar(c7.r.status === 0 && c7.saida.check?.acao === "ja-le" && reruns().length === 0 && lists(desde(n)) === 1, "in_progress iniciada depois → nenhum rerun, sem esperar (um só run list)");
+
+    novoEstado({ runs: [[corrida("in_progress", null, ANTES)], [corrida("completed", "failure", ANTES)]] });
+    n = chamadas().length;
+    const c8 = pub({ BRAIN_PORTAO_ESPERA_S: "5", BRAIN_PORTAO_INTERVALO_S: "1" });
+    afirmar(c8.r.status === 0 && c8.saida.check?.acao === "reexecutado" && reruns().length === 1 && lists(desde(n)) === 2, "in_progress iniciada antes, depois completed → espera e reexecuta");
+
+    novoEstado({ runs: [[corrida("in_progress", null, ANTES)]] });
+    const c9 = pub({ BRAIN_PORTAO_ESPERA_S: "1", BRAIN_PORTAO_INTERVALO_S: "1" });
+    afirmar(c9.r.status === 1 && c9.saida.check?.acao === "em-andamento" && c9.saida.falhas.some((f) => f.startsWith("check: a execução 900 do portao começou antes dos comentários e ainda roda")) && reruns().length === 0, "in_progress iniciada antes e sempre → 1 com `check:` e `em-andamento`");
+
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES, { headBranch: "feat/70-outro" }), corrida("completed", "failure", ANTES, { databaseId: 901, event: "push" })]] });
+    const c10 = pub();
+    afirmar(c10.r.status === 0 && c10.saida.check?.acao === "sem-execucao" && reruns().length === 0, "execução de outra headBranch (ou de outro evento) → ignorada");
+
+    novoEstado({ runs: [[]] });
+    n = chamadas().length;
+    const c11 = pub({ BRAIN_PORTAO_ESPERA_S: "30" });
+    afirmar(c11.r.status === 0 && c11.saida.check?.acao === "sem-execucao" && lists(desde(n)) === 1 && c11.saida.notas.some((x) => x.startsWith(`nenhuma execução do portao para o head ${head.slice(0, 9)}`)), "lista vazia → 0, `sem-execucao`, sem esperar (uma só chamada a run list)");
+
+    novoEstado({ runsErro: true });
+    const c12 = pub();
+    afirmar(c12.r.status === 0 && c12.saida.check?.acao === "sem-workflow" && c12.saida.notas.includes("o repo não tem o workflow portao.yml na branch padrão: nada a reexecutar"), "workflow inexistente (404) → 0, `sem-workflow`");
+    novoEstado({ runsErro: "HTTP 502: Bad Gateway" });
+    const c12b = pub();
+    afirmar(c12b.r.status === 1 && c12b.saida.check?.acao === "erro" && c12b.saida.falhas.some((f) => f.startsWith("check: gh run list falhou: HTTP 502")), "outra falha do run list → 1, `erro`, rodar de novo");
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]], rerunErro: "HTTP 403: forbidden" });
+    const c12c = pub();
+    afirmar(c12c.r.status === 1 && c12c.saida.check?.acao === "erro" && c12c.saida.falhas.some((f) => f.startsWith("check: gh run rerun falhou: HTTP 403")), "run rerun que falha → 1, `erro`, rodar de novo");
+
+    const { configDaEspera } = await import(script);
+    const padrao = configDaEspera({});
+    afirmar(padrao.espera === 120 && padrao.intervalo === 10, "padrões: espera 120 s, intervalo 10 s");
+    afirmar(configDaEspera({ BRAIN_PORTAO_ESPERA_S: "99999", BRAIN_PORTAO_INTERVALO_S: "61" }).espera === 120 && configDaEspera({ BRAIN_PORTAO_INTERVALO_S: "61" }).intervalo === 10, "BRAIN_PORTAO_ESPERA_S=99999 (e intervalo acima do teto) cai no padrão");
+    afirmar(configDaEspera({ BRAIN_PORTAO_ESPERA_S: "-1", BRAIN_PORTAO_INTERVALO_S: "x" }).espera === 120 && configDaEspera({ BRAIN_PORTAO_ESPERA_S: "600", BRAIN_PORTAO_INTERVALO_S: "0" }).espera === 600 && configDaEspera({ BRAIN_PORTAO_INTERVALO_S: "0" }).intervalo === 0, "negativo ou não inteiro → padrão; 600 e 0 valem");
+
+    // Recusa antes de qualquer escrita: nem o run list roda.
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]] });
+    writeFileSync(tratamentoArq, `${linhaOk}trocado\n`);
+    n = chamadas().length;
+    const c13 = pub();
+    afirmar(c13.r.status === 1 && c13.saida.check === null && lists(desde(n)) === 0 && reruns().length === 0, "--publicar recusado → nenhuma chamada a run list, `check` null");
+    writeFileSync(tratamentoArq, linhaOk);
+
+    // Transição: nada reexecutado.
+    rmSync(join(comum, "pareceres"), { recursive: true, force: true });
+    rmSync(join(comum, "vereditos"), { recursive: true, force: true });
+    local();
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]] });
+    n = chamadas().length;
+    const c14 = rodar(["--publicar", ...base, "--pr", "7"]);
+    afirmar(c14.r.status === 0 && c14.saida.condicoes.transicao === true && c14.saida.check?.acao === "transicao" && c14.saida.notas.includes("transição: o check segue a regra antiga; nada reexecutado") && desde(n).every((c) => !c.startsWith("run ")), "transição com veredito verde → 0, `check.acao=transicao`, nenhum run list nem run rerun");
+
+    const escritas = chamadas().filter((c) => !/^(pr view|issue view|api user|run list) /.test(c));
+    const tipos = ["pr comment ", "api -X PATCH ", "run rerun "];
+    afirmar(escritas.length > 0 && escritas.every((c) => tipos.some((t) => c.startsWith(t))) && tipos.every((t) => escritas.some((c) => c.startsWith(t))), "as escritas do script são `pr comment`, `api -X PATCH` e `run rerun`");
     preparar();
   }
 
