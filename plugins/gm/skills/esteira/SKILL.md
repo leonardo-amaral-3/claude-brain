@@ -85,7 +85,16 @@ independent.
 6. **Findings are always handled.** At `entregar`, every finding of the panel is fixed (`corrigido
    em <sha>`), refuted with evidence (`arquivo:linha` or command output), promoted to a card through
    `gm-triage`, or — only a `baixa` — accepted with the reason. A finding dropped as "out of scope"
-   without a card is a defect; the PR gate refuses it.
+   without a card is a defect; the PR gate refuses it. A finding promoted to a card inside a front
+   — by the panel at `entregar`, or by a dispatched session through the `gm-triage` "Achado de um
+   dev agêntico" line — is dispatched by the conductor as **its own front**: the session announces it
+   with `<!-- gm:achado card=<owner>/<repo>#<m> -->` on the origin card, and the conductor launches a
+   conductor for it, with its own budget, under the same semaphore. "Deferred to a card" means
+   "another front takes it", not "it waits in 📥 Triagem". The conductor does not dispatch it when the
+   card is in another repo, closed, opened by an author without write access, off the board, S1, past
+   the ceilings (`--teto-cadeia`, default 2; `--teto-achados`, default 3) or when
+   `<CLAUDE_HOME>/esteira/sem-despacho` exists; the reason goes to the origin card. You do not
+   launch these fronts yourself.
 
 7. **Stops are only R9's.** A `PARADA caso=<a-e>` from a step is shown to the human as one question
    with its marker, in pt-BR, context before jargon. How the stopping rows map: spec deviation, or a
@@ -102,7 +111,13 @@ independent.
    `<repo>#<card>`.
 
 10. **Close** with the list of fronts: card, PR, state, and what (if anything) waits for the human,
-    each with its `caso`.
+    each with its `caso`. For each front, read `condutor.mjs estado` and list its `achados` too: each
+    finding's card, result and chain, with the budget of every dispatched front (`orcamento`:
+    reserved of ceiling) and the sum of those budgets. What waits for the human includes the findings
+    stopped at `teto-cadeia` or `teto-achados` (`caso=d`), the S1 ones (`caso=a`), every dispatched
+    front stopped with its PR ready before the merge on `dev` (`caso=c`: the merge of a front
+    dispatched by a finding is the human's), and the `outro-repo` ones, with no `caso`, as «achado em
+    outro repo: lançar a frente de lá à mão».
 
 ## Como perguntar e como aprovar
 

@@ -161,6 +161,33 @@ gravada no estado; o padrão é `painel.orcamento_por_frente.sessoes` (40) e `--
 orçamento é medido em **sessões**, e também em USD quando há API paga. Estouro → `PARADA caso=d`,
 e reiniciar o condutor não zera o que já foi reservado.
 
+**Achado vira frente (#161).** Quando uma sessão despachada cria um card pelo `gm-triage` a partir de
+um achado, ela o **anuncia**: comenta `<!-- gm:achado card=<owner>/<repo>#<m> -->` no card de origem e
+escreve no corpo do card novo a linha de `## Origem` `achado durante o passo <id> do card <R>#<n> ·
+<data>`. O condutor varre os achados depois de cada sessão (fora da vaga, só no card daquela unidade)
+e no fim da frente (no card raiz e em todas as unidades, com a **rede de segurança**: issue aberta do
+repo da frente, de autor com escrita, criada depois do início, com a linha de `## Origem` e sem
+anúncio). Só conta anúncio ou issue de autor com escrita. Cada achado despachável vai para
+🎯 Especificação e ganha **uma frente própria**: outro condutor, com estado e orçamento próprios
+(o gasto dela nunca entra no da origem), sob o mesmo semáforo de vagas, começando pelo `especificar`.
+O achado não é despachado, com o motivo comentado no card de origem (e no card do achado quando ele é
+do repo da frente), quando o card é de outro repo (o condutor nunca escreve fora do repo da frente),
+já tem frente de outra origem, está fechado, foi aberto por autor sem escrita, está fora do board, é
+S1 (`caso=a`) ou passou de um teto (`caso=d`). Os tetos são herdados pela frente despachada e trocados
+por flag: `--teto-cadeia` (padrão **2**, quantos achados separam uma frente da do humano) e
+`--teto-achados` (padrão **3**, despachos por frente). O pior caso é de **12 frentes despachadas** por
+frente lançada pelo humano (3 + 9), cada uma com o seu orçamento, disputando as vagas **sem
+prioridade** sobre a frente do humano: enquanto houver despachadas, a do humano pode andar mais
+devagar. O arquivo `<CLAUDE_HOME>/esteira/sem-despacho` desliga o despacho em todas as frentes da
+máquina na varredura seguinte, sem matar nada (os achados ficam em 📥 Triagem com o motivo
+`desligado`); apagá-lo religa. Uma frente despachada anda igual até a PR aberta com CI verde e para
+ali, com `caso=c`, sem abrir o merge: o merge na `dev` dela é do humano, porque tudo o que a sessão
+publica sai como OWNER e nenhum filtro de autor separa um card lido por um humano de um criado por
+uma sessão induzida. Cada achado é tratado uma vez (retomar o condutor não relança nem recomenta), e
+falha ao tratá-lo vai ao log e nunca para a frente de origem. `condutor.mjs estado` mostra a `cadeia`
+da frente e os `achados`, cada um com `card`, `resultado`, `caso`, `cadeia` e o `orcamento` da
+despachada.
+
 **Estado e retomada.** Tudo vive em `${CLAUDE_CONFIG_DIR:-~/.claude}/gm-frente/<owner>-<repo>-<n>/`
 (o nome da pasta ficou: é formato em disco, e trocá-lo deixaria órfã uma frente em voo): `estado.json` (de
 máquina, `versao: 1`, troca atômica), `entrega.txt` e, por sessão, `prompt-*.txt`, `saida-*.json` e
@@ -183,6 +210,8 @@ Passo sem arquivo é erro do condutor, não uma sessão vazia. A forma `PROXIMO:
 **Onde a frente termina.** Na `dev`, com a PR mergeada e o card em 🧪 Validação em Dev. Ela não faz
 merge na `main`, tag nem release: isso é o `gm-release`. Spec sensível também termina em `PARADA
 caso=c` (o merge na `dev` espera o humano), porque o merge sozinho só vale para spec não sensível.
+Uma frente despachada por achado termina na PR pronta, com CI verde, em `PARADA caso=c`: o merge na
+`dev` dela é do humano.
 A `dev` recebe o que já rodou no local: os critérios passaram pelo passo `qa` no head da PR, e o corpo
 traz `## Validação local`. Na 🧪 Validação em Dev fica só o que um humano valida (`[humano]`); os itens
 `[comando]` de `## Validação em dev` continuam lá como rechecagem de integração, que o trem do
@@ -223,7 +252,8 @@ formas, escrita no comentário `<!-- gm:g4 rodada=<rodada> -->`, uma linha por i
 1. **corrigido** em `<sha>`;
 2. **refutado** com evidência (`arquivo:linha` ou saída de comando) — a refutação de um achado `alta`
    cita o `id_parecer` que concorda;
-3. **promovido** a card, pelo `gm-triage`;
+3. **promovido** a card, pelo `gm-triage` — e o card promovido dentro de uma frente vira frente
+   despachada (ver **«Achado vira frente»** em `## O condutor`);
 4. **aceito**, só quando é `baixa`, com o motivo.
 
 Achado largado como “fora do escopo” sem card é defeito, e o portão recusa. Quem recusa é um script
