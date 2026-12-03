@@ -76,7 +76,8 @@ criterion in the brain, and report. Everything the human reads is pt-BR; the car
      `divergente_na_branch: true` → one line saying the branch declares another command and the base's one ran.
    - Exit `0` = ran; read `resultados` and `registro`. Exit `2` = bad argument, unreadable file or a record that could
      not be written: fix it, do not skip. Exit `3` = `PARADA caso=c` with the reason in stdout (`parada.motivo`): no way
-     to test, the preparation failed, or the live installation changed during the run — stop,
+     to test, the preparation failed, the live installation changed during the run, or the worktree is not exactly the
+     head (uncommitted changes before the run, or a criterion that changed it) — stop,
      `PARADA caso=c: <motivo>`.
    - **The head record.** Every run merges its results into `<git-common-dir>/esteira/qa/<card>/<head>.json` (path in
      `registro`), with the base directory of the evidence paths. This file, not the tool, is what the `entregar` step's

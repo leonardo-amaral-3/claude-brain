@@ -238,6 +238,8 @@ for (const fora of ["/", "..", "../.."]) {
 }
 
 console.log("qa.mjs de ponta a ponta");
+// A evidência `repo` dos testes de cima ficou dentro do repo: o qa.mjs só roda numa worktree que é o head.
+rmSync(join(repo, "planning"), { recursive: true, force: true });
 const criterios = join(tmp, "criterios.json");
 writeFileSync(
   criterios,
@@ -491,6 +493,20 @@ console.log("\ncasa temporária do qa.mjs");
     q = rodar(r0.dir, [{ k: 1, texto: "escreve na casa", cli: sh('mkdir -p "$CLAUDE_CONFIG_DIR/skills" && echo x > "$CLAUDE_CONFIG_DIR/skills/a.md"') }]);
     afirmar(q.status === 0, "escrever no CLAUDE_CONFIG_DIR imposto (a casa) não conta como mudança na viva");
     afirmar(casasNoTmp().length === 0, "nenhuma casa ficou para trás, nem nas paradas");
+
+    console.log("worktree fora do head");
+    {
+      const r5 = repoDeTeste("r5", { base: null, branch: null });
+      const reg5 = join(r5.comum, "esteira", "qa", "7", `${r5.head}.json`);
+      writeFileSync(join(r5.dir, "solto.txt"), "não commitado\n");
+      q = rodar(r5.dir, [{ k: 1, texto: "x", cli: sh("true") }]);
+      afirmar(q.status === 3 && /não está no head/.test(q.saida?.parada?.motivo ?? "") && /solto\.txt/.test(q.saida.parada.motivo), "alteração não commitada antes do QA: código 3, citando o arquivo");
+      afirmar(!existsSync(reg5), "e nenhum registro do head");
+      rmSync(join(r5.dir, "solto.txt"));
+      q = rodar(r5.dir, [{ k: 1, texto: "suja a worktree", cli: sh("echo x > feito-no-qa.txt") }]);
+      afirmar(q.status === 3 && /alterou a worktree/.test(q.saida?.parada?.motivo ?? ""), "critério que suja a worktree: código 3");
+      afirmar(!existsSync(reg5), "e nenhum registro do head");
+    }
 
     console.log("--manter-casa e argumentos");
     q = rodar(r0.dir, [{ k: 1, texto: "x", cli: sh("true") }], ["--manter-casa"]);

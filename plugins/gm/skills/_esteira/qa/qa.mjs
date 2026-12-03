@@ -86,6 +86,18 @@ const uso = (msg) => {
   console.error(`qa.mjs: ${msg}`);
   process.exit(2);
 };
+// `null` quando a worktree é exatamente o head; senão, o que a tira dele (até 5 caminhos). `ignorar`
+// é o prefixo da evidência `repo` (planning/<pasta>/qa/), que o próprio QA grava dentro do repo.
+const foraDoHeadDe = (dir, head, ignorar = null) => {
+  const h = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" });
+  if (h.status !== 0) return "git rev-parse HEAD falhou";
+  if (h.stdout.trim() !== head) return `o HEAD é ${h.stdout.trim().slice(0, 12)}`;
+  const st = spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: dir, encoding: "utf8" });
+  if (st.status !== 0) return "git status falhou";
+  const linhas = st.stdout.split("\n").filter(Boolean).filter((l) => !(ignorar && l.slice(3).startsWith(ignorar)));
+  if (linhas.length === 0) return null;
+  return `alterações não commitadas (${linhas.slice(0, 5).map((l) => l.slice(3)).join(", ")}${linhas.length > 5 ? ` e mais ${linhas.length - 5}` : ""})`;
+};
 const parada = (motivo) => {
   console.log(JSON.stringify({ versao: 1, parada: { caso: "c", motivo } }));
   console.error(`PARADA caso=c: ${motivo}`);
@@ -229,8 +241,16 @@ let falhou = null;
 let motivoDaParada = null;
 let registro = null;
 const workspaceAbs = o.workspace && resolve(o.workspace);
+const pastaDaEvidenciaNoRepo = evidenciaModo === "repo" ? `planning/${o.planning}/qa/` : null;
 try {
   await comTrava(repoDir, async () => {
+    // O registro é do head: a worktree precisa SER o head, antes e depois dos critérios. Alteração
+    // não commitada (ou outro commit no HEAD) faria verde um conteúdo que a PR não leva.
+    const foraDoHead = foraDoHeadDe(repoDir, head, pastaDaEvidenciaNoRepo);
+    if (foraDoHead) {
+      motivoDaParada = `a worktree não está no head ${head.slice(0, 12)}: ${foraDoHead}. Commite ou descarte e rode o qa de novo`;
+      return;
+    }
     const antes = impressaoViva();
     if (preparo) {
       const r = spawnSync("sh", ["-c", preparo.comando], { cwd: repoDir, env: ambiente, encoding: "utf8", timeout: PREPARO_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
@@ -274,6 +294,12 @@ try {
         }
       }
       resultados.push({ k: criterio.k, estado, motivo, evidencia });
+    }
+
+    const sujouNoCaminho = foraDoHeadDe(repoDir, head, pastaDaEvidenciaNoRepo);
+    if (sujouNoCaminho) {
+      motivoDaParada = `um critério alterou a worktree durante o QA: ${sujouNoCaminho}. O registro do head não é gravado`;
+      return;
     }
 
     // A instalação viva não pode ter mudado: se mudou, para (D9), sem registro.
