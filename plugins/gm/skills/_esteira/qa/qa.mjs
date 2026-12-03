@@ -258,12 +258,15 @@ try {
 const ctx = { repoDir, head, executor, hostsEnsaio: cfg.hosts_ensaio ?? [], env: ambiente };
 // A impressão da instalação viva vem ANTES do `preparar` do adaptador: o web-url e o electron importam o
 // Playwright do node_modules do repo sob teste dentro deste processo, e uma escrita nesse momento conta.
-const antes = impressaoViva();
+const antesDoAdaptador = impressaoViva();
 const prep = adaptador.preparar ? await adaptador.preparar(ctx) : { ok: true };
-if (!prep.ok) {
-  await adaptador.encerrar?.();
-  const viva = mudancaNaViva(antes);
-  parada(viva ? `${prep.motivo}. E ${viva}` : prep.motivo);
+{
+  const viva = mudancaNaViva(antesDoAdaptador);
+  if (!prep.ok || viva) {
+    await adaptador.encerrar?.();
+    if (!prep.ok) parada(viva ? `${prep.motivo}. E ${viva}` : prep.motivo);
+    parada(`${viva} (no preparar do adaptador ${superficie}, ou por fora dele). Se foi um sync.sh push ou outra sessão, rode o qa de novo`);
+  }
 }
 
 const resultados = [];
@@ -275,6 +278,9 @@ const pastaDaEvidenciaNoRepo =
   evidenciaModo === "repo" ? { prefixo: `planning/${o.planning}/qa/`, ks: new Set(lista.criterios.filter((c) => !so || so.has(c.k)).map((c) => String(c.k))) } : null;
 try {
   await comTrava(repoDir, async () => {
+    // A base da conferência é tirada de novo ao pegar a trava: a espera (outro QA do mesmo repo, até 10 min)
+    // não conta, e o que mudar dali em diante veio do preparo ou dos critérios desta rodada (ou de fora, D9).
+    const antes = impressaoViva();
     // O registro é do head: a worktree precisa SER o head, antes e depois dos critérios. Alteração
     // não commitada (ou outro commit no HEAD) faria verde um conteúdo que a PR não leva.
     const foraDoHead = foraDoHeadDe(repoDir, head, pastaDaEvidenciaNoRepo);
