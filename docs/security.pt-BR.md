@@ -5,8 +5,9 @@
 ## O que fica na sua máquina
 
 Por padrão, tudo: o índice SQLite, os embeddings (calculados na CPU por um modelo local), as notas de
-sessão, as decisões, a config e o estado da esteira. Nenhum hook e nenhuma tool envia seus arquivos a lugar
-nenhum. Três coisas tocam a rede, e cada uma é sua para controlar:
+sessão, as decisões, a config e o estado da esteira. Nenhum hook e nenhuma tool envia seus arquivos a um
+serviço próprio. Três coisas tocam a rede, e cada uma é sua para controlar (o hook de fim de sessão, abaixo,
+fala só com o Claude Code, como a sua sessão já faz):
 
 - **A primeira execução de `brain index --embed`** baixa o modelo de embeddings uma vez e depois funciona
   offline.
@@ -14,6 +15,17 @@ nenhum. Três coisas tocam a rede, e cada uma é sua para controlar:
 - **Decisão como comentário de card**: o `lembrar` só publica numa issue do GitHub nos repos listados em
   `escrita.comentarioNoCard` do `brain.config.json`. Sem a chave, ou com a lista vazia, nunca publica. Um
   pack não consegue definir essa chave.
+
+## O hook de fim de sessão
+
+O hook `SessionEnd` do plugin `brain` (`obsidian-diario.js`) grava a nota da sessão em 0,2 s e depois sobe
+o `obsidian-diario-titulo.js` em segundo plano. Esse processo retoma num fork a sessão que acabou
+(`claude -p --resume <id> --fork-session`) e roda o `/diario` nela, **sem os pedidos de permissão**, porque
+não há ninguém para respondê-los. Ele lê o transcript inteiro, então o texto que você colou na sessão (uma
+issue, uma página) é lido de novo por um Claude sem supervisão que pode escrever arquivos. Se isso não serve
+para um workspace, defina `DIARIO_ENRIQUECER=0` no ambiente em que o Claude Code roda: a nota continua sendo
+gravada, com título provisório, e nenhum `claude -p` roda. O id da sessão é conferido contra o formato de id
+antes de entrar na linha de comando.
 
 ## O que a tabela `uso` grava
 
@@ -29,7 +41,7 @@ golden set de perguntas reais. Ela vive só no arquivo local do índice. Consequ
 
 ## O juiz externo opcional (desligado por padrão)
 
-`hooks/jev.js` é um cliente de um juiz externo de LLM. Cada uso é ligado à parte em `BRAIN_JEV`
+`plugins/brain/hooks/jev.js` é um cliente de um juiz externo de LLM. Cada uso é ligado à parte em `BRAIN_JEV`
 (`contexto`, `triagem`, `spec`, `parada`, `roteador`, `lembrar`; sem curinga) e também exige
 `TYPESAFE_API_KEY`. Faltando qualquer um dos dois, nada é enviado. Com um uso ligado, só vai o que aquele
 uso precisa: no roteador de busca, a pergunta (sem espaços nas pontas e cortada em 500 code points); na

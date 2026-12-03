@@ -6,13 +6,25 @@
 
 By default, everything: the SQLite index, the embeddings (computed on the CPU by a local model), the
 session notes, the decisions, the config and the pipeline state. No hook and no tool sends your files
-anywhere. Three things touch the network, and each is yours to control:
+to a service of its own. Three things touch the network, and each is yours to control (the session-end
+hook, below, talks only to Claude Code, the way your session already does):
 
 - **First run of `brain index --embed`** downloads the embedding model once, then works offline.
 - **GitHub sync** (`github.repos`) calls the GitHub API through your own `gh` login.
 - **Decision as card comment**: `lembrar` posts a decision to a GitHub card only for repos listed in
   `escrita.comentarioNoCard` of `brain.config.json`. Without that key, or with an empty list, it never
   posts. A pack cannot set it.
+
+## The session-end hook
+
+The `brain` plugin's `SessionEnd` hook (`obsidian-diario.js`) writes the session note in 0.2 s, then
+starts `obsidian-diario-titulo.js` in the background. That process resumes the session that just ended
+in a fork (`claude -p --resume <id> --fork-session`) and runs `/diario` on it, **with permission prompts
+skipped**, because nobody is there to answer them. It reads the whole transcript, so text you pasted
+into the session (an issue, a web page) is read again by an unsupervised Claude that can write files.
+If that is not acceptable for a workspace, set `DIARIO_ENRIQUECER=0` in the environment Claude Code
+runs in: the note is still written, with a provisional title, and no `claude -p` runs. The session id
+is checked against the id format before it goes into the command line.
 
 ## What the `uso` table records
 
@@ -28,7 +40,7 @@ golden set from real questions. It lives in the local index file only. Consequen
 
 ## The optional external judge (off by default)
 
-`hooks/jev.js` is a client for an external LLM judge. Each use is turned on separately in `BRAIN_JEV`
+`plugins/brain/hooks/jev.js` is a client for an external LLM judge. Each use is turned on separately in `BRAIN_JEV`
 (`contexto`, `triagem`, `spec`, `parada`, `roteador`, `lembrar`; no wildcard) and also needs
 `TYPESAFE_API_KEY`. With any of the two missing, nothing is sent. When a use is on, it sends only what
 that use needs: for the search router, the query (trimmed and cut at 500 code points); for the

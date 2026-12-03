@@ -120,7 +120,9 @@ else
   if [ "$DRY" != 1 ]; then
     mkdir -p "$CLAUDE_HOME"
     # O db do exemplo aponta para ~/claude-brain; corrige para onde o repo foi mesmo clonado.
-    sed "s|\"db\": \"[^\"]*\"|\"db\": \"$(nativo "$BRAIN_DIR")/data/brain.db\"|" \
+    # O caminho entra na substituicao do sed: escapa \, | e &, que ali sao metacaracteres.
+    DB_SED="$(nativo "$BRAIN_DIR" | sed 's/[\\|&]/\\&/g')"
+    sed "s|\"db\": \"[^\"]*\"|\"db\": \"$DB_SED/data/brain.db\"|" \
       "$REPO/templates/brain-workspaces.example.json" > "$WS_DEST"
   fi
   feito "brain-workspaces.json criado: $WS_DEST"

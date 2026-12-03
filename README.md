@@ -91,7 +91,7 @@ Details in [docs/configuration.md](docs/configuration.md).
 - **Policy**: the pipeline reads severity levels, business windows and sensitive-change categories
   from the effective config (default preset, then your pack, then the workspace), never from the
   skills themselves.
-- **Optional external judge**: a client for an external LLM judge (`hooks/jev.js`) can filter hook
+- **Optional external judge**: a client for an external LLM judge (`plugins/brain/hooks/jev.js`) can filter hook
   context, route searches, triage and flag contradictory decisions. It is **off by default**; each use
   is turned on in `BRAIN_JEV` and needs an API key. See [docs/security.md](docs/security.md).
 

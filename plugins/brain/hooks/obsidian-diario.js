@@ -76,7 +76,9 @@ function principal() {
 
   // So enriquece o que ainda esta cru: nota ja resumida (pelo automatico ou pelo
   // /diario na mao) nao gasta uma nova rodada, e nao fica presa em "em andamento".
-  const enriquecer = !notePath || conteudo.includes('_(pendente');
+  // DIARIO_ENRIQUECER=0 desliga o enriquecimento: a nota fica com o titulo provisorio e nenhum `claude -p`
+  // roda no fim da sessao (docs/security.md, `## O hook de fim de sessao`).
+  const enriquecer = process.env.DIARIO_ENRIQUECER !== '0' && (!notePath || conteudo.includes('_(pendente'));
   const auto = '<!-- auto:inicio -->\n- **Atualizado:** ' + dia + ' ' + hora + ' · ' + msgs.length + ' mensagens do usuário\n- **Primeira mensagem:** ' + primeira + '\n- **Retomar:** `claude --resume ' + sid + '` (em `' + cwd + '`)\n' + (enriquecer ? EM_ANDAMENTO : '') + '<!-- auto:fim -->\n';
 
   if (notePath) {

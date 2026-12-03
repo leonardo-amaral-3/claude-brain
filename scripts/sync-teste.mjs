@@ -216,6 +216,33 @@ console.log("install.sh: registra os hooks novos uma vez só, mesmo rodando duas
   afirmar(dry.status === 0 && /portao-pr\.js/.test(dry.saida), "--dry-run descreve o registro novo");
 }
 
+console.log("sync: os `privados` do manifesto (golden set, casos do smoke) nunca voltam ao repo público");
+{
+  afirmar(["golden.json", "smoke-casos.json"].every((n) => (manifesto.privados || []).includes(n)), "o manifesto lista golden.json e smoke-casos.json em `privados`");
+  const vivo = join(tmp, "brain-vivo");
+  mkdirSync(join(vivo, "scripts"), { recursive: true });
+  writeFileSync(join(vivo, "scripts", "golden.json"), "[\"dado do consumidor\"]\n");
+  writeFileSync(join(vivo, "scripts", "smoke-casos.json"), "{}\n");
+  writeFileSync(join(vivo, "scripts", "so-na-maquina.mjs"), "// script novo\n");
+  const envVivo = { ...env, BRAIN_DIR: vivo };
+  const rodarVivo = (args) => {
+    const r = spawnSync("bash", [join(repo, "sync.sh"), ...args], { cwd: repo, encoding: "utf8", env: envVivo, input: "", timeout: 120000 });
+    return { status: r.status, saida: r.stdout + r.stderr };
+  };
+  const st = rodarVivo(["status"]);
+  afirmar(st.status === 0 && /so-na-maquina\.mjs/.test(st.saida), "o status ainda vê o script novo da instalação (o par scripts/ funciona)");
+  afirmar(!/golden\.json|smoke-casos\.json/.test(st.saida), "o status não lista golden.json nem smoke-casos.json");
+  const pl = rodarVivo(["pull"]);
+  const scriptsRepo = join(repo, "packages", "brain-mcp", "scripts");
+  afirmar(pl.status === 0 && existsSync(join(scriptsRepo, "so-na-maquina.mjs")), `o pull traz o script novo (${pl.status})`);
+  afirmar(!existsSync(join(scriptsRepo, "golden.json")) && !existsSync(join(scriptsRepo, "smoke-casos.json")), "o pull NÃO traz golden.json nem smoke-casos.json para o repo");
+  const ps = rodarVivo(["push"]);
+  afirmar(ps.status === 0 && existsSync(join(vivo, "scripts", "golden.json")), "o push não apaga o golden.json da instalação");
+  rmSync(join(scriptsRepo, "so-na-maquina.mjs"), { force: true });
+  const gi = readFileSync(join(raiz, ".gitignore"), "utf8");
+  afirmar(/packages\/brain-mcp\/scripts\/golden\.json/.test(gi) && /packages\/brain-mcp\/scripts\/smoke-casos\.json/.test(gi), "o .gitignore também barra os dois, como segunda trava");
+}
+
 console.log("os .ps1 acompanham os .sh");
 {
   const tem = spawnSync("sh", ["-c", "command -v pwsh"], { encoding: "utf8" }).stdout.trim();
@@ -227,7 +254,8 @@ console.log("os .ps1 acompanham os .sh");
   afirmar(/Remove-Item -LiteralPath \$a -Recurse -Force/.test(sync) && /NomeSeguro/.test(sync) && /if \(-not \$RemoverAntigas\)/.test(sync), "sync.ps1 só remove com a opção e confere o nome");
   const trata = (/function TrataAntigas \{[\s\S]*?\n\}/.exec(sync) || [""])[0];
   afirmar(/if \(\$DryRun\)[^\n]*return \}/.test(trata) && trata.indexOf("$DryRun") < trata.indexOf("Remove-Item"), "sync.ps1: TrataAntigas não remove nada com -DryRun (inclusive no caminho \"nada a copiar\")");
-  afirmar(/ReparsePoint/.test(trata), "sync.ps1: junction ou symlink em `antigas` sai como link, sem seguir o alvo");
+  afirmar(/\$manifesto\.privados/.test(sync) && /\$privados -notcontains/.test(sync), "sync.ps1 pula os `privados` do manifesto, como o sync.sh");
+  afirmar(/ReparsePoint/.test(trata),"sync.ps1: junction ou symlink em `antigas` sai como link, sem seguir o alvo");
   afirmar([sync, inst].every((t) => /nome invalido em \$lista do manifesto\.json/.test(t)), "sync.ps1 e install.ps1 recusam nome inválido em skills e hooks, como os .sh");
   afirmar(/manifesto\.registro/.test(inst) && /manifesto\.skills/.test(inst) && /manifesto\.hooks/.test(inst) && /\$d\.matcher|'matcher'/.test(inst), "install.ps1 lê skills, hooks e registro (com matcher e if) do manifesto");
   afirmar(!/Get-ChildItem \(Join-Path \$repo 'skills'\) -Directory\) \{\n  CopiarPasta/.test(inst), "install.ps1 não copia mais a pasta skills/ inteira");

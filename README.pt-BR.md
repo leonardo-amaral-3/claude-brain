@@ -91,7 +91,7 @@ skills). Detalhes em [docs/configuration.pt-BR.md](docs/configuration.pt-BR.md).
   exemplo em `packs/exemplo-comercio/`.
 - **Política**: a esteira lê severidades, janelas de negócio e categorias de mudança sensível da
   config efetiva (preset padrão, depois o seu pack, depois o workspace), nunca das próprias skills.
-- **Juiz externo opcional**: um cliente de juiz externo de LLM (`hooks/jev.js`) pode filtrar o contexto
+- **Juiz externo opcional**: um cliente de juiz externo de LLM (`plugins/brain/hooks/jev.js`) pode filtrar o contexto
   dos hooks, rotear buscas, triar e marcar decisões contraditórias. Vem **desligado**; cada uso é ligado
   em `BRAIN_JEV` e exige chave de API. Veja [docs/security.pt-BR.md](docs/security.pt-BR.md).
 

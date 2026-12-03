@@ -5,7 +5,7 @@ Servidor MCP local (stdio) que indexa o contexto de um produto e o expõe ao Cla
 **relaciona** (grafo card ↔ PR ↔ spec ↔ arquivo ↔ commit) e **lembra** (decisões gravadas na
 hora, não só no fim da sessão).
 
-Este documento é o mergulho técnico. Para instalar, veja o [README da raiz](../../README.md) (em inglês; [em português](../../README.pt-BR.md)). O pacote npm se chama `brain-for-work` e traz o comando `brain` (`brain mcp`, `brain index`, `brain doctor`, `brain install-mcp`).
+Este documento é o mergulho técnico. Para instalar, veja o [README da raiz](https://github.com/leonardo-amaral-3/claude-brain/blob/main/README.md) (em inglês; [em português](https://github.com/leonardo-amaral-3/claude-brain/blob/main/README.pt-BR.md)). O pacote npm se chama `brain-for-work` e traz o comando `brain` (`brain mcp`, `brain index`, `brain doctor`, `brain install-mcp`).
 
 ## O que indexa
 

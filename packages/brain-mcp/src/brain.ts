@@ -63,7 +63,12 @@ function installMcp(): number {
   return 0;
 }
 
-const LEGADAS = ["esteira", "gm-triage", "gm-card", "gm-release", "diario", "mapear", "defuddle"];
+// O que a instalação legada (install.sh) põe em ~/.claude e que cada plugin também traz: skills por nome
+// de pasta, hooks pelo arquivo que o comando do settings.json chama (a mesma lista dos hooks.json dos plugins).
+const LEGADO: Record<"brain" | "gm", { skills: string[]; hooks: string[] }> = {
+  brain: { skills: ["diario", "mapear", "defuddle"], hooks: ["brain-briefing.js", "brain-contexto.js", "obsidian-diario.js"] },
+  gm: { skills: ["esteira", "gm-triage", "gm-card", "gm-release"], hooks: ["falas.js", "portao-pr.js"] },
+};
 
 async function doctor(): Promise<number> {
   let erros = 0;
@@ -90,6 +95,9 @@ async function doctor(): Promise<number> {
       const cfg = loadConfig();
       const existentes = cfg.roots.filter((r) => existsSync(r.path)).length;
       ok(`config ${configPath}: ${cfg.roots.length} roots (${existentes} existem no disco), produto "${cfg.produto}"`);
+      // A config efetiva (o `config-efetiva.cjs mostrar` da decisão 9): de onde vêm o preset e o pack.
+      const ef: any = cfg.efetiva;
+      ok(`preset ${ef?.preset ? `${ef.preset.id} ${ef.preset.version}` : "nenhum"} · pack ${ef?.pack ? `${ef.pack.id} ${ef.pack.version} (${ef.pack.caminho})` : "nenhum"}`);
       if (existentes === 0) aviso("nenhuma root da config existe no disco: o índice ficaria vazio");
     } catch (e) {
       erro(`config ilegível: ${(e as Error).message}`);
@@ -105,17 +113,29 @@ async function doctor(): Promise<number> {
   else if (mcp.args?.[0] !== entrada) aviso(`MCP "brain" registrado em ${mcp.args?.[0] ?? "?"}, não neste pacote (${entrada})`);
   else ok(`MCP "brain" registrado: node ${entrada}`);
 
-  // R5.4: skill instalada pelo install.sh (legado, em ~/.claude/skills) e o mesmo plugin habilitado = tudo em dobro.
-  const habilitados = Object.entries(lerJson(join(claudeHome(), "settings.json"))?.enabledPlugins ?? {})
+  // R5.4: skill (ou hook) instalado pelo install.sh (legado, em ~/.claude) e o mesmo plugin habilitado = tudo em
+  // dobro: a skill aparece duas vezes, o hook roda duas vezes (contexto injetado em dobro, diário gravado em dobro).
+  const settings = lerJson(join(claudeHome(), "settings.json")) ?? {};
+  const habilitados = Object.entries(settings.enabledPlugins ?? {})
     .filter(([, v]) => v)
     .map(([k]) => k.split("@")[0]);
-  const legadas = LEGADAS.filter((n) => existsSync(join(claudeHome(), "skills", n, "SKILL.md")));
-  for (const plugin of ["brain", "gm"]) {
-    if (habilitados.includes(plugin) && legadas.length > 0) {
-      aviso(`o plugin "${plugin}" está habilitado e há skills da instalação legada em ${join(claudeHome(), "skills")} (${legadas.join(", ")}): ficam duplicadas. Fique com um dos dois.`);
+  const comandos: string[] = Object.values(settings.hooks ?? {}).flatMap((grupos: any) =>
+    (Array.isArray(grupos) ? grupos : []).flatMap((g: any) => (Array.isArray(g?.hooks) ? g.hooks : []).map((h: any) => String(h?.command ?? ""))),
+  );
+  let legadoTotal = 0;
+  for (const plugin of ["brain", "gm"] as const) {
+    const skills = LEGADO[plugin].skills.filter((n) => existsSync(join(claudeHome(), "skills", n, "SKILL.md")));
+    const hooks = LEGADO[plugin].hooks.filter((h) => comandos.some((c) => c.includes(h) && !c.includes("CLAUDE_PLUGIN_ROOT")));
+    legadoTotal += skills.length;
+    if (!habilitados.includes(plugin)) continue;
+    if (skills.length > 0) {
+      aviso(`o plugin "${plugin}" está habilitado e há skills dele na instalação legada em ${join(claudeHome(), "skills")} (${skills.join(", ")}): ficam duplicadas. Fique com um dos dois.`);
+    }
+    if (hooks.length > 0) {
+      aviso(`o plugin "${plugin}" está habilitado e o settings.json ainda liga os hooks legados dele (${hooks.join(", ")}): rodam duas vezes. Fique com um dos dois.`);
     }
   }
-  if (legadas.length > 0 && habilitados.length === 0) ok(`instalação legada em ~/.claude/skills (${legadas.length} skills)`);
+  if (legadoTotal > 0 && habilitados.length === 0) ok(`instalação legada em ~/.claude/skills (${legadoTotal} skills)`);
 
   console.log(erros === 0 ? `\nbrain doctor: sem erro (${avisos} aviso(s))` : `\nbrain doctor: ${erros} erro(s), ${avisos} aviso(s)`);
   return erros === 0 ? 0 : 1;

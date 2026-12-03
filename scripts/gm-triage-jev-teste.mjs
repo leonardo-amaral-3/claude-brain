@@ -565,6 +565,23 @@ console.log("CLI");
     r = cli(t, ["--estado"]);
     afirmar(r.ok && r.out === "" && r.codigo === 0 && r.err === DESLIGADO && !r.err.includes("PASSO2"), "passo 1 vence o passo 2");
 
+    // layout do monorepo (#105): plugins/gm/skills/triage/ acha o jev.js do plugin brain irmão antes da casa
+    {
+      const m = join(base, `mono${++n}`);
+      mkdirSync(join(m, "plugins", "gm", "skills", "triage"), { recursive: true });
+      mkdirSync(join(m, "plugins", "brain", "hooks"), { recursive: true });
+      mkdirSync(join(m, "casa", "hooks"), { recursive: true });
+      cpSync(SCRIPT, join(m, "plugins", "gm", "skills", "triage", "jev-triagem.mjs"));
+      writeFileSync(join(m, "plugins", "brain", "hooks", "jev.js"), ECO("IRMAO"));
+      writeFileSync(join(m, "casa", "hooks", "jev.js"), ECO("PASSO2"));
+      const rm = spawnSync(process.execPath, [join(m, "plugins", "gm", "skills", "triage", "jev-triagem.mjs"), "--estado"], {
+        env: { ...envSemJev(process.env), CLAUDE_CONFIG_DIR: join(m, "casa"), BRAIN_JEV: "triagem" },
+        encoding: "utf8",
+        timeout: 15000,
+      });
+      afirmar(rm.stdout === "ligado\n" && rm.stderr.includes("IRMAO") && !rm.stderr.includes("PASSO2"), "monorepo: o jev.js de plugins/brain/hooks vence o da casa");
+    }
+
     // jev.js quebrado no passo 1 não cai no passo 2
     for (const modo of ["--estado", "completo"]) {
       t = arvore({ hooks: 'throw new Error("quebrado");', casa: ECO("PASSO2") });
