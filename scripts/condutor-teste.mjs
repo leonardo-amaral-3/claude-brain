@@ -767,7 +767,7 @@ console.log("épico: duas cadeias andam ao mesmo tempo, cada uma até a sua PR (
   afirmar(prs.length === 2 && prs.every((p) => p.state === "MERGED") && new Set(prs.map((p) => p.headRefName)).size === 2, "duas PRs no gh falso, uma por branch, cada uma levada até o merge");
   afirmar(unidade(est, 79).pr !== null && unidade(est, 79).pr !== unidade(est, 80).pr, "cada unidade guarda o número da sua PR");
   const ships = iv.filter((x) => x.estacao === "ship" || x.estacao === "ship-merge");
-  afirmar(ships.length === 4 && !ships.some((a, i) => ships.some((b, j) => i < j && sobrepoe(a, b))), "nunca dois /gm-ship ao mesmo tempo no repo");
+  afirmar(ships.length === 4 && !ships.some((a, i) => ships.some((b, j) => i < j && sobrepoe(a, b))), "nunca dois o passo entregar ao mesmo tempo no repo");
   const ordem = (card) => de(card).filter((x) => x.estacao === "implement").sort((a, b) => a.ini - b.ini).map((x) => x.task);
   afirmar(igual(ordem(79), ["1", "2"]) && igual(ordem(80), ["1", "2"]), "task antiga: uma por sessão, na ordem do número (R1.4)");
   const impl = (card) => de(card).filter((x) => x.estacao === "implement");
@@ -871,7 +871,7 @@ console.log("espera de CI: o condutor espera, depois abre o --merge");
   afirmar(mu.sessoes().length === 0, "com checks pendentes nenhuma sessão é aberta (nem o --merge)");
   escreverJson(join(mu.falso, "checks", "101.json"), [{ bucket: "pass" }, { bucket: "skipping" }]);
   const est = await esperarCondutor(mu, 5);
-  afirmar(unidade(est, 5).resultado === "concluida" && intervalos(mu).length === 1 && intervalos(mu)[0].estacao === "ship-merge", "sem pending → abre só o /gm-ship --merge, e a PR mergeada conclui a unidade");
+  afirmar(unidade(est, 5).resultado === "concluida" && intervalos(mu).length === 1 && intervalos(mu)[0].estacao === "ship-merge", "sem pending → abre só o o passo entregar --merge, e a PR mergeada conclui a unidade");
 }
 {
   const mu = mundoSolo({ prs: [{ number: 101, state: "OPEN" }] });
@@ -887,14 +887,14 @@ console.log("espera de CI: o condutor espera, depois abre o --merge");
   afirmar(unidade(est, 5).resultado === "parada" && /saída sem linha/.test(unidade(est, 5).motivo), "ship sem linha de despacho → parada");
 }
 
-console.log("estação 3: spec ausente → /gm-spec numa worktree destacada, a pasta vai para a pasta de estado");
+console.log("estação 3: spec ausente → o passo especificar numa worktree destacada, a pasta vai para a pasta de estado");
 {
   const mu = mundo({ issues: { "6": {} }, claude: { duracaoMs: 200, cards: { "6": { pasta: "6-novo", tasks: [{ nome: "1-a.md" }] } } } });
   const antes = git(mu.checkout, "worktree", "list");
   iniciarFrente(mu, 6, []);
   const est = await esperarCondutor(mu, 6);
   const sessoes = intervalos(mu);
-  afirmar(sessoes[0].estacao === "spec" && sessoes[0].cwd === join(mu.ws, `${REPO}-6-spec`), "a primeira sessão é o /gm-spec, na worktree <workspace>/<repo>-<n>-spec");
+  afirmar(sessoes[0].estacao === "spec" && sessoes[0].cwd === join(mu.ws, `${REPO}-6-spec`), "a primeira sessão é o o passo especificar, na worktree <workspace>/<repo>-<n>-spec");
   afirmar(existsSync(join(mu.estadoDir(6), "spec", "6-novo", "spec.md")) && est.spec === join(mu.estadoDir(6), "spec", "6-novo", "spec.md"), "a pasta planning/<n>-*/ foi movida para <estado>/spec/ e vira a spec da frente");
   afirmar(!existsSync(join(mu.ws, `${REPO}-6-spec`)) && git(mu.checkout, "worktree", "list").split("\n").length >= antes.split("\n").length, "a worktree -spec foi removida, limpa (sem --force)");
   const prompt = readFileSync(join(mu.estadoDir(6), "prompt-6-spec-1.txt"), "utf8");
@@ -903,13 +903,13 @@ console.log("estação 3: spec ausente → /gm-spec numa worktree destacada, a p
   afirmar(u.resultado === "parada" && /branch da unidade não declarada/.test(u.motivo), `sem Feature branch na spec nem branch remota, a unidade para depois da spec (${u.motivo})`);
 }
 {
-  // Validação do #79 no #74: o /gm-spec commitou a spec numa branch do card, dentro da worktree -spec.
+  // Validação do #79 no #74: o o passo especificar commitou a spec numa branch do card, dentro da worktree -spec.
   // A worktree tem de sair limpa e soltar a branch, e a unidade segue nela, sem "already used by worktree".
   const mu = mundo({ issues: { "6": {} }, claude: { duracaoMs: 200, cards: { "6": { pasta: "6-novo", tasks: [{ nome: "1-a.md" }] } }, comportamento: { spec: { acao: "commitar", branch: "feat/6-novo" } } } });
   iniciarFrente(mu, 6, []);
   const est = await esperarCondutor(mu, 6);
   const u = unidade(est, 6);
-  afirmar(!existsSync(join(mu.ws, `${REPO}-6-spec`)), `/gm-spec que commita numa branch: a worktree -spec sai (${u.motivo})`);
+  afirmar(!existsSync(join(mu.ws, `${REPO}-6-spec`)), `o passo especificar que commita numa branch: a worktree -spec sai (${u.motivo})`);
   afirmar(!/already used by worktree/.test(u.motivo || "") && u.estacao !== "spec", `a branch do card fica livre e a unidade passa da spec (${u.estacao}: ${u.motivo})`);
   afirmar(existsSync(join(mu.estadoDir(6), "spec", "6-novo", "spec.md")), "a spec commitada também é copiada para a pasta de estado");
 }
@@ -917,7 +917,7 @@ console.log("estação 3: spec ausente → /gm-spec numa worktree destacada, a p
   const mu = mundo({ issues: { "6": {} }, claude: { cards: { "6": { pasta: "6-novo" } }, comportamento: { spec: { acao: "parada", motivo: "spec precisa do humano" } } } });
   iniciarFrente(mu, 6, []);
   const est = await esperarCondutor(mu, 6);
-  afirmar(unidade(est, 6).resultado === "parada" && unidade(est, 6).estacao === "spec" && unidade(est, 6).motivo === "spec precisa do humano" && est.terminal, "/gm-spec que fecha em PARADA para a frente com o motivo");
+  afirmar(unidade(est, 6).resultado === "parada" && unidade(est, 6).estacao === "spec" && unidade(est, 6).motivo === "spec precisa do humano" && est.terminal, "o passo especificar que fecha em PARADA para a frente com o motivo");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1037,7 +1037,7 @@ console.log("G4: planning no workspace (fora do repo), da spec à PR");
   iniciarFrente(mu, 6);
   const est = await esperarCondutor(mu, 6);
   const u = unidade(est, 6);
-  afirmar(!/ENOENT|erro do condutor/.test(u.motivo || "") && /branch da unidade não declarada/.test(u.motivo || ""), `estação 3 com o /gm-spec escrevendo no workspace: sem ENOENT, a spec é achada lá (${u.motivo})`);
+  afirmar(!/ENOENT|erro do condutor/.test(u.motivo || "") && /branch da unidade não declarada/.test(u.motivo || ""), `estação 3 com o o passo especificar escrevendo no workspace: sem ENOENT, a spec é achada lá (${u.motivo})`);
   afirmar(est.spec === join(pl, "6-novo", "spec.md") && !existsSync(join(mu.ws, `${REPO}-6-spec`)), "a spec da frente é a do workspace e a worktree -spec saiu");
 }
 

@@ -1,4 +1,4 @@
-❌ Status: Not Started
+✅ Status: Complete
 Onda: 2
 Depende de: 1
 Toca: `skills/_comum/convencoes.md`, `skills/esteira/SKILL.md`, `skills/esteira/passos/especificar.md`, `skills/esteira/passos/planejar.md`, `skills/esteira/passos/implementar.md`, `skills/esteira/passos/entregar.md`, `skills/esteira/passos/qa.md`, `skills/gm-card/SKILL.md`, `skills/gm-release/SKILL.md`, `skills/gm-triage/SKILL.md`, `scripts/classificar-parada.mjs`, `scripts/classificar-parada-teste.mjs`, `scripts/skills-comum-teste.mjs`
