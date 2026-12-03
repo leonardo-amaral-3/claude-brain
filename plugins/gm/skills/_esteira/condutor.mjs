@@ -70,7 +70,13 @@ const AUTORES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MARCA_PAINEL = "GM_ESTEIRA_PAINEL";
 
 // ── utilidades ──────────────────────────────────────────────────────────────
-class Parada extends Error {}
+// #163: a parada leva o caso, para um estouro de orçamento que escape do painel seguir `d`.
+class Parada extends Error {
+  constructor(msg, caso = null) {
+    super(msg);
+    this.caso = caso;
+  }
+}
 const agora = () => Date.now();
 // Repo sem painel `codigo`: não há rodada, e o `entregar` não recebe `rodada=` (um id que não existe em
 // `pareceres/` confundiria quem o lê como id real).
@@ -158,6 +164,9 @@ function paraleloDoClaudeMd(workspace) {
   return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
 }
 // Estado terminal é de condutor que já saiu, por fresco que esteja o último batimento.
+// Modo task (#163): o que decide juntar é o ✅ que a sessão commitou, e não a linha; FIM conta como PROXIMO.
+// O ✅ é declarado pela sessão: quem garante a entrega são o QA e o painel depois das ondas.
+const fechouTask = (res) => res.tipo === "PROXIMO" || res.tipo === "FIM";
 const vivo = (est) => Boolean(est) && !est.terminal && agora() - Number(est.batimento || 0) < BATIMENTO_VIVO_MS;
 
 // ── iniciar ─────────────────────────────────────────────────────────────────
@@ -660,11 +669,13 @@ class Condutor {
     }
   }
 
+  // R9 (#113, #163): parada de unidade nunca sai sem caso. Sem caso — erro do condutor, guarda, sessão sem linha,
+  // push que falhou — é `c`: o ambiente ou o condutor não seguem sozinhos.
   parar(u, motivo, caso = null) {
     u.resultado = "parada";
     u.motivo = motivo;
-    u.caso = caso;
-    log(`unidade #${u.card} parou em ${u.estacao || "—"}${caso ? ` (caso ${caso})` : ""}: ${motivo}`);
+    u.caso = caso ?? "c";
+    log(`unidade #${u.card} parou em ${u.estacao || "—"} (caso ${u.caso}${caso ? "" : ", padrão"}): ${motivo}`);
     this.salvar();
   }
 
@@ -687,7 +698,7 @@ class Condutor {
       await this.reconciliarRetomada(u);
       await this.avaliarUnidade(u);
     } catch (e) {
-      this.parar(u, e instanceof Parada ? e.message : `erro: ${e.message}`);
+      this.parar(u, e instanceof Parada ? e.message : `erro: ${e.message}`, e instanceof Parada ? e.caso : null);
     }
   }
 
@@ -1226,7 +1237,7 @@ class Condutor {
       const orc = reservarOrcamentoGravando(this.dir, this.est, motivo);
       if (!orc.ok) {
         estouro ||= orc.parada;
-        throw new Parada(orc.parada.motivo);
+        throw new Parada(orc.parada.motivo, orc.parada.caso);
       }
       let soltar;
       try {
@@ -1417,12 +1428,16 @@ class Condutor {
     if (alvos.length === 1) {
       const t = alvos[0];
       const res = await this.rodarTask(u, pasta, t, { cwd: u.worktree, branch: u.branch });
-      if (res.tipo !== "PROXIMO") {
+      if (!fechouTask(res)) {
         motivoParada = res.motivo;
         casoParada = res.caso ?? null;
+      } else if (!this.taskFechada(u, t.arquivo)) {
+        motivoParada = `a task ${t.id} fechou em ${res.tipo} mas não está ✅ no último commit da branch`;
+        casoParada = "c";
+      } else {
+        if (res.tipo === "FIM") log(`#${u.card} task ${t.id} fechou em FIM com ✅: aceita como PROXIMO`);
+        juntadas.push(t);
       }
-      else if (!this.taskFechada(u, t.arquivo)) motivoParada = `a task ${t.id} fechou em PROXIMO mas não está ✅ no último commit da branch`;
-      else juntadas.push(t);
     } else {
       const pasta_t = (t) => ({ branch: `${u.branch}-t${t.id}`, cwd: `${u.worktree}-t${t.id}` });
       git(this.est.checkout, "worktree", "prune");
@@ -1439,13 +1454,16 @@ class Condutor {
         const t = alvos[i];
         const { branch, cwd } = pasta_t(t);
         const res = resultados[i];
-        if (res.tipo !== "PROXIMO") {
+        if (!fechouTask(res)) {
           if (!motivoParada) casoParada = res.caso ?? null;
           motivoParada ||= res.motivo;
           continue;
         }
         if (!this.taskFechada(u, t.arquivo, branch)) {
-          motivoParada ||= `a task ${t.id} fechou em PROXIMO mas não está ✅ no último commit da branch dela`;
+          if (!motivoParada) {
+            casoParada = "c";
+            motivoParada = `a task ${t.id} fechou em ${res.tipo} mas não está ✅ no último commit da branch dela`;
+          }
           continue;
         }
         const conflito = this.juntarTask(u, t, branch, k);
@@ -1453,6 +1471,7 @@ class Condutor {
           motivoParada = conflito;
           break;
         }
+        if (res.tipo === "FIM") log(`#${u.card} task ${t.id} fechou em FIM com ✅: aceita como PROXIMO`);
         juntadas.push(t);
         queda("merge");
         const suja = this.limparWorktreeDeTask(u, cwd, branch);
