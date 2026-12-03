@@ -171,6 +171,10 @@ principal — a regra e o porquê estão em `docs/esteira-gm.md`, `## Uma worktr
   fontes dos blocos comuns, carimbadas por `scripts/skills-comum.mjs`. O `manifesto.json` (`origens`)
   diz de onde cada nome instalado em `~/.claude` sai: a instalação legada segue com `esteira`,
   `gm-triage`, `gm-card` e `gm-release`
+- Código copiado de propósito: `config-efetiva.cjs` tem três cópias idênticas (`packages/brain-mcp/src/`,
+  `plugins/brain/hooks/`, `plugins/gm/lib/`) e `caminhos.mjs` duas (`plugins/gm/lib/`, `plugins/gm/skills/_esteira/lib/`).
+  Editou uma? Copie para as outras no mesmo commit: o `config-efetiva-teste` fica vermelho se divergirem, e
+  o `sync pull` só traz de volta a de `plugins/brain/hooks/`
 - `docs/`, `templates/`, `install.*`, `sync.*` — o que faz o setup instalável por outra pessoa
 - Specs: **fora do repo**, em `<WS>/claude/brain-for-work-privado/planning/<n>-<slug>/spec.md` e
   `tasks/` (o repo é público e a spec cita máquinas e cards reais). O `planning/README.md` daqui só diz

@@ -16,3 +16,7 @@ packages/brain-mcp/dist-base/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Dado do consumidor: mora na instalacao e na pasta privada, nunca aqui (o sync tambem os pula; manifesto.json > privados)
+packages/brain-mcp/scripts/golden.json
+packages/brain-mcp/scripts/smoke-casos.json

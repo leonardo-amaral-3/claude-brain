@@ -75,6 +75,9 @@ $manifestoSkills = @($manifesto.skills)
 $hooksVersionados = @($manifesto.hooks)
 $antigasSkills = @($manifesto.antigas.skills | Where-Object { $_ })
 $antigasHooks = @($manifesto.antigas.hooks | Where-Object { $_ })
+# Arquivos do consumidor (golden set, casos do smoke) que moram na instalacao e nunca no repo publico:
+# nem o status os compara, nem o pull os traz, nem o push os apaga. Casa pelo nome do arquivo.
+$privados = @($manifesto.privados | Where-Object { $_ })
 if ($manifestoSkills.Count -eq 0 -or $hooksVersionados.Count -eq 0) { throw 'manifesto.json sem skills ou sem hooks.' }
 # skills e hooks viram caminho de copia: so nome simples, sem / nem .. nem espaco.
 foreach ($lista in @('skills', 'hooks')) {
@@ -375,7 +378,8 @@ function Relativos($raiz, $lista) {
   $n = (Resolve-Path -LiteralPath $raiz).Path.Length + 1
   return @(Get-ChildItem $raiz -Recurse -File |
     ForEach-Object { $_.FullName.Substring($n) } |
-    Where-Object { $_ -notmatch $IGNORAR })
+    Where-Object { $_ -notmatch $IGNORAR } |
+    Where-Object { $privados -notcontains (Split-Path $_ -Leaf) })
 }
 
 function Hash($caminho) {

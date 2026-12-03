@@ -82,7 +82,20 @@ exit 0
   writeFileSync(join(cfgHome, "skills", "gm-card", "SKILL.md"), "---\nname: gm-card\n---\n");
   writeFileSync(join(cfgHome, "settings.json"), JSON.stringify({ enabledPlugins: { "gm@brain-for-work": true } }));
   d = rodar(["doctor"]);
-  afirmar(d.status === 0 && /plugin "gm" está habilitado e há skills da instalação legada/.test(d.saida) && /gm-card/.test(d.saida), "avisa a duplicata (aviso, não erro)");
+  afirmar(d.status === 0 && /plugin "gm" está habilitado e há skills dele na instalação legada/.test(d.saida) && /gm-card/.test(d.saida), "avisa a duplicata (aviso, não erro)");
+  // Só as skills do plugin habilitado contam: `diario` legada com só o `gm` habilitado não é duplicata do `gm`.
+  rmSync(join(cfgHome, "skills", "gm-card"), { recursive: true, force: true });
+  mkdirSync(join(cfgHome, "skills", "diario"), { recursive: true });
+  writeFileSync(join(cfgHome, "skills", "diario", "SKILL.md"), "---\nname: diario\n---\n");
+  d = rodar(["doctor"]);
+  afirmar(d.status === 0 && !/plugin "gm" está habilitado/.test(d.saida), "skill legada de OUTRO plugin não gera aviso falso");
+  console.log("doctor: hook legado ligado junto com o plugin");
+  writeFileSync(join(cfgHome, "settings.json"), JSON.stringify({
+    enabledPlugins: { "brain@brain-for-work": true },
+    hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `node ${join(cfgHome, "hooks", "brain-contexto.js")}` }] }] },
+  }));
+  d = rodar(["doctor"]);
+  afirmar(d.status === 0 && /plugin "brain" está habilitado e o settings\.json ainda liga os hooks legados dele \(brain-contexto\.js\)/.test(d.saida), "avisa o hook legado que roda em dobro com o plugin");
 
   console.log("index: as flags de sempre chegam à CLI de indexação");
   const ix = rodar(["index"]);

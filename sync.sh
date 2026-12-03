@@ -129,6 +129,9 @@ if [ -z "$BRAIN_DIR" ] && [ -f "$HOME/.claude.json" ]; then
       if (a) process.stdout.write(require("path").dirname(require("path").dirname(a)));
     } catch {}' 2>/dev/null || true)"
 fi
+# Arquivos do consumidor (golden set, casos do smoke) que moram na instalacao e nunca no repo publico:
+# nem o status os compara, nem o pull os traz, nem o push os apaga. Casa pelo nome do arquivo.
+PRIVADOS=" $(manifesto privados) "
 PACOTE_REL="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write((m.origens&&m.origens.pacote)||"packages/brain-mcp")' "$MANIFESTO")"
 [ -n "$BRAIN_DIR" ] || BRAIN_DIR="$REPO/$PACOTE_REL"
 
@@ -171,7 +174,9 @@ relativos() {
   fi
   ( cd "$raiz" && find . -type f \
       ! -name '*.bak' ! -name '*.orig' ! -name '*.tmp' ! -name '.DS_Store' \
-      | sed 's|^\./||' )
+      | sed 's|^\./||' ) | while IFS= read -r f; do
+    case "$PRIVADOS" in *" ${f##*/} "*) ;; *) echo "$f" ;; esac
+  done
 }
 
 # SKILL.md de skill: no repo a pasta e `triage`, instalada e `gm-triage`, e o `name:` segue a pasta.

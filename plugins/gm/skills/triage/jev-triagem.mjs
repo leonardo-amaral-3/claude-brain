@@ -333,15 +333,19 @@ export function renderizar(resultado) {
 
 const USO_CLI = "uso: jev-triagem.mjs --estado | --claude-md <arquivo> --entrada <arquivo>";
 
-// Resolve o hooks/jev.js: primeiro o do próprio repo (ou da instalação, que é o mesmo caminho),
-// depois o de <CLAUDE_HOME>. Um require que falha no caminho escolhido não tenta o outro.
+// Resolve o jev.js, na ordem: o vizinho da instalação legada (<CLAUDE_HOME>/skills/gm-triage/../../hooks,
+// que é o próprio <CLAUDE_HOME>/hooks), o do plugin `brain` irmão no monorepo (o jev.js mora em
+// plugins/brain/hooks/, não em plugins/gm/), e por último o de <CLAUDE_HOME>/hooks. Sem nenhum, o `gm`
+// segue sem a sugestão do Jev. Um require que falha no caminho escolhido não tenta o seguinte.
 export function carregarCliente() {
-  const local = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "hooks", "jev.js");
-  let caminho = local;
-  if (!existsSync(caminho)) {
-    caminho = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "hooks", "jev.js");
-    if (!existsSync(caminho)) return { cliente: null, motivo: "jev.js não instalado" };
-  }
+  const aqui = dirname(fileURLToPath(import.meta.url));
+  const candidatos = [
+    join(aqui, "..", "..", "hooks", "jev.js"),
+    join(aqui, "..", "..", "..", "brain", "hooks", "jev.js"),
+    join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "hooks", "jev.js"),
+  ];
+  const caminho = candidatos.find((c) => existsSync(c));
+  if (!caminho) return { cliente: null, motivo: "jev.js não instalado" };
   try {
     return { cliente: createRequire(import.meta.url)(caminho), motivo: null };
   } catch (e) {

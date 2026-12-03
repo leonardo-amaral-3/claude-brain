@@ -5,6 +5,7 @@
     "hooks    -> arquivos de ~/.claude/hooks que a instalacao leva (a lista fixa que o sync compara; a pasta de origem esta em `origens.hooks`; a instalacao guarda .bak e hook de terceiro)",
     "origens  -> de onde cada nome sai no repo (plugins/<plugin>/...). O destino mantem os nomes de antes do #105 (gm-triage, gm-card, gm-release...); o `name:` da SKILL.md e reescrito para o nome da pasta de destino na ida e desfeito na volta.",
     "registro -> o que o install liga no settings.json (a mesma coisa de templates/settings.hooks.json)",
+    "privados -> nomes de arquivo do consumidor (golden set, casos do smoke) que vivem na instalacao e nunca entram no repo publico: o sync nao os compara, nao os traz e nao os apaga",
     "antigas  -> o que ja foi desta instalacao e saiu do repo. O sync lista o que continua instalado e so remove com --remover-antigas.",
     "           Nunca remove nada que nao esteja em `antigas`: skill de terceiro nao se distingue de skill velha so por estar fora do repo."
   ],
@@ -101,6 +102,10 @@
       "if": "Bash(gh pr merge *)",
       "timeout": 30
     }
+  ],
+  "privados": [
+    "golden.json",
+    "smoke-casos.json"
   ],
   "antigas": {
     "skills": [

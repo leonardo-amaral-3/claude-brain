@@ -38,6 +38,8 @@ try {
 
 // Retoma a sessao num fork e roda a skill /diario. true se a nota ficou enriquecida.
 function rodarDiario() {
+  // O sid entra numa linha de shell: so o formato de id de sessao passa (nada de espaco, aspas ou ;).
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(String(p.sid))) return false;
   const forkId = crypto.randomUUID();
   const prompt = '/diario\n\n' + MARCA + ' Sessao retomada automaticamente no fim da sessao para registrar a nota.\n' +
     'O session_id REAL a documentar e ' + p.sid + ' — use esse id para achar a nota pelo frontmatter e no bloco\n' +
