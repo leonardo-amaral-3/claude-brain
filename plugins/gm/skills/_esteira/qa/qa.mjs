@@ -285,6 +285,12 @@ try {
         if (viva) motivoDaParada += `. E ${viva}`;
         return;
       }
+      // O preparo roda na worktree: o que ele deixa fora do .gitignore é dele, não de um critério.
+      const sujouNoPreparo = foraDoHeadDe(repoDir, head, pastaDaEvidenciaNoRepo);
+      if (sujouNoPreparo) {
+        motivoDaParada = `o preparo da validação local alterou a worktree: ${sujouNoPreparo}. O comando de Validação local só pode escrever em caminhos ignorados pelo git`;
+        return;
+      }
     }
     for (const criterio of lista.criterios) {
       if (so && !so.has(criterio.k)) continue;

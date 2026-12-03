@@ -90,8 +90,10 @@ As skills `gm-*` não conhecem as regras deste workspace; elas leem daqui. Decla
   (`- **Validação local**: \`<comando>\``). O passo `qa` roda sempre, antes da PR, e o `qa.mjs` executa este comando
   na casa temporária que ele mesmo impõe (`HOME`, `CLAUDE_CONFIG_DIR` e `QA_CASA` apontados para ela; `claude`,
   `codex` e `gh` bloqueados; a instalação viva conferida por hash antes e depois). Ele é lido do `CLAUDE.md` da
-  **base** (`origin/<dev>`), nunca da branch sob teste: a PR que muda este item só o usa depois de mergeada. Sem
-  esta linha, os critérios rodam contra a worktree, na mesma casa temporária.
+  **base** (`origin/<dev>`), nunca da branch sob teste: a PR que muda este item só o usa depois de mergeada. O
+  comando roda na worktree e só pode escrever em caminhos ignorados pelo git (o build, a instalação); um arquivo
+  versionado alterado ou um não versionado fora do `.gitignore` para o QA. Sem esta linha, os critérios rodam
+  contra a worktree, na mesma casa temporária.
 - **Ambiente de ensaio**: existe uma cópia de produção onde migration e tratamento de dado rodam
   antes de valer? `não`, ou o comando que o `/gm-release` roda contra ela e onde lê o resultado.
   Sem esta linha, trem sensível para e pergunta — nunca assume que ensaiou.
