@@ -509,12 +509,24 @@ function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas, editadoEm = 
     return { acao: "erro" };
   }
   const relidos = jsonDe(v.stdout, "gh pr view")?.comments;
-  // Um PATCH não muda o `createdAt`: a edição deste --publicar entra pelo `updated_at` que o GitHub devolveu.
+  // Um PATCH não muda o `createdAt`: a edição deste --publicar entra pelo `updated_at` que o GitHub devolveu, e
+  // a de uma execução anterior (que morreu antes do rerun, ou saiu 1) pelo `updated_at` do REST do comentário
+  // marcado `includesCreatedEdit`: o `gh pr view` não traz a data da edição.
   let marco = Number.isFinite(editadoEm) ? editadoEm : null;
   for (const c of Array.isArray(relidos) ? relidos : []) {
     if (typeof c?.body !== "string" || !(c.body.includes("<!-- gm:parecer") || c.body.includes("<!-- gm:g4"))) continue;
     if (!comentarioPermitido(c, autores)) continue;
-    const t = Date.parse(c.createdAt);
+    let t = Date.parse(c.createdAt);
+    if (c.includesCreatedEdit === true) {
+      const id = String(c.url ?? "").match(/#issuecomment-(\d+)$/)?.[1];
+      const u = id ? gh(["api", `repos/${a.repo}/issues/comments/${id}`, "--jq", ".updated_at"]) : null;
+      const editado = u && u.status === 0 ? Date.parse(u.stdout.trim()) : NaN;
+      if (!Number.isFinite(editado)) {
+        falhas.push(`check: não consegui ler a data da edição do comentário ${id ?? c.url ?? "sem url"}: ${u ? u.stderr.trim() || "updated_at ausente" : "sem id numérico na url"}; rode --publicar de novo (idempotente)`);
+        return { acao: "erro" };
+      }
+      if (!Number.isFinite(t) || editado > t) t = editado;
+    }
     if (Number.isFinite(t) && (marco === null || t > marco)) marco = t;
   }
 

@@ -24,7 +24,9 @@ const sha = (t) => createHash("sha256").update(t).digest("hex");
 // O `gh` falso: o estado inteiro mora em $GH_FALSO (JSON). `pr comment` acrescenta um comentário do login
 // (`e.login`, padrão `dono`) com `url` (id numérico) e `createdAt` de um relógio no estado; `api user` devolve
 // o login; `api -X PATCH repos/<r>/issues/comments/<id> -F body=@<arq>` troca o corpo, anota em `e.patches` e
-// devolve o JSON do REST com `updated_at` do relógio (sem ele com `e.patchSemData`). `e.prViewOk` (número) → o
+// devolve o JSON do REST com `updated_at` do relógio (sem ele com `e.patchSemData`), marca o comentário com
+// `includesCreatedEdit` e guarda a data em `e.editados`, que `api repos/<r>/issues/comments/<id> --jq .updated_at`
+// devolve (`e.editadoErro` → sai 1). `e.prViewOk` (número) → o
 // `pr view` responde essa quantidade de vezes e depois sai 1.
 // `run list` lê `e.runs`, uma lista de estados sucessivos (cada chamada consome o primeiro enquanto houver mais
 // de um); `e.runsErro` (true → o 404 de workflow inexistente; texto → esse stderr) sai 1. `run rerun <id>`
@@ -65,9 +67,17 @@ if (grupo === "api" && acao === "-X" && id === "PATCH") {
   (e.patches = e.patches ?? []).push(m[1]);
   e.relogio = (e.relogio ?? 0) + 1;
   const editado = new Date(Date.UTC(2026, 11, 3, 12, 0, e.relogio)).toISOString();
+  c.includesCreatedEdit = true;
+  (e.editados = e.editados ?? {})[m[1]] = editado;
   fs.writeFileSync(f, JSON.stringify(e));
   process.stdout.write(JSON.stringify({ id: Number(m[1]), body: c.body, created_at: c.createdAt, updated_at: e.patchSemData ? undefined : editado }));
   process.exit(0);
+}
+if (grupo === "api" && /^repos\\/[^/]+\\/[^/]+\\/issues\\/comments\\/\\d+$/.test(acao) && id === "--jq") {
+  if (e.editadoErro) { process.stderr.write(e.editadoErro + "\\n"); process.exit(1); }
+  const n = acao.split("/").at(-1);
+  if (!(e.editados ?? {})[n]) { process.stderr.write("HTTP 404: Not Found\\n"); process.exit(1); }
+  process.stdout.write(e.editados[n] + "\\n"); process.exit(0);
 }
 if (grupo === "run" && acao === "list") {
   if (e.runsErro) { process.stderr.write((e.runsErro === true ? "HTTP 404: workflow portao.yml not found on the default branch" : e.runsErro) + "\\n"); process.exit(1); }
@@ -502,6 +512,21 @@ try {
       comEstado((e) => { e.patchSemData = true; e.runs = [[corrida("completed", "failure", DEPOIS)]]; e.reruns = []; });
       const cq = pub();
       afirmar(cq.r.status === 0 && cq.saida.tratamento === "atualizado" && cq.saida.check?.acao === "reexecutado" && reruns().length === 1, "PATCH sem updated_at na resposta → marco conservador: a execução concluída é reexecutada");
+      // A chamada do PATCH não reexecutou (a execução ainda rodava, ou a sessão morreu): o --publicar repetido
+      // vê "igual", e o marco tem de vir da data da edição relida, não do createdAt.
+      writeFileSync(tratamentoArq, linhaEditada);
+      local(["--tratamento", tratamentoArq]);
+      comEstado((e) => { delete e.patchSemData; e.runs = [[corrida("in_progress", null, entre)]]; e.reruns = []; });
+      const cr1 = pub({ BRAIN_PORTAO_ESPERA_S: "0" });
+      comEstado((e) => { e.runs = [[corrida("completed", "failure", entre)]]; });
+      const cr2 = pub();
+      afirmar(cr1.r.status === 1 && cr1.saida.check?.acao === "em-andamento" && cr2.r.status === 0 && cr2.saida.tratamento === "igual" && cr2.saida.check?.acao === "reexecutado" && reruns().length === 1, "PATCH, execução entre o createdAt e a edição ainda rodando (1), --publicar de novo → igual e reexecutada (o marco é a data da edição relida)");
+      afirmar(readFileSync(estado + ".chamadas", "utf8").includes(`api repos/o/r/issues/comments/${lerEstado().pr.comments.find((c) => c.includesCreatedEdit).url.split("-").at(-1)} --jq .updated_at`), "a data da edição vem do REST do comentário (`--jq .updated_at`)");
+      comEstado((e) => { e.editadoErro = "HTTP 502: Bad Gateway"; e.reruns = []; });
+      const cr3 = pub();
+      afirmar(cr3.r.status === 1 && cr3.saida.check?.acao === "erro" && cr3.saida.falhas.some((f) => f.startsWith("check: não consegui ler a data da edição do comentário")) && reruns().length === 0, "data da edição ilegível → 1 com `check:`, nenhum rerun, rodar de novo");
+      writeFileSync(tratamentoArq, linhaOk);
+      local(["--tratamento", tratamentoArq]);
       preparar();
     }
 
@@ -570,7 +595,7 @@ try {
     const c14 = rodar(["--publicar", ...base, "--pr", "7"]);
     afirmar(c14.r.status === 0 && c14.saida.condicoes.transicao === true && c14.saida.check?.acao === "transicao" && c14.saida.notas.includes("transição: o check segue a regra antiga; nada reexecutado") && desde(n).every((c) => !c.startsWith("run ")), "transição com veredito verde → 0, `check.acao=transicao`, nenhum run list nem run rerun");
 
-    const escritas = chamadas().filter((c) => !/^(pr view|issue view|api user|run list) /.test(c));
+    const escritas = chamadas().filter((c) => !/^(pr view|issue view|api user|run list|api repos\/\S+ --jq) /.test(c));
     const tipos = ["pr comment ", "api -X PATCH ", "run rerun "];
     afirmar(escritas.length > 0 && escritas.every((c) => tipos.some((t) => c.startsWith(t))) && tipos.every((t) => escritas.some((c) => c.startsWith(t))), "as escritas do script são `pr comment`, `api -X PATCH` e `run rerun`");
     preparar();
