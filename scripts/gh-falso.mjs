@@ -13,6 +13,7 @@
 //   comentarios/<n>.json     [{id, body, user, author, authorAssociation}]                  (mutável)
 //   prs/<pr>.json            {number, state, url, headRefName, baseRefName, mergedAt}       (mutável)
 //   checks/<pr>.json         [{bucket}]   (ausente → "no checks reported")                  (só leitura)
+//   falhas-post.json         {"<n>": k}   os próximos k POSTs de comentário no <n> falham      (mutável)
 //   status.json              [{item, opcao}]   (criado pelo project item-edit; uma entrada por chamada)
 //   gh-chamadas.log          uma linha JSON por chamada
 //
@@ -147,6 +148,13 @@ if (cmd === "api") {
   const mPr = /^repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(alvo || "");
   if (mPr && metodo === "GET") saida(comentarios(mPr[1]));
   if (mPr && metodo === "POST") {
+    // falhas-post.json {"<n>": k}: os próximos k POSTs de comentário no <n> falham (o teste da queda entre os dois comentários).
+    const falhas = lerJson("falhas-post.json", {});
+    if (falhas[mPr[1]] > 0) {
+      falhas[mPr[1]]--;
+      writeFileSync(join(dir, "falhas-post.json"), JSON.stringify(falhas));
+      falha("gh: Server Error (HTTP 502)");
+    }
     const campo = valorDe("-F") || valorDe("-f") || "";
     const corpo = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
     const lista = comentarios(mPr[1]);

@@ -1835,10 +1835,23 @@ class Condutor {
       if (!decididos.length) return;
 
       // 5. Comentários: no card do achado (só do repo da frente e só nos resultados que pedem), depois um por card
-      // de origem com as linhas de todos os achados dele.
+      // de origem com as linhas de todos os achados dele. O card do achado é conferido antes: se o comentário da
+      // origem falhou numa varredura anterior, o do achado já saiu e não se repete (R5). Sem ler, comenta.
       for (const d of decididos) {
         const alvo = parseCard(d.chave);
         if (!COMENTA_NO_ACHADO.has(d.resultado) || alvo.repoCompleto !== R) continue;
+        let doAchado = [];
+        try {
+          this.salvar();
+          const lista = ghVJson("api", `repos/${R}/issues/${alvo.n}/comments`);
+          doAchado = (Array.isArray(lista) ? lista : []).filter((c) => AUTORES_DE_ESCRITA.has(c?.author_association) && typeof c.body === "string");
+        } catch (e) {
+          log(`#${alvo.n}: não li os comentários do card do achado (${e.message}); comento assim mesmo`);
+        }
+        if (resultadoRegistrado(doAchado, d.chave) === d.resultado) {
+          log(`#${alvo.n}: o card do achado já tem o motivo (${d.resultado}); não repito`);
+          continue;
+        }
         const linhas = [marcaFrente(d.chave, d.resultado)];
         if (d.caso) linhas.push(`<!-- gm:parada caso=${d.caso} -->`);
         linhas.push(`${d.motivo[0].toUpperCase()}${d.motivo.slice(1)}.`, "", `Achado da frente #${d.o} (cadeia ${k + 1}).`);

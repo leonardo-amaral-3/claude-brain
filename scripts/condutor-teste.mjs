@@ -1765,6 +1765,17 @@ try {
     afirmar(doCondutor(mu, 310).length === 1, "o card de origem recebe a linha do teto");
   }
 
+  // R5 com o comentário da origem falhando uma vez: a varredura seguinte não repete o do card do achado.
+  {
+    const mu = mundoAchado({ issues: { "315": {}, "316": {} }, comentarios: { "315": [anuncio(316)] } });
+    writeFileSync(join(mu.falso, "falhas-post.json"), JSON.stringify({ "315": 1 }));
+    iniciarFrente(mu, 315, ["--cadeia", "2", "--origem", `${OWNER}/${REPO}#1`]);
+    const e = await esperarCondutor(mu, 315);
+    afirmar(doCondutor(mu, 315).length === 1, `a origem recebe a linha do teto na varredura seguinte (${doCondutor(mu, 315).length})`);
+    afirmar(doCondutor(mu, 316).length === 1, `o #316 recebe o motivo uma vez só, mesmo com a primeira origem falhando (${doCondutor(mu, 316).length})`);
+    afirmar(e.achados[`${OWNER}/${REPO}#316`]?.resultado === "teto-cadeia", "o estado grava teto-cadeia depois da origem registrada");
+  }
+
   // R6 com o `iniciar` falhando: o achado vira erro e o card não muda de Status (sem frente, não vai para
   // Especificação). A pasta de estado do #381 é um arquivo, então o `iniciar` dele não consegue nascer.
   {
