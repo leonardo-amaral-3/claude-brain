@@ -1568,7 +1568,7 @@ console.log("achado vira frente (#161): flags, estado com cadeia e achados, fren
   const est = await esperarCondutor(mu, 5);
   const u = unidade(est, 5);
   afirmar(est.cadeia === 1 && est.origem === `${OWNER}/${REPO}#4` && est.tetoCadeia === 2 && est.tetoAchados === 3 && igual(est.achados, {}), "o estado grava cadeia, origem, os tetos padrão e achados vazio");
-  afirmar(u.resultado === "parada" && u.caso === "c" && /PR #101/.test(u.motivo) && /merge na dev espera o humano/.test(u.motivo), `a unidade para com caso=c citando a PR (${u.caso}: ${u.motivo})`);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /PR #101 está pronta e o CI passou/.test(u.motivo) && /merge na dev espera o humano/.test(u.motivo), `a unidade para com caso=c citando a PR (${u.caso}: ${u.motivo})`);
   afirmar(!mu.sessoes().some((x) => x.estacao === "ship-merge"), "nenhuma sessão ship-merge");
   afirmar(mu.comentarios(5).some((c) => c.body.includes("<!-- gm:parada caso=c -->") && c.body.includes("PR #101")), "comentário no card com <!-- gm:parada caso=c -->");
   // Retomar com --reabrir não muda: a regra é da cadeia.
@@ -1577,6 +1577,18 @@ console.log("achado vira frente (#161): flags, estado com cadeia e achados, fren
   const est2 = await esperarCondutor(mu, 5);
   afirmar(est2.cadeia === 1 && unidade(est2, 5).caso === "c" && !mu.sessoes().some((x) => x.estacao === "ship-merge"), "a cadeia atravessa o reinício e a unidade para de novo, sem --merge");
   afirmar(mu.comentarios(5).filter((c) => c.body.includes("<!-- gm:parada caso=c -->")).length === 1, "o comentário da parada não se repete");
+}
+
+{
+  // R3b com o CI vermelho: para igual, sem --merge, e nunca diz que o CI passou.
+  const mu = mundoSolo({ prs: [{ number: 101, state: "OPEN" }] });
+  escreverJson(join(mu.falso, "checks", "101.json"), [{ bucket: "pass" }, { bucket: "fail" }]);
+  const r = mu.iniciar(["--cadeia", "1", "--origem", `${OWNER}/${REPO}#4`]);
+  afirmar(r.status === 0, `a frente despachada nasce (${r.stderr.trim()})`);
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /CI falhou/.test(u.motivo) && !/CI passou/.test(u.motivo), `CI vermelho: caso=c dizendo que o CI falhou (${u.motivo})`);
+  afirmar(!mu.sessoes().some((x) => x.estacao === "ship-merge"), "CI vermelho: nenhuma sessão ship-merge");
+  afirmar(mu.comentarios(5).some((c) => c.body.includes("<!-- gm:parada caso=c -->") && c.body.includes("CI falhou") && !c.body.includes("CI passou")), "CI vermelho: o comentário diz que o CI falhou");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

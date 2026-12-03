@@ -1144,7 +1144,9 @@ class Condutor {
     return pr;
   }
 
-  // Espera de CI: quem espera é o condutor, nunca uma sessão filha.
+  // Espera de CI: quem espera é o condutor, nunca uma sessão filha. Devolve o estado em que parou de esperar:
+  // "verde", "vermelho" (algum check fail/cancel), "sem-ci" (nenhum check no repo), "ilegivel" ou "pendente"
+  // (estourou o teto). O caminho normal segue igual em todos; a parada R3b diz ao humano qual foi.
   async esperarCi(u, pr) {
     const passo = Number(process.env.GM_FRENTE_CI_POLL_MS) || 60_000;
     const teto = Number(process.env.GM_FRENTE_CI_MAX_MS) || 60 * 60_000;
@@ -1157,12 +1159,12 @@ class Condutor {
       } catch {}
       if (buckets === null) {
         log(`#${u.card} sem leitura dos checks da PR #${pr.number} (${(r.stderr || "").trim().slice(0, 80)}); abro o --merge mesmo assim`);
-        return;
+        return /no checks reported/i.test(r.stderr || "") ? "sem-ci" : "ilegivel";
       }
-      if (!buckets.includes("pending")) return;
+      if (!buckets.includes("pending")) return buckets.some((b) => b === "fail" || b === "cancel") ? "vermelho" : "verde";
       if (agora() - inicio > teto) {
         log(`#${u.card} CI ainda pendente depois de ${Math.round(teto / 60000)} min; abro o --merge mesmo assim`);
-        return;
+        return "pendente";
       }
       u.estacao = "espera-ci";
       this.salvar();
@@ -1209,15 +1211,24 @@ class Condutor {
       if (pr?.state === "OPEN") {
         if (++guardas.merge > 3) return this.parar(u, `a PR #${pr.number} não foi mergeada depois de 3 passadas do passo entregar --merge`);
         await this.resumirEntrega(u, pr);
-        await this.esperarCi(u, pr);
-        // R3b (#161): frente despachada por achado não mergeia sozinha; o merge na dev é onde um humano lê.
+        const ci = await this.esperarCi(u, pr);
+        // R3b (#161): frente despachada por achado não mergeia sozinha; o merge na dev é onde um humano lê. A
+        // parada diz o estado real do CI: só "verde" é «pronta e o CI passou».
         const k = this.est.cadeia ?? 0;
         if (k >= 1) {
+          const comoCi = {
+            verde: "está pronta e o CI passou",
+            "sem-ci": "está pronta (o repo não reporta CI)",
+            vermelho: "está aberta, mas o CI falhou",
+            ilegivel: "está aberta, mas não consegui ler o CI",
+            pendente: "está aberta, mas o CI ainda estava pendente no fim da espera",
+          }[ci] || "está aberta";
+          const quem = ci === "verde" || ci === "sem-ci" ? "o merge na dev espera o humano" : "a correção e o merge na dev esperam o humano";
           this.resumir(u, "merge", `pr-${pr.number}`, [
             "<!-- gm:parada caso=c -->",
-            `Frente despachada por achado (cadeia ${k}): a PR #${pr.number} está pronta e o CI passou; o merge na dev espera o humano.`,
+            `Frente despachada por achado (cadeia ${k}): a PR #${pr.number} ${comoCi}; ${quem}.`,
           ]);
-          return this.parar(u, `frente despachada por achado (cadeia ${k}): a PR #${pr.number} está pronta; o merge na dev espera o humano`, "c");
+          return this.parar(u, `frente despachada por achado (cadeia ${k}): a PR #${pr.number} ${comoCi}; ${quem}`, "c");
         }
         const rodada = await this.prepararEntrega(u, pasta, guardas);
         if (!rodada) return;
