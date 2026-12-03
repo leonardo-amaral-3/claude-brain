@@ -108,6 +108,8 @@ try {
     const okSemQa = avaliarQa({ criterios: [verificado()], head: HEAD, qa: null, falas, base: pastaEv, exigir: true });
     afirmar(okSemQa.ok && okSemQa.resumo.verificado === 1, "`qa` nulo com exigir: verificado conferido libera");
     afirmar(!avaliarQa({ criterios: [{ id: "c#1/1", estado: "aberto" }], head: HEAD, qa: null, falas, exigir: true }).ok, "`qa` nulo com exigir: aberto recusa");
+    const doRegistro = avaliarQa({ criterios: [{ k: 2, texto: "o portão recusa sem registro", estado: "reprovado" }], head: HEAD, qa: null, falas, exigir: true });
+    afirmar(!doRegistro.ok && doRegistro.motivos.some((m) => m.startsWith("k 2 (o portão recusa sem registro): estado reprovado")), `entrada do registro: a falha cita o k (${doRegistro.motivos})`);
     const comQa = avalia([], { exigir: true });
     afirmar(!comQa.ok && /rode o passo qa/.test(comQa.motivos[0]) && comQa.nota === null, "`qa` declarado com exigir e lista vazia: a mensagem do registro, sem nota");
     const hoje = avaliarQa({ criterios: [], head: HEAD, qa: null, falas });

@@ -69,7 +69,7 @@ export function avaliarQa({ criterios, head, qa, falas, base = process.cwd(), le
     return { aplica: true, ok: false, motivos: [motivo], resumo, nota };
   }
   for (const c of criterios) {
-    const rotulo = c?.id ?? c?.criterio ?? c?.texto?.slice?.(0, 40) ?? "(sem id)";
+    const rotulo = c?.id ?? c?.criterio ?? (Number.isInteger(c?.k) ? `k ${c.k}${c?.texto ? ` (${c.texto.slice(0, 40)})` : ""}` : null) ?? c?.texto?.slice?.(0, 40) ?? "(sem id)";
     if (c?.estado === "verificado") {
       const falha = conferirEvidencia(c, head, base, lerArquivo);
       if (falha) motivos.push(`${rotulo}: ${falha}`);
