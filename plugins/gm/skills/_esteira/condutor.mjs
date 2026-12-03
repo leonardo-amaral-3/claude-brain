@@ -1140,14 +1140,18 @@ class Condutor {
       // Segunda passada sem PR: o `entregar` fechou em `PROXIMO: passo:qa` depois de commitar uma correção (o
       // portão local recusa um head sem registro do QA). Head novo → volta pelo QA e pelo painel, limitada por
       // `VOLTAS_QA`; mesmo head → para, como antes.
-      if (guardas.ship++ > 0 && git(u.worktree, "rev-parse", "HEAD").stdout.trim() === u.qa?.head) {
-        return this.parar(u, "o passo entregar fechou em PROXIMO mas não há PR aberta da branch");
+      const headAgora = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+      if (guardas.ship++ > 0 && headAgora === u.qa?.head) {
+        // O caso comum é o QA não ter deixado registro verde nesse head: o motivo cita o head e o que o entregar pediu.
+        const pediu = u.ultimoShip ? `; o entregar pediu: ${u.ultimoShip}` : "";
+        return this.parar(u, `o passo entregar fechou em PROXIMO mas não há PR aberta da branch, e o head ${headAgora.slice(0, 12)} já passou pelo qa (sem registro verde?)${pediu}`);
       }
       const rodada = await this.prepararEntrega(u, pasta, guardas);
       if (!rodada) return;
       u.estacao = "ship";
       this.salvar();
       const res = await sessaoDe("ship", `${pasta} --card ${u.card}${argRodada(rodada)}`, { via: "ship" });
+      u.ultimoShip = res.tipo === "PROXIMO" ? (res.linha ?? null) : null;
       if (this.tratar(u, res)) return;
     }
   }

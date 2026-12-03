@@ -1391,7 +1391,7 @@ console.log("#154: o entregar commita e pede o qa sem PR → nova volta de qa e 
   const mu = mundoSolo({ claude: { comportamento: { "ship:5": { acao: "pedir-qa", commitar: false, vezes: 1 } } } });
   mu.iniciar();
   const u = unidade(await esperarCondutor(mu, 5), 5);
-  afirmar(u.resultado === "parada" && u.motivo === "o passo entregar fechou em PROXIMO mas não há PR aberta da branch", `sem commit novo, a unidade para como antes (${u.motivo})`);
+  afirmar(u.resultado === "parada" && /^o passo entregar fechou em PROXIMO mas não há PR aberta da branch, e o head [0-9a-f]{12} já passou pelo qa/.test(u.motivo ?? "") && /o entregar pediu: PROXIMO: passo:qa/.test(u.motivo), `sem commit novo, a unidade para, citando o head e o que o entregar pediu (${u.motivo})`);
   afirmar(mu.sessoes().filter((x) => x.evento === "inicio" && x.estacao === "qa").length === 1, "e o qa não roda de novo no mesmo head");
 }
 {
