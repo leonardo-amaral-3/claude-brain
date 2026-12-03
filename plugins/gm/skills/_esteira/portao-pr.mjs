@@ -502,7 +502,10 @@ const dormir = (ms) => {
 function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas, editadoEm = null }) {
   // Os comentários relidos depois das escritas: os que este --publicar criou entram no marco.
   const v = gh(["pr", "view", a.pr, "--repo", a.repo, "--json", "comments"]);
-  if (v.status !== 0) throw new ErroDeUso(`gh pr view falhou antes de reexecutar o check: ${v.stderr.trim()} (rodar --publicar de novo é seguro)`);
+  if (v.status !== 0) {
+    falhas.push(`check: gh pr view falhou antes de reexecutar o check: ${v.stderr.trim()}; rode --publicar de novo (idempotente)`);
+    return { acao: "erro" };
+  }
   const relidos = jsonDe(v.stdout, "gh pr view")?.comments;
   // Um PATCH não muda o `createdAt`: a edição deste --publicar entra pelo `updated_at` que o GitHub devolveu.
   let marco = Number.isFinite(editadoEm) ? editadoEm : null;
@@ -590,7 +593,7 @@ function publicarTratamento({ a, gh, dir, corpo, rodada, comentarios, autores, p
   if (!ultimo) return criar();
   if (ultimo.body.trim() === corpo.trim()) return { estado: "igual" };
   const u = gh(["api", "user", "--jq", ".login"]);
-  if (u.status !== 0 || u.stdout.trim() === "") throw new ErroDeUso(`gh api user falhou: ${u.stderr.trim() || "login vazio"}`);
+  if (u.status !== 0 || u.stdout.trim() === "") throw new ErroDeUso(`gh api user falhou: ${u.stderr.trim() || "login vazio"} (gm:parecer publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
   if (String(ultimo.author?.login ?? "").toLowerCase() !== u.stdout.trim().toLowerCase()) return criar();
   const id = String(ultimo.url ?? "").match(/#issuecomment-(\d+)$/)?.[1];
   if (!id) throw new ErroDeUso("comentário gm:g4 sem id numérico na url");

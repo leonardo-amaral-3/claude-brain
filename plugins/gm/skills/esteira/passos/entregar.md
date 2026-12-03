@@ -266,7 +266,8 @@ If one fell: **do not open the PR.** A PR against a spec known to be wrong is bo
    (create-or-update, only the exact bytes the `--local` judged), and ends by re-running the `portao` check of the
    head (`gh run rerun`) when its run started before those comments; `check.acao` says what it did. Idempotent.
    Exit `1` with a failure that starts with `check:` → run the same command again; never `gh run rerun` nor the
-   `gm:g4` by hand. Any other exit `1` → handle what `falhas` names. Output with `condicoes.transicao: true` → the
+   `gm:g4` by hand. Exit `2` whose message says `rodar de novo é seguro` (a `gh` that failed after some comments
+   were already posted) → the same: run the same command again. Any other exit `1` → handle what `falhas` names. Output with `condicoes.transicao: true` → the
    PR has no `codigo` panel round, which this step never produces:
    `PARADA caso=c: a PR caiu na regra antiga (sem gm:parecer); falta a rodada codigo do painel`.
 

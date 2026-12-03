@@ -24,7 +24,8 @@ const sha = (t) => createHash("sha256").update(t).digest("hex");
 // O `gh` falso: o estado inteiro mora em $GH_FALSO (JSON). `pr comment` acrescenta um comentário do login
 // (`e.login`, padrão `dono`) com `url` (id numérico) e `createdAt` de um relógio no estado; `api user` devolve
 // o login; `api -X PATCH repos/<r>/issues/comments/<id> -F body=@<arq>` troca o corpo, anota em `e.patches` e
-// devolve o JSON do REST com `updated_at` do relógio (sem ele com `e.patchSemData`).
+// devolve o JSON do REST com `updated_at` do relógio (sem ele com `e.patchSemData`). `e.prViewOk` (número) → o
+// `pr view` responde essa quantidade de vezes e depois sai 1.
 // `run list` lê `e.runs`, uma lista de estados sucessivos (cada chamada consome o primeiro enquanto houver mais
 // de um); `e.runsErro` (true → o 404 de workflow inexistente; texto → esse stderr) sai 1. `run rerun <id>`
 // acrescenta o id a `e.reruns` (`e.rerunErro` → sai 1).
@@ -35,7 +36,13 @@ const e = JSON.parse(fs.readFileSync(f, "utf8"));
 const args = process.argv.slice(2);
 fs.appendFileSync(f + ".chamadas", args.join(" ") + "\\n");
 const [grupo, acao, id] = args;
-if (grupo === "pr" && acao === "view") { process.stdout.write(JSON.stringify(e.pr)); process.exit(0); }
+if (grupo === "pr" && acao === "view") {
+  if (typeof e.prViewOk === "number") {
+    if (e.prViewOk <= 0) { process.stderr.write("HTTP 502: Bad Gateway\\n"); process.exit(1); }
+    e.prViewOk -= 1; fs.writeFileSync(f, JSON.stringify(e));
+  }
+  process.stdout.write(JSON.stringify(e.pr)); process.exit(0);
+}
 if (grupo === "issue" && acao === "view") {
   const i = e.issues[id];
   if (!i) { process.stderr.write("not found\\n"); process.exit(1); }
@@ -127,7 +134,7 @@ try {
 
   const estado = join(raiz, "estado.json");
   // Sem `runs`, o `run list` do falso devolve a lista vazia (`sem-execucao`): o check não muda o que o caso testa.
-  const novoEstado = (extra = {}) => writeFileSync(estado, JSON.stringify({ pr: { state: "OPEN", headRefOid: head, headRefName: "feat/117-x", comments: [], ...extra.pr }, issues: extra.issues ?? {}, runs: extra.runs ?? [[]], ...(extra.runsErro ? { runsErro: extra.runsErro } : {}), ...(extra.rerunErro ? { rerunErro: extra.rerunErro } : {}), ...(extra.login ? { login: extra.login } : {}) }));
+  const novoEstado = (extra = {}) => writeFileSync(estado, JSON.stringify({ pr: { state: "OPEN", headRefOid: head, headRefName: "feat/117-x", comments: [], ...extra.pr }, issues: extra.issues ?? {}, runs: extra.runs ?? [[]], ...(extra.runsErro ? { runsErro: extra.runsErro } : {}), ...(extra.rerunErro ? { rerunErro: extra.rerunErro } : {}), ...(extra.login ? { login: extra.login } : {}), ...(extra.prViewOk !== undefined ? { prViewOk: extra.prViewOk } : {}) }));
   const lerEstado = () => JSON.parse(readFileSync(estado, "utf8"));
   const rodar = (args, env = {}) => {
     const r = spawnSync(process.execPath, [script, ...args], { cwd: clone, encoding: "utf8", timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: estado, CLAUDE_CONFIG_DIR: casa, ...ambienteGit, ...env } });
@@ -496,6 +503,11 @@ try {
       afirmar(cq.r.status === 0 && cq.saida.tratamento === "atualizado" && cq.saida.check?.acao === "reexecutado" && reruns().length === 1, "PATCH sem updated_at na resposta → marco conservador: a execução concluída é reexecutada");
       preparar();
     }
+
+    // gh pr view que falha depois das escritas → falha `check:` e código 1, não código 2.
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]], prViewOk: 1 });
+    const cv = pub();
+    afirmar(cv.r.status === 1 && cv.saida?.check?.acao === "erro" && cv.saida.falhas.some((f) => f.startsWith("check: gh pr view falhou antes de reexecutar o check: HTTP 502")) && reruns().length === 0, "gh pr view que falha antes de reexecutar → 1 com `check:`, rodar de novo");
 
     novoEstado({ runs: [[corrida("queued", null, null)]] });
     const c6 = pub();
