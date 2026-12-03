@@ -9,7 +9,7 @@
       "name": "brain",
       "source": "./plugins/brain",
       "description": "Memória e contexto do produto para o Claude Code",
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "name": "gm",
