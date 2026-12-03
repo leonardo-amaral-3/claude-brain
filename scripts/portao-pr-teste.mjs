@@ -23,7 +23,8 @@ const sha = (t) => createHash("sha256").update(t).digest("hex");
 
 // O `gh` falso: o estado inteiro mora em $GH_FALSO (JSON). `pr comment` acrescenta um comentário do login
 // (`e.login`, padrão `dono`) com `url` (id numérico) e `createdAt` de um relógio no estado; `api user` devolve
-// o login; `api -X PATCH repos/<r>/issues/comments/<id> -F body=@<arq>` troca o corpo e anota em `e.patches`.
+// o login; `api -X PATCH repos/<r>/issues/comments/<id> -F body=@<arq>` troca o corpo, anota em `e.patches` e
+// devolve o JSON do REST com `updated_at` do relógio (sem ele com `e.patchSemData`).
 // `run list` lê `e.runs`, uma lista de estados sucessivos (cada chamada consome o primeiro enquanto houver mais
 // de um); `e.runsErro` (true → o 404 de workflow inexistente; texto → esse stderr) sai 1. `run rerun <id>`
 // acrescenta o id a `e.reruns` (`e.rerunErro` → sai 1).
@@ -55,7 +56,11 @@ if (grupo === "api" && acao === "-X" && id === "PATCH") {
   if (!c || !campo.startsWith("body=@")) { process.stderr.write("HTTP 404: Not Found\\n"); process.exit(1); }
   c.body = fs.readFileSync(campo.slice("body=@".length), "utf8");
   (e.patches = e.patches ?? []).push(m[1]);
-  fs.writeFileSync(f, JSON.stringify(e)); process.exit(0);
+  e.relogio = (e.relogio ?? 0) + 1;
+  const editado = new Date(Date.UTC(2026, 11, 3, 12, 0, e.relogio)).toISOString();
+  fs.writeFileSync(f, JSON.stringify(e));
+  process.stdout.write(JSON.stringify({ id: Number(m[1]), body: c.body, created_at: c.createdAt, updated_at: e.patchSemData ? undefined : editado }));
+  process.exit(0);
 }
 if (grupo === "run" && acao === "list") {
   if (e.runsErro) { process.stderr.write((e.runsErro === true ? "HTTP 404: workflow portao.yml not found on the default branch" : e.runsErro) + "\\n"); process.exit(1); }
@@ -470,6 +475,27 @@ try {
     const c5a = pub();
     const c5b = pub();
     afirmar(c5a.saida?.check?.acao === "reexecutado" && c5b.r.status === 0 && c5b.saida.check?.acao === "ja-le" && reruns().length === 1, "segundo --publicar logo depois de um rerun (startedAt posterior) → nenhum rerun");
+
+    // Tratamento editado por PATCH: o createdAt não muda, e uma execução que começou entre ele e a edição leu o
+    // corpo antigo. O marco é o updated_at do PATCH.
+    {
+      const linhaEditada = `${linhaOk}editado depois do check\n`;
+      novoEstado();
+      pub();
+      const criadoEm = lerEstado().pr.comments.at(-1).createdAt;
+      const entre = new Date(Date.parse(criadoEm) + 500).toISOString();
+      comEstado((e) => { e.runs = [[corrida("completed", "failure", entre)]]; e.reruns = []; });
+      writeFileSync(tratamentoArq, linhaEditada);
+      local(["--tratamento", tratamentoArq]);
+      const cp = pub();
+      afirmar(cp.r.status === 0 && cp.saida.tratamento === "atualizado" && cp.saida.check?.acao === "reexecutado" && reruns().length === 1, "tratamento editado por PATCH depois de uma execução posterior ao createdAt → rerun (o marco é o updated_at)");
+      writeFileSync(tratamentoArq, linhaOk);
+      local(["--tratamento", tratamentoArq]);
+      comEstado((e) => { e.patchSemData = true; e.runs = [[corrida("completed", "failure", DEPOIS)]]; e.reruns = []; });
+      const cq = pub();
+      afirmar(cq.r.status === 0 && cq.saida.tratamento === "atualizado" && cq.saida.check?.acao === "reexecutado" && reruns().length === 1, "PATCH sem updated_at na resposta → marco conservador: a execução concluída é reexecutada");
+      preparar();
+    }
 
     novoEstado({ runs: [[corrida("queued", null, null)]] });
     const c6 = pub();

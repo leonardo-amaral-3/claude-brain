@@ -469,10 +469,11 @@ function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, comen
     publicados.push(p.id_parecer);
   }
 
-  const tratamento = corpoTratamento === null ? null : publicarTratamento({ a, gh, dir, corpo: corpoTratamento, rodada: rodada.rodada, comentarios, autores, publicados });
+  const pubT = corpoTratamento === null ? null : publicarTratamento({ a, gh, dir, corpo: corpoTratamento, rodada: rodada.rodada, comentarios, autores, publicados });
+  const tratamento = pubT?.estado ?? null;
 
   const notas = [...saida.notas];
-  const check = reexecutarCheck({ a, gh, pr, head: saida.head, autores, falhas, notas });
+  const check = reexecutarCheck({ a, gh, pr, head: saida.head, autores, falhas, notas, editadoEm: pubT?.editadoEm ?? null });
 
   return { ...saida, ok: falhas.length === 0, falhas, notas, publicados, tratamento, check };
 }
@@ -498,12 +499,13 @@ const dormir = (ms) => {
  * comentários. Começou depois, ou está na fila → já os lê. Em curso e anterior → espera limitada. Não espera
  * o resultado da reexecução (o verde é do condutor e do `merge-dev.mjs`).
  */
-function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas }) {
+function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas, editadoEm = null }) {
   // Os comentários relidos depois das escritas: os que este --publicar criou entram no marco.
   const v = gh(["pr", "view", a.pr, "--repo", a.repo, "--json", "comments"]);
   if (v.status !== 0) throw new ErroDeUso(`gh pr view falhou antes de reexecutar o check: ${v.stderr.trim()} (rodar --publicar de novo é seguro)`);
   const relidos = jsonDe(v.stdout, "gh pr view")?.comments;
-  let marco = null;
+  // Um PATCH não muda o `createdAt`: a edição deste --publicar entra pelo `updated_at` que o GitHub devolveu.
+  let marco = Number.isFinite(editadoEm) ? editadoEm : null;
   for (const c of Array.isArray(relidos) ? relidos : []) {
     if (typeof c?.body !== "string" || !(c.body.includes("<!-- gm:parecer") || c.body.includes("<!-- gm:g4"))) continue;
     if (!comentarioPermitido(c, autores)) continue;
@@ -571,6 +573,8 @@ function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas }) {
  * Create-or-update do `gm:g4 rodada=<rodada>`. O comentário que vale é o último permitido da rodada (o que
  * `lerTratamento` lê): corpo igual → nada; do próprio login do `gh` → edita esse; de outro autor → cria um
  * novo, que vira o último, e o dele não é tocado. Só o arquivo da pasta `pub-*` vai para o `gh`.
+ * Devolve `{ estado }` (`publicado`, `igual`, `atualizado`); o `atualizado` traz também o id do comentário e
+ * `editadoEm`, o marco da edição para a reexecução do check.
  */
 function publicarTratamento({ a, gh, dir, corpo, rodada, comentarios, autores, publicados }) {
   const falhou = (o, r) => new ErroDeUso(`${o} falhou no tratamento: ${r.stderr.trim()} (gm:parecer publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
@@ -581,10 +585,10 @@ function publicarTratamento({ a, gh, dir, corpo, rodada, comentarios, autores, p
   const criar = () => {
     const r = gh(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", arquivo]);
     if (r.status !== 0) throw falhou("gh pr comment", r);
-    return "publicado";
+    return { estado: "publicado" };
   };
   if (!ultimo) return criar();
-  if (ultimo.body.trim() === corpo.trim()) return "igual";
+  if (ultimo.body.trim() === corpo.trim()) return { estado: "igual" };
   const u = gh(["api", "user", "--jq", ".login"]);
   if (u.status !== 0 || u.stdout.trim() === "") throw new ErroDeUso(`gh api user falhou: ${u.stderr.trim() || "login vazio"}`);
   if (String(ultimo.author?.login ?? "").toLowerCase() !== u.stdout.trim().toLowerCase()) return criar();
@@ -592,7 +596,16 @@ function publicarTratamento({ a, gh, dir, corpo, rodada, comentarios, autores, p
   if (!id) throw new ErroDeUso("comentário gm:g4 sem id numérico na url");
   const r = gh(["api", "-X", "PATCH", `repos/${a.repo}/issues/comments/${id}`, "-F", `body=@${arquivo}`]);
   if (r.status !== 0) throw falhou("gh api -X PATCH", r);
-  return "atualizado";
+  // O `updated_at` da resposta (relógio do GitHub) é o marco da edição; sem ele, um marco que reexecuta a
+  // execução concluída e espera a em curso (nunca deixa passar a leitura do corpo antigo).
+  let editadoEm = Number.MAX_SAFE_INTEGER;
+  try {
+    const t = Date.parse(JSON.parse(r.stdout)?.updated_at);
+    if (Number.isFinite(t)) editadoEm = t;
+  } catch {
+    /* resposta sem JSON: fica o marco conservador */
+  }
+  return { estado: "atualizado", comentario: id, editadoEm };
 }
 
 function ehPontoDeEntrada() {
