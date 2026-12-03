@@ -4,19 +4,27 @@
 // O teste cria um shim executável chamado `gh` (na pasta temporária, à frente do PATH) que roda este arquivo.
 //
 // Estado: a pasta $FALSO_DIR, escrita pelo teste e alterada por este arquivo e pelo claude-falso.mjs:
-//   config.json              {owner, repo, origin, projeto, bloqueado: {"<n>": "texto"}}   (só leitura)
-//   issues.json              {"<n>": {number, title, state, labels: [nomes], body, parent, subs: [n]}} (só leitura)
+//   config.json              {owner, repo, origin, projeto, bloqueado: {"<n>": "texto"},
+//                             severidade: {"<n>": "S1 …"}, foraDoBoard: [n]}               (só leitura)
+//                            severidade: a opção do campo Severidade do card no board (ausente → sem valor);
+//                            foraDoBoard: cards sem item em projeto nenhum (projectItems vazio)
+//   issues.json              {"<n>": {number, title, state, labels: [nomes], body, parent, subs: [n], autor}} (só leitura)
+//                            autor: o author_association da issue (padrão "OWNER")
 //   comentarios/<n>.json     [{id, body, user, author, authorAssociation}]                  (mutável)
 //   prs/<pr>.json            {number, state, url, headRefName, baseRefName, mergedAt}       (mutável)
 //   checks/<pr>.json         [{bucket}]   (ausente → "no checks reported")                  (só leitura)
+//   status.json              [{item, opcao}]   (criado pelo project item-edit; uma entrada por chamada)
 //   gh-chamadas.log          uma linha JSON por chamada
 //
 // A superfície é a que o condutor usa:
 //   issue view <n> --repo R --json …
+//   api repos/R/issues/<n>     → {number, state, author_association}
 //   api repos/R/issues/<n>/sub_issues | /parent | /comments
 //   api -X POST repos/R/issues/<n>/comments -F body=@arquivo   (o ensaio: resumos do condutor, paradas com marcador)
 //   api -X PATCH repos/R/issues/comments/<id> -F body=@arquivo
-//   api graphql -f query=…   (projectItems / ids da base e da issue / createLinkedBranch)
+//   api graphql -f query=…   (projectItems com id e, se pedido, sev:fieldValueByName(name:"Severidade") /
+//                             ids da base e da issue / createLinkedBranch)
+//   project item-edit --id <item> --single-select-option-id <opt> …   (acrescenta {item, opcao} a status.json)
 //   pr list --repo R --head B --state all --json …
 //   pr checks <pr> --repo R --json bucket
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -107,11 +115,22 @@ if (cmd === "api") {
     if (q.includes("projectItems")) {
       issue(numero);
       const texto = (config.bloqueado || {})[numero];
-      saida({
-        data: { repository: { issue: { projectItems: { nodes: [{ project: { number: config.projeto }, fieldValueByName: texto ? { text: texto } : null }] } } } },
-      });
+      const no = { id: `PVTI_${numero}`, project: { number: config.projeto }, fieldValueByName: texto ? { text: texto } : null };
+      if (/\bsev:\s*fieldValueByName\(name:\s*"Severidade"\)/.test(q)) {
+        const sev = (config.severidade || {})[numero];
+        no.sev = sev ? { name: sev } : null;
+      }
+      const fora = (config.foraDoBoard || []).map(String).includes(String(numero));
+      saida({ data: { repository: { issue: { projectItems: { nodes: fora ? [] : [no] } } } } });
     }
     falha("gh-falso: graphql que o frente.mjs não usa");
+  }
+
+  // A issue em si (a varredura de achados: estado e author_association do card anunciado).
+  const sozinha = /^repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(alvo || "");
+  if (sozinha && metodo === "GET") {
+    const i = issue(sozinha[1]);
+    saida({ number: i.number, state: i.state === "closed" || i.state === "CLOSED" ? "closed" : "open", author_association: i.autor || "OWNER" });
   }
 
   const m = /^repos\/[^/]+\/[^/]+\/issues\/(\d+)\/(sub_issues|parent|comments)$/.exec(alvo || "");
@@ -153,6 +172,16 @@ if (cmd === "api") {
     }
     falha(`gh-falso: comentário ${p[1]} não existe (HTTP 404)`);
   }
+}
+
+if (cmd === "project" && sub === "item-edit") {
+  const item = valorDe("--id");
+  const opcao = valorDe("--single-select-option-id");
+  if (!item || !opcao) falha("gh-falso: project item-edit sem --id ou --single-select-option-id");
+  const status = lerJson("status.json", []);
+  status.push({ item, opcao });
+  writeFileSync(join(dir, "status.json"), JSON.stringify(status));
+  process.exit(0);
 }
 
 falha(`gh-falso: comando fora da superfície do condutor: ${args.join(" ")}`, 3);
