@@ -13,7 +13,7 @@ integração, com a prova ao lado:
 
 | # | Inconsistência | Prova | Onde se corrige |
 |---|---|---|---|
-| I1 | Regra de um workspace dentro de skill: o deploy por `deploy.yml`/`yarn deploy -p` e a migration Prisma no boot | `skills/gm-release/SKILL.md:60`, `skills/gm-hotfix/SKILL.md:55` | task 5: vira leitura do `CLAUDE.md`/política do workspace |
+| I1 | Regra de um workspace dentro de skill: o arquivo e o comando de deploy de um consumidor e a migration do ORM dele no boot | `skills/gm-release/SKILL.md:60`, `skills/gm-hotfix/SKILL.md:55` | task 5: vira leitura do `CLAUDE.md`/política do workspace |
 | I2 | O hotfix exige revisão humana do PR, contra o delta 3 (G4 só com revisão de IA) dos workspaces sem segundo humano | `skills/gm-hotfix/SKILL.md:3`, `:234` | task 5: a revisão humana só onde o workspace declara segundo humano |
 | I3 | Skill que enumera os repos de um workspace consumidor | `skills/gm-correcao/SKILL.md:75` | task 4 não a herda; some com a pasta na task 8 |
 | I4 | Skills que apontam para os shims (`gm-frente/ondas.mjs`) em vez de `_esteira/lib/` | `skills/gm-implement/SKILL.md:242`, `skills/gm-plan-tasks/SKILL.md:154` | tasks 2 e 3: os passos usam `_esteira/lib/ondas.mjs` |
@@ -49,3 +49,23 @@ carimbado nos passos `entregar` e `implementar` (task 7), e o `scripts/skills-co
 exige a cópia igual à fonte: mudar a fonte obriga a regravar a linha nos dois. A task 8 passa a tocar
 também `skills/esteira/passos/entregar.md` e `skills/esteira/passos/implementar.md`, **só** na linha
 recarimbada pelo script. Nenhum dos dois é de outra fase; nenhum contrato muda.
+
+## Emenda F4b-5: o que o painel do G4 fez a F4b tocar a mais
+
+O painel `codigo` (revisor, `arquiteto`, `seguranca`) sobre o head `7f1351c` apontou pontos que a remoção deixou
+quebrados e que nenhuma outra fase pega antes do merge. Tocados, só no que o achado nomeia, nenhum contrato muda:
+
+- `docs/esteira-gm.md`, tabela de modelos: saem as linhas das nove skills removidas, porque o
+  `scripts/prova-modelo.mjs` (o guarda do #21) acusava cada uma como "na tabela e não existe". A reescrita
+  narrativa do documento continua da F4c.
+- `CLAUDE.md`, as três menções a `/gm-ship` como dono do portão local passam a nomear o passo `entregar`.
+- `skills/gm-triage/SKILL.md` (description) e `skills/gm-release/SKILL.md`: os exemplos com o vocabulário de um
+  consumidor viram genéricos (o repo é público). O mesmo nas citações da I1 nesta emenda e na task 5.
+- `skills/esteira/passos/entregar.md` ganha `## PR já aberta`, o essencial do `gm-correcao` que a task 4 tinha
+  deixado de fora (a spec manda o `entregar` levar "G4 e correção"), e a precedência explícita sobre a linha
+  `Merge na dev` da tabela carimbada, no mesmo molde da F4b-3.
+- Os quatro passos passam a citar scripts por `<skills>/_esteira/…`, um caminho absoluto, no lugar de três
+  convenções relativas que erravam quando rodadas da worktree.
+
+O texto obsoleto da tabela carimbada (`_comum/convencoes.md`) **não** muda aqui: o `gm-frente` é alvo do carimbo
+(`node scripts/skills-comum.mjs --check`), e a F4b não pode tocar `skills/gm-frente/**`. Fica com a F4c (#121).

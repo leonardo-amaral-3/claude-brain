@@ -14,7 +14,7 @@ You are implementing part of a larger feature. Read this first:
 
 Seções que governam esta task: `### F4b — Skill esteira completa` ("O `gm-hotfix` vira o modo S1 do `release`"; "tirar das skills as regras específicas de um workspace"; "a revisão humana do hotfix contra o delta 3"), R9 (a): release e hotfix são parada humana, e `### Technical Decisions` (release e hotfix continuam manuais).
 
-Premissas medidas na quebra: `skills/gm-release/SKILL.md:60` e `skills/gm-hotfix/SKILL.md:55` trazem o deploy de um workspace (`deploy.yml`, `yarn deploy -p`, migration Prisma no boot); `skills/gm-hotfix/SKILL.md:3` e `:234` exigem revisão humana; `scripts/politica-teste.mjs` confere hoje, no `gm-hotfix`, `⟨critério expedite⟩` sob `**S1 criterion**` e `block the affected tenant or record`, e em `gm-release` (e nas outras entradas) a frase `nao assuma o de outro workspace`.
+Premissas medidas na quebra: `skills/gm-release/SKILL.md:60` e `skills/gm-hotfix/SKILL.md:55` trazem o deploy de um workspace (o arquivo e o comando de deploy dele e a migration do ORM no boot); `skills/gm-hotfix/SKILL.md:3` e `:234` exigem revisão humana; `scripts/politica-teste.mjs` confere hoje, no `gm-hotfix`, `⟨critério expedite⟩` sob `**S1 criterion**` e `block the affected tenant or record`, e em `gm-release` (e nas outras entradas) a frase `nao assuma o de outro workspace`.
 
 The code lives in the `claude-brain` repository (this worktree); run every git command from its root. Work happens on the branch `feat/120-skill-esteira` (already checked out).
 
@@ -29,7 +29,7 @@ Em `skills/gm-release/SKILL.md`, um modo S1 que leva o trilho expedite de `skill
 ## Verification
 
 - `node scripts/skills-comum.mjs --check`, `node scripts/gm-release-trem-teste.mjs` e `node scripts/politica-teste.mjs` saem `0` (o `gm-hotfix` ainda existe nesta onda).
-- `grep -nE "yarn deploy|Prisma|deploy\.yml" skills/gm-release/SKILL.md` vazio; `grep -c "S1 criterion" skills/gm-release/SKILL.md` ≥ 1; `head -6 skills/gm-release/SKILL.md` mostra `disable-model-invocation: true` — saídas no resumo.
+- o grep dos três termos do deploy do consumidor (I1) em `skills/gm-release/SKILL.md` vazio; `grep -c "S1 criterion" skills/gm-release/SKILL.md` ≥ 1; `head -6 skills/gm-release/SKILL.md` mostra `disable-model-invocation: true` — saídas no resumo.
 - Acceptance criteria covered: R9 (a), Emenda F4b-1 I1 e I2.
 
 ## Completion Checklist

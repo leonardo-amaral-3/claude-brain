@@ -67,7 +67,7 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
    disco** (o índice, o `conversations.json` da instalação, o formato das decisões) ou a superfície
    pública das tools — aí a migração é o assunto, e ela merece spec.
 2. **Toda mudança em `brain-mcp/src/` fecha com o índice provado, não com o `tsc` verde.** Mudou
-   `brain-mcp/src/`? A suíte relevante para a precondição 4 do `/gm-ship` inclui `npm run smoke` e
+   `brain-mcp/src/`? A suíte relevante para o portão local do passo `entregar` da `esteira` inclui `npm run smoke` e
    `npm run eval -- --base origin/dev`. Código `1` é **vermelho**: a PR não abre. Código `2` não é
    licença para seguir — é medição que não aconteceu, e a PR também não abre.
 
@@ -78,7 +78,7 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
 3. **Toda mudança em `skills/` fecha com os blocos comuns provados.** Os três blocos `## Como
    perguntar e como aprovar`, `## Convenções de saída` e `## Modo despachado` são carimbados de `skills/_comum/convencoes.md` por
    `node scripts/skills-comum.mjs` (e os blocos que só valem para algumas skills, de
-   `skills/_comum/opcionais.md`, onde a skill já tem o cabeçalho); a suíte relevante para a precondição 4 do `/gm-ship` é
+   `skills/_comum/opcionais.md`, onde a skill já tem o cabeçalho); a suíte relevante para o portão local do passo `entregar` é
    `node scripts/skills-comum.mjs --check`. Código `1` é **vermelho**: a PR não abre. Mudou um bloco?
    Edite a fonte e rode o script sem `--check`; nunca a cópia. Mudou `skills/gm-triage/`? A suíte
    soma `node scripts/gm-triage-jev-teste.mjs`. Mudou `skills/_esteira/lib/sensivel.mjs` ou `skills/esteira/passos/especificar.md`? A suíte inclui
@@ -120,7 +120,7 @@ As skills `gm-*` leem daqui o que é deste repo:
 - **Typecheck do CI**: não há CI — nenhum workflow de teste ou typecheck roda na PR; a parte local é
   o portão inteiro.
 - **Ambiente**: nenhum serviço; mínimo de disco padrão (2 GB). Numa worktree nova,
-  `brain-mcp/node_modules` faltando → parar com o motivo; prover fora do `/gm-ship` (junction ao
+  `brain-mcp/node_modules` faltando → parar com o motivo; prover fora do passo `entregar` (junction ao
   checkout principal ou `npm ci`).
 - **Segundo humano**: não.
 
