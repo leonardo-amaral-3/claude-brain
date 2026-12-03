@@ -645,6 +645,9 @@ console.log("\ncasa temporária do qa.mjs");
       afirmar(saidaJson?.viva_mudou_na_espera?.total === 1 && saidaJson.viva_mudou_na_espera.caminhos.some((c) => c.startsWith("skills/esteira/na-espera.md")), `mas a saída diz o que mudou na espera, com o total (${JSON.stringify(saidaJson?.viva_mudou_na_espera)})`);
       const regEspera = saidaJson?.registro && JSON.parse(readFileSync(saidaJson.registro, "utf8"));
       afirmar(regEspera?.viva_mudou_na_espera?.total === 1, "e o registro do head guarda o aviso, para o portão mostrar");
+      const depois = rodar(r0.dir, [{ k: 1, texto: "x", cli: sh("true") }]);
+      const regDepois = depois.saida?.registro && JSON.parse(readFileSync(depois.saida.registro, "utf8"));
+      afirmar(depois.status === 0 && !depois.saida.viva_mudou_na_espera && regDepois?.viva_mudou_na_espera?.total === 1, "uma rodada seguinte sem mudança no mesmo head não apaga o aviso do registro");
     }
 
     console.log("--manter-casa e argumentos");

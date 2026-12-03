@@ -392,7 +392,10 @@ try {
       resultados,
     });
     // Informativo, sem efeito no veredito: o portão mostra como nota, e o aviso não depende de a sessão repassar.
-    if (vivaMudouNaEspera) novo.viva_mudou_na_espera = vivaMudouNaEspera;
+    // Fica para o head: uma rodada seguinte (--k de outro critério) sem mudança não apaga o aviso de uma anterior,
+    // cujos critérios continuam no registro.
+    const avisoNoHead = vivaMudouNaEspera ?? anterior?.viva_mudou_na_espera ?? null;
+    if (avisoNoHead) novo.viva_mudou_na_espera = avisoNoHead;
     try {
       mkdirSync(dirname(caminho), { recursive: true });
       // Escrita atômica: um processo morto no meio não deixa um registro truncado.
