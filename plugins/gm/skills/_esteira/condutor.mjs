@@ -789,7 +789,14 @@ class Condutor {
   // `via`: "ship" segura também o semáforo do passo entregar (um por repo). Ordem, para a retomada (task 6) ter
   // o que reconciliar: orçamento gravado → vaga → intenção gravada → spawn → PID gravado e a vaga passa
   // ao PID da filha (E2), para continuar ocupada se o condutor cair com a filha viva.
-  async sessao(u, { estacao, arg, cwd, branchTxt, task, taskId, via }) {
+  // A varredura de achados (#161) roda depois, com a vaga e o semáforo do ship já soltos, só no card da unidade.
+  async sessao(u, opts) {
+    const r = await this.sessaoUma(u, opts);
+    this.varrerAchados([u.card]);
+    return r;
+  }
+
+  async sessaoUma(u, { estacao, arg, cwd, branchTxt, task, taskId, via }) {
     const prefixo = `${u.card}-${estacao}${taskId ? `-t${taskId}` : ""}`;
     const k = u.sessoes.filter((x) => x.id.startsWith(`${prefixo}-`) && /^\d+$/.test(x.id.slice(prefixo.length + 1))).length + 1;
     const id = `${prefixo}-${k}`;
@@ -1641,9 +1648,14 @@ class Condutor {
     return true;
   }
 
+  // ─ achado vira frente (#161) ────────────────────────────────────────────────
+  // Síncrona de propósito (invariante): duas varreduras nunca se intercalam neste processo de uma thread só.
+  varrerAchados(cards) {}
+
   fim() {
     const est = this.est;
     const todas = est.unidades.every((u) => FINAIS.has(u.resultado));
+    this.varrerAchados([...new Set([this.card.n, ...est.unidades.map((u) => u.card)])]);
     this.soltarTravas();
     if (todas) {
       est.terminal = true;
