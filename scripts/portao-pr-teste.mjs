@@ -402,6 +402,7 @@ try {
     const t3 = pub();
     afirmar(t3.r.status === 0 && t3.saida.tratamento === "atualizado" && patches().length === 1 && lerEstado().pr.comments.length === total && g4s()[0].body === esperado(linhaNova), "último da rodada do próprio login com corpo diferente → um PATCH, nenhum comentário novo");
     afirmar(readFileSync(estado + ".chamadas", "utf8").includes(`api -X PATCH repos/o/r/issues/comments/${g4s()[0].url.split("-").at(-1)} -F body=@`), "o PATCH usa o id numérico da url do comentário");
+    afirmar(t3.saida.notas.includes(`tratamento: o comentário ${g4s()[0].url.split("-").at(-1)} (do login do gh) foi editado; o GitHub guarda o corpo anterior`), "a edição por PATCH aparece na saída com o id do comentário");
 
     // Último da rodada de OUTRO autor permitido → cria um novo, o dele intacto.
     const deOutro = { author: { login: "outro" }, authorAssociation: "MEMBER", body: esperado(linhaOk), url: "https://github.com/o/r/pull/7#issuecomment-555", createdAt: "2026-12-03T11:00:00Z" };

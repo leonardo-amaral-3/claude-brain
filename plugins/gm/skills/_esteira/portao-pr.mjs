@@ -438,8 +438,10 @@ function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, comen
   else if (veredito.head !== saida.head || veredito.ok !== true) falhas.push("veredito local: o do head da PR não está verde");
   else if (veredito.pareceres_sha256 !== impressaoDosPareceres(doDisco, rodada.rodada)) falhas.push("veredito local: os pareceres da rodada mudaram depois do --local (rode --local de novo)");
 
+  const notas = [...saida.notas];
   // O tratamento é lido UMA vez: os bytes conferidos contra o veredito são os enviados ao `gh`.
   let corpoTratamento = null;
+  if (veredito && !rodada.rodada && a.tratamento !== null) notas.push("--tratamento ignorado: sem rodada; não publicado");
   if (veredito && rodada.rodada) {
     const julgado = veredito.tratamento_sha256 ?? null; // veredito de antes do campo: null
     if (a.tratamento === null) {
@@ -450,7 +452,7 @@ function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, comen
       else if (corpoTratamento.length > LIMITE_COMENTARIO) throw new ErroDeUso(`tratamento grande demais para um comentário (${corpoTratamento.length} caracteres)`);
     }
   }
-  if (falhas.length > 0 || !ok) return { ...saida, ok: false, falhas, publicados: [], tratamento: null, check: null };
+  if (falhas.length > 0 || !ok) return { ...saida, ok: false, falhas, notas, publicados: [], tratamento: null, check: null };
 
   const jaPublicados = new Set(lerPareceresDeComentarios({ comentarios, autores }).lidos.map((l) => l.parecer?.id_parecer).filter(Boolean));
   const publicados = [];
@@ -471,8 +473,8 @@ function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, comen
 
   const pubT = corpoTratamento === null ? null : publicarTratamento({ a, gh, dir, corpo: corpoTratamento, rodada: rodada.rodada, comentarios, autores, publicados });
   const tratamento = pubT?.estado ?? null;
+  if (pubT?.comentario) notas.push(`tratamento: o comentário ${pubT.comentario} (do login do gh) foi editado; o GitHub guarda o corpo anterior`);
 
-  const notas = [...saida.notas];
   const check = reexecutarCheck({ a, gh, pr, head: saida.head, autores, falhas, notas, editadoEm: pubT?.editadoEm ?? null });
 
   return { ...saida, ok: falhas.length === 0, falhas, notas, publicados, tratamento, check };
@@ -543,7 +545,10 @@ function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas, editadoEm = 
       return { acao: "sem-execucao" };
     }
     const id = run.databaseId;
-    if (marco === null) return { acao: "nada-a-ler", run: id };
+    if (marco === null) {
+      notas.push("nenhum gm:parecer/gm:g4 permitido na PR: nada que o check leia");
+      return { acao: "nada-a-ler", run: id };
+    }
     if (STATUS_NA_FILA.has(run.status)) {
       notas.push(`a execução ${id} ainda está na fila: lê os comentários quando rodar`);
       return { acao: "ja-le", run: id };
