@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const script = join(aqui, "..", "skills", "gm-release", "trem.mjs");
+const script = join(aqui, "..", "plugins", "gm", "skills", "release", "trem.mjs");
 
 let falhas = 0;
 function afirmar(ok, msg) {

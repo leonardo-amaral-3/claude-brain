@@ -23,7 +23,7 @@ import {
 import { criarJevFalso } from "./jev-falso.mjs";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const convencoes = readFileSync(join(aqui, "..", "skills", "_comum", "convencoes.md"), "utf8");
+const convencoes = readFileSync(join(aqui, "..", "plugins", "gm", "skills", "_comum", "convencoes.md"), "utf8");
 
 let falhas = 0;
 function afirmar(ok, msg) {

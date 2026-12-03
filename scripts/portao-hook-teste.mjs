@@ -11,8 +11,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const hook = join(aqui, "..", "hooks", "portao-pr.js");
-const { PROIBIDOS, comoDisallowedTools } = await import(join(aqui, "..", "skills", "_esteira", "lib", "proibidos.mjs"));
+const hook = join(aqui, "..", "plugins", "gm", "hooks", "portao-pr.js");
+const { PROIBIDOS, comoDisallowedTools } = await import(join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "proibidos.mjs"));
 
 let falhas = 0;
 function afirmar(ok, msg) {

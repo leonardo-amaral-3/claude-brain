@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
-const CONDUTOR = join(raiz, "skills", "_esteira", "condutor.mjs");
+const CONDUTOR = join(raiz, "plugins", "gm", "skills", "_esteira", "condutor.mjs");
 const GH_FALSO = join(aqui, "gh-falso.mjs");
 const CLAUDE_ENSAIO = join(aqui, "fixtures", "esteira-ensaio", "claude-ensaio.mjs");
 const PAINEL_FALSO = join(aqui, "fixtures", "esteira-ensaio", "painel-falso.mjs");

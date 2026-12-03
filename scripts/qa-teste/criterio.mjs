@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const C = await import(pathToFileURL(join(raiz, "brain-mcp", "dist", "criterio.js")).href);
+const C = await import(pathToFileURL(join(raiz, "packages", "brain-mcp", "dist", "criterio.js")).href);
 
 let falhas = 0;
 const afirmar = (ok, msg) => {

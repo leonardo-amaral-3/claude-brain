@@ -1,5 +1,6 @@
 {
-  "_comentario": "Workspace ficticio da Loja Exemplo. ${EXEMPLO} e o caminho absoluto desta pasta, definido por quem roda (eval-exemplo.mjs).",
+  "_comentario": "Workspace ficticio da Loja Exemplo. ${EXEMPLO} e o caminho absoluto desta pasta, definido por quem roda (eval-exemplo.mjs). O pack e o packs/exemplo-comercio do repo.",
+  "pack": "${EXEMPLO}/../../packs/exemplo-comercio",
   "produto": "Loja Exemplo (pedidos, estoque, frete e entregas de uma loja ficticia)",
   "roots": [
     { "path": "${EXEMPLO}/planning", "source": "planning", "repo": "loja-api" },

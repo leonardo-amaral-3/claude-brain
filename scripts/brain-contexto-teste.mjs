@@ -35,11 +35,11 @@ const ws = join(tmp, "ws");
 const cfg = join(tmp, "cfg");
 mkdirSync(join(ws, "claude-brain"), { recursive: true });
 mkdirSync(cfg, { recursive: true });
-const tsc = join(raiz, "brain-mcp", "node_modules", "typescript", "bin", "tsc");
+const tsc = join(raiz, "packages", "brain-mcp", "node_modules", "typescript", "bin", "tsc");
 if (!existsSync(tsc)) ambiente("brain-mcp/node_modules/typescript ausente (o link do node_modules do checkout principal)");
-const b = spawnSync(process.execPath, [tsc, "-p", join(raiz, "brain-mcp"), "--outDir", join(inst, "dist")], { encoding: "utf8", timeout: 240000 });
+const b = spawnSync(process.execPath, [tsc, "-p", join(raiz, "packages", "brain-mcp"), "--outDir", join(inst, "dist")], { encoding: "utf8", timeout: 240000 });
 if (b.status !== 0 || !existsSync(join(inst, "dist", "db.js"))) ambiente(`tsc não compilou o brain-mcp: ${(b.stdout + b.stderr).slice(0, 300)}`);
-symlinkSync(join(raiz, "brain-mcp", "node_modules"), join(inst, "node_modules"));
+symlinkSync(join(raiz, "packages", "brain-mcp", "node_modules"), join(inst, "node_modules"));
 
 const { openDb } = await import(pathToFileURL(join(inst, "dist", "db.js")).href);
 const dbArq = join(inst, "data", "brain.db");
@@ -75,7 +75,7 @@ writeFileSync(wsArq, JSON.stringify({ db: dbArq, workspaces: [{ nome: "teste", p
 
 // O hook da base: os mesmos arquivos de hooks/, com o brain-contexto.js do origin/dev.
 const hooksBase = join(tmp, "hooks-base");
-cpSync(join(raiz, "hooks"), hooksBase, { recursive: true });
+cpSync(join(raiz, "plugins", "brain", "hooks"), hooksBase, { recursive: true });
 const base = spawnSync("git", ["show", "origin/dev:hooks/brain-contexto.js"], { cwd: raiz, encoding: "utf8" });
 const temBase = base.status === 0 && base.stdout.length > 0;
 if (temBase) writeFileSync(join(hooksBase, "brain-contexto.js"), base.stdout);
@@ -91,7 +91,7 @@ const rodar = (hooksDir, payload, { cwd = join(ws, "claude-brain"), semIndice = 
   } catch {}
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, texto: json?.hookSpecificOutput?.additionalContext ?? null };
 };
-const novo = (p, o) => rodar(join(raiz, "hooks"), p, o);
+const novo = (p, o) => rodar(join(raiz, "plugins", "brain", "hooks"), p, o);
 const antigo = (p, o) => rodar(hooksBase, p, o);
 
 const ROTEIRO = "# Passo implementar\n\nImplemente a task do argumento. A esteira agentica despacha cada passo ao condutor em sessoes headless.\n";
