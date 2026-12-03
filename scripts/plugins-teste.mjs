@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Testa os dois plugins (`brain` e `gm`) e o marketplace (F5, R5.2): os JSON são válidos, cada comando de hook
 // aponta para arquivo que existe, os hooks dos dois plugins juntos são os do `registro` do manifesto, nenhum
-// plugin declara servidor MCP, as versões conferem e cada skill tem SKILL.md com `name:` igual à pasta.
+// plugin declara servidor MCP, as versões conferem com a do package.json do brain-mcp e cada skill tem SKILL.md com `name:` igual à pasta.
 // Sem rede, sem `claude`. Uso: node scripts/plugins-teste.mjs — sai 0 se tudo passa, 1 se algo falha.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,15 +22,44 @@ const json = (...p) => {
   }
 };
 
-const VERSOES = { brain: "0.1.0", gm: "0.2.0" };
+// divergências [{ onde, versao }] contra `fonte`; fonte ausente conta tudo como divergente (sem ok falso)
+function divergencias(fonte, leituras) {
+  return leituras.filter(([, v]) => !fonte || v !== fonte).map(([onde, versao]) => ({ onde, versao }));
+}
+
+const pacote = json("packages", "brain-mcp", "package.json");
+const lock = json("packages", "brain-mcp", "package-lock.json");
+const VERSAO = pacote?.version;
+const semver = /^\d+\.\d+\.\d+$/.test(VERSAO ?? "");
 const manifesto = json("manifesto.json");
 const mkt = json(".claude-plugin", "marketplace.json");
+
+console.log("versões");
+afirmar(semver, `package.json do brain-mcp tem versão semver (${VERSAO})`);
+if (semver) {
+  const doPlugin = (nome) => json("plugins", nome, ".claude-plugin", "plugin.json")?.version;
+  const doMkt = (nome) => mkt?.plugins?.find((p) => p.name === nome)?.version;
+  const leituras = [
+    ["packages/brain-mcp/package-lock.json (raiz)", lock?.version],
+    ['packages/brain-mcp/package-lock.json (packages[""])', lock?.packages?.[""]?.version],
+    ["plugins/brain/.claude-plugin/plugin.json", doPlugin("brain")],
+    ["plugins/gm/.claude-plugin/plugin.json", doPlugin("gm")],
+    [".claude-plugin/marketplace.json (brain)", doMkt("brain")],
+    [".claude-plugin/marketplace.json (gm)", doMkt("gm")],
+  ];
+  const d = divergencias(VERSAO, leituras);
+  for (const { onde, versao } of d) afirmar(false, `${onde}: versão ${versao}, e o package.json do brain-mcp diz ${VERSAO}`);
+  if (d.length === 0) afirmar(true, `as ${leituras.length} leituras batem com ${VERSAO}`);
+}
+afirmar(divergencias("0.2.0", [["a", "0.2.0"], ["b", "0.1.0"]]).map((x) => x.onde).join() === "b", "conferência pega uma versão divergente");
+afirmar(divergencias("0.2.0", [["a", "0.2.0"], ["b", "0.2.0"]]).length === 0, "conferência aceita versões iguais");
+afirmar(divergencias(undefined, [["a", undefined]]).length === 1, "conferência sem fonte não dá ok");
 
 console.log("marketplace.json");
 afirmar(mkt?.plugins?.map((p) => p.name).sort().join() === "brain,gm", "lista os plugins brain e gm");
 for (const p of mkt?.plugins ?? []) {
   afirmar(existsSync(join(raiz, p.source, ".claude-plugin", "plugin.json")), `${p.name}: source ${p.source} tem .claude-plugin/plugin.json`);
-  afirmar(p.version === VERSOES[p.name], `${p.name}: versão ${p.version} no marketplace é ${VERSOES[p.name]}`);
+  if (semver) afirmar(p.version === VERSAO, `${p.name}: versão ${p.version} no marketplace é ${VERSAO}`);
 }
 
 const doRegistro = [];
@@ -39,7 +68,8 @@ for (const nome of ["brain", "gm"]) {
   console.log(`plugin ${nome}`);
   const pj = json("plugins", nome, ".claude-plugin", "plugin.json");
   const hj = json("plugins", nome, "hooks", "hooks.json");
-  afirmar(pj?.name === nome && pj?.version === VERSOES[nome], `plugin.json: name ${nome}, versão ${VERSOES[nome]}`);
+  afirmar(pj?.name === nome, `plugin.json: name ${nome}`);
+  if (semver) afirmar(pj?.version === VERSAO, `plugin.json: versão ${pj?.version} é ${VERSAO}`);
   afirmar(pj?.license === "MIT" && typeof pj?.author?.name === "string", "plugin.json: licença MIT e autor");
   afirmar(!("mcpServers" in (pj ?? {})) && !existsSync(join(raiz, "plugins", nome, ".mcp.json")) && !("mcpServers" in (hj ?? {})), "sem mcpServers: o servidor vem do pacote npm (brain install-mcp)");
   for (const [evento, grupos] of Object.entries(hj?.hooks ?? {})) {

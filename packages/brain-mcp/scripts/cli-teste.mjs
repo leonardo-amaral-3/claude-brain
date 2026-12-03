@@ -109,7 +109,7 @@ exit 0
   afirmar(caminhos.every(permitido), `só arquivos de files (${caminhos.length}): ${caminhos.filter((c) => !permitido(c)).join(", ") || "nenhum fora"}`);
   afirmar(!caminhos.some((c) => /golden|fixtures|^data\//.test(c)), "nada de golden, fixtures nem data/");
   const pj = JSON.parse(readFileSync(join(raiz, "package.json"), "utf8"));
-  afirmar(pj.name === "brain-for-work" && pj.version === "0.1.0" && pj.private === false && pj.license === "MIT" && pj.bin?.brain === "dist/brain.js", "package.json: brain-for-work 0.1.0, público, MIT, bin.brain");
+  afirmar(pj.name === "brain-for-work" && /^\d+\.\d+\.\d+$/.test(pj.version) && pj.private === false && pj.license === "MIT" && pj.bin?.brain === "dist/brain.js", "package.json: brain-for-work semver, público, MIT, bin.brain");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
