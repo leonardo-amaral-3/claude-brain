@@ -7,8 +7,11 @@
 //                      grava o veredito, preso ao sha, em <git-common-dir>/esteira/vereditos/<head>.json.
 //                      Com --card e sinal de esteira (--exigir-qa, ou <git-common-dir>/esteira/pareceres/ ou qa/),
 //                      exige o registro verde do head (esteira/qa/<card>/<head>.json) em todos os caminhos (#154).
-//   --publicar         depois de abrir. Exige o veredito local verde do head da PR e publica os pareceres
-//                      locais como comentários `gm:parecer` (idempotente). É a única escrita do script (`gh`).
+//   --publicar         depois de abrir. Exige o veredito local verde do head da PR, publica os pareceres
+//                      locais como `gm:parecer`, o tratamento (`--tratamento`, os mesmos bytes que o --local
+//                      julgou) como `gm:g4 rodada=` e termina reexecutando o check `portao` do head quando a
+//                      execução começou antes dos comentários (idempotente). As escritas do script são
+//                      `gh pr comment`, `gh api -X PATCH repos/<repo>/issues/comments/<id>` e `gh run rerun`.
 //   --so-comentarios   o check do CI (E4): só comentários e git. Não lê <CLAUDE_HOME>, não roda suíte, não
 //                      confere QA nem falas (moram na máquina).
 //
@@ -18,7 +21,8 @@
 //        [--autores a,b] [--papeis a,b,c] [--head <sha>] [--card <n>] [--exigir-qa] [--cwd <pasta>]
 // `--card` é o card da própria PR no `--local` (depois de aberta, vem do `Card: #n` do corpo): um achado
 // tratado como `card #<esse>` é recusado, porque não adia nada.
-// Saída: uma linha JSON {modo, ok, head, rodada, condicoes, falhas[], notas[]}. Código 0 verde, 1 recusa com
+// Saída: uma linha JSON {modo, ok, head, rodada, condicoes, falhas[], notas[]} (o --publicar soma
+// `publicados` e `tratamento`: "publicado", "atualizado", "igual" ou null). Código 0 verde, 1 recusa com
 // motivo, 2 uso ou leitura (mensagem em pt-BR no stderr). Lê `gh` do ambiente; nada de segredo em arquivo.
 //
 // Transição (até a F4c): uma PR sem nenhum `gm:parecer` segue a regra antiga, o `gm:g4` de hoje.
@@ -31,7 +35,7 @@ import { lerG4 } from "./lib/merge-dev.mjs";
 import { escolherRodada, gitPadrao, lerPareceresDeComentarios, lerPareceresLocais } from "./lib/pareceres.mjs";
 import { autoresDaConfig, consultarSensivel, lerConfig, papeisDaEtapa, qaDaConfig } from "./lib/portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, caminhoDoRegistro, criteriosDoPortao, lerFalas, lerRegistro } from "./lib/qa-evidencia.mjs";
-import { autoresPermitidos, cardDaIssue, cardDaPrConferido, lerTratamento, validarTratamento } from "./lib/tratamento.mjs";
+import { autoresPermitidos, cardDaIssue, cardDaPrConferido, comentarioPermitido, lerTratamento, validarTratamento } from "./lib/tratamento.mjs";
 
 const MODOS = ["--local", "--publicar", "--so-comentarios"];
 const COM_VALOR = ["--repo", "--pr", "--base", "--spec", "--tratamento", "--criterios", "--config", "--autores", "--papeis", "--head", "--card", "--cwd"];
@@ -97,6 +101,13 @@ function lerArquivo(caminho, rotulo) {
 
 // Comentário publicado: marcador + o JSON num bloco. As crases viram \u0060 para o bloco não fechar antes.
 export const corpoDoParecer = (p) => `<!-- gm:parecer id=${p.id_parecer} -->\n\`\`\`json\n${JSON.stringify(p, null, 2).replace(/`/g, "\\u0060")}\n\`\`\`\n`;
+
+/** O corpo do comentário `gm:g4 rodada=<rodada>`: o arquivo, com o marcador da rodada quando ainda não o traz. */
+export function corpoDoTratamento(corpo, rodada) {
+  return corpo.includes(`gm:g4 rodada=${rodada}`) ? corpo : `<!-- gm:g4 rodada=${rodada} -->\n${corpo}`;
+}
+
+const sha256 = (texto) => createHash("sha256").update(texto).digest("hex");
 
 export function main(argv = process.argv.slice(2)) {
   let saida;
@@ -216,17 +227,18 @@ function rodar(a) {
     const v = lerVeredito(git, head);
     if (!(v?.head === head && v.ok === true && v.condicoes?.transicao === true)) {
       falhas.push(`veredito local: nenhum veredito verde para o head ${head.slice(0, 9)} (rode --local nesse sha)`);
-      return { modo: "publicar", ok: false, head, rodada: null, condicoes, falhas, notas, publicados: [] };
+      return { modo: "publicar", ok: false, head, rodada: null, condicoes, falhas, notas, publicados: [], tratamento: null };
     }
     notas.push("transição: nenhum parecer a publicar; vale a regra antiga (gm:g4) até a F4c");
-    return { modo: "publicar", ok: true, head, rodada: null, condicoes: { transicao: true }, falhas, notas, publicados: [] };
+    if (a.tratamento) notas.push("transição: o tratamento segue a regra antiga (gm:g4 sem rodada); não publicado");
+    return { modo: "publicar", ok: true, head, rodada: null, condicoes: { transicao: true }, falhas, notas, publicados: [], tratamento: null };
   }
   if (semParecer && a.modo === "local") {
     notas.push("transição: nenhum parecer local; vale a regra antiga (gm:g4) até a F4c");
     condicoes.transicao = true;
     qaLocal({ a, configLida, head, git, falhas, notas, condicoes, transicao: true });
     const saida = { ok: falhas.length === 0, head, rodada: null, condicoes, falhas, notas };
-    gravarVeredito(git, head, { ...saida, pareceres_sha256: null });
+    gravarVeredito(git, head, { ...saida, pareceres_sha256: null, tratamento_sha256: null });
     return resultado(a, saida);
   }
 
@@ -246,6 +258,7 @@ function rodar(a) {
 
   // Tratamento: o arquivo (antes da PR) ou o comentário `gm:g4 rodada=` (depois). O `--publicar` não
   // revalida o que o veredito local já provou para este head.
+  let tratamentoSha = null; // o que o --local julgou: vai para o veredito
   if (a.modo === "publicar") {
     /* o veredito local do head é a prova */
   } else if (rodada.rodada) {
@@ -254,7 +267,8 @@ function rodar(a) {
       if (!a.tratamento && rodada.achados.length > 0) falhas.push("tratamento: há achados e falta --tratamento <arquivo>");
       // O arquivo é o corpo do futuro comentário; se faltar o marcador da rodada, ele entra aqui.
       const corpo = a.tratamento ? lerArquivo(a.tratamento, "--tratamento") : "";
-      const marcado = corpo.includes(`gm:g4 rodada=${rodada.rodada}`) ? corpo : `<!-- gm:g4 rodada=${rodada.rodada} -->\n${corpo}`;
+      const marcado = corpoDoTratamento(corpo, rodada.rodada);
+      if (a.tratamento) tratamentoSha = sha256(marcado);
       linhas = lerTratamento({ comentarios: [{ author: { login: [...autores][0] }, authorAssociation: "OWNER", body: marcado }], rodada: rodada.rodada, autores }).linhas;
     } else {
       const t = lerTratamento({ comentarios, rodada: rodada.rodada, autores });
@@ -280,7 +294,8 @@ function rodar(a) {
   if (a.modo === "local") {
     // O veredito prende o sha E o conteúdo dos pareceres da rodada: o `--publicar` só publica o que foi julgado.
     // Só o disco: é o que o --local julgou (o --publicar compara com o mesmo recorte).
-    gravarVeredito(git, head, { ...saida, pareceres_sha256: rodada.rodada ? impressaoDosPareceres(doDisco.map((l) => l.parecer), rodada.rodada) : null });
+    // O tratamento também: o `--publicar` só publica o corpo com este sha256.
+    gravarVeredito(git, head, { ...saida, pareceres_sha256: rodada.rodada ? impressaoDosPareceres(doDisco.map((l) => l.parecer), rodada.rodada) : null, tratamento_sha256: tratamentoSha });
   }
   if (a.modo === "publicar") return { modo: "publicar", ...publicar({ a, gh, git, ok, saida, rodada, pareceres, doDisco: doDisco.map((l) => l.parecer), comentarios, autores }) };
   return resultado(a, saida);
@@ -409,13 +424,27 @@ function regraAntiga({ a, comentarios, head, notas, falhas, condicoes, autores }
 }
 
 // `--publicar`: o veredito local do head da PR precisa estar verde; publica o que ainda não está na PR.
+// Ordem: as recusas (antes de qualquer escrita), os `gm:parecer` que faltam, o tratamento `gm:g4 rodada=`.
 function publicar({ a, gh, git, ok, saida, rodada, pareceres, doDisco, comentarios, autores }) {
   const veredito = lerVeredito(git, saida.head);
   const falhas = [...saida.falhas];
   if (!veredito) falhas.push(`veredito local: nenhum veredito para o head ${saida.head.slice(0, 9)} (rode --local nesse sha)`);
   else if (veredito.head !== saida.head || veredito.ok !== true) falhas.push("veredito local: o do head da PR não está verde");
   else if (veredito.pareceres_sha256 !== impressaoDosPareceres(doDisco, rodada.rodada)) falhas.push("veredito local: os pareceres da rodada mudaram depois do --local (rode --local de novo)");
-  if (falhas.length > 0 || !ok) return { ...saida, ok: false, falhas, publicados: [] };
+
+  // O tratamento é lido UMA vez: os bytes conferidos contra o veredito são os enviados ao `gh`.
+  let corpoTratamento = null;
+  if (veredito && rodada.rodada) {
+    const julgado = veredito.tratamento_sha256 ?? null; // veredito de antes do campo: null
+    if (a.tratamento === null) {
+      if (julgado !== null) falhas.push("tratamento: o --local julgou um tratamento; passe o mesmo arquivo em --tratamento");
+    } else {
+      corpoTratamento = corpoDoTratamento(lerArquivo(a.tratamento, "--tratamento"), rodada.rodada);
+      if (sha256(corpoTratamento) !== julgado) falhas.push("tratamento: o arquivo mudou depois do --local (rode --local de novo)");
+      else if (corpoTratamento.length > LIMITE_COMENTARIO) throw new ErroDeUso(`tratamento grande demais para um comentário (${corpoTratamento.length} caracteres)`);
+    }
+  }
+  if (falhas.length > 0 || !ok) return { ...saida, ok: false, falhas, publicados: [], tratamento: null };
 
   const jaPublicados = new Set(lerPareceresDeComentarios({ comentarios, autores }).lidos.map((l) => l.parecer?.id_parecer).filter(Boolean));
   const publicados = [];
@@ -433,7 +462,40 @@ function publicar({ a, gh, git, ok, saida, rodada, pareceres, doDisco, comentari
     if (r.status !== 0) throw new ErroDeUso(`gh pr comment falhou em ${p.id_parecer}: ${r.stderr.trim()} (já publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
     publicados.push(p.id_parecer);
   }
-  return { ...saida, publicados };
+
+  const tratamento = corpoTratamento === null ? null : publicarTratamento({ a, gh, dir, corpo: corpoTratamento, rodada: rodada.rodada, comentarios, autores, publicados });
+
+  // Passo seguinte (a reexecução do check `portao` do head) entra aqui, depois de todas as escritas.
+
+  return { ...saida, ok: falhas.length === 0, falhas, publicados, tratamento };
+}
+
+/**
+ * Create-or-update do `gm:g4 rodada=<rodada>`. O comentário que vale é o último permitido da rodada (o que
+ * `lerTratamento` lê): corpo igual → nada; do próprio login do `gh` → edita esse; de outro autor → cria um
+ * novo, que vira o último, e o dele não é tocado. Só o arquivo da pasta `pub-*` vai para o `gh`.
+ */
+function publicarTratamento({ a, gh, dir, corpo, rodada, comentarios, autores, publicados }) {
+  const falhou = (o, r) => new ErroDeUso(`${o} falhou no tratamento: ${r.stderr.trim()} (gm:parecer publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
+  const arquivo = join(dir, "tratamento.md");
+  writeFileSync(arquivo, corpo);
+  const marcador = new RegExp(`<!--\\s*gm:g4\\s+rodada=${rodada.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*-->`);
+  const ultimo = comentarios.filter((c) => typeof c?.body === "string" && marcador.test(c.body) && comentarioPermitido(c, autores)).at(-1);
+  const criar = () => {
+    const r = gh(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", arquivo]);
+    if (r.status !== 0) throw falhou("gh pr comment", r);
+    return "publicado";
+  };
+  if (!ultimo) return criar();
+  if (ultimo.body.trim() === corpo.trim()) return "igual";
+  const u = gh(["api", "user", "--jq", ".login"]);
+  if (u.status !== 0 || u.stdout.trim() === "") throw new ErroDeUso(`gh api user falhou: ${u.stderr.trim() || "login vazio"}`);
+  if (String(ultimo.author?.login ?? "").toLowerCase() !== u.stdout.trim().toLowerCase()) return criar();
+  const id = String(ultimo.url ?? "").match(/#issuecomment-(\d+)$/)?.[1];
+  if (!id) throw new ErroDeUso("comentário gm:g4 sem id numérico na url");
+  const r = gh(["api", "-X", "PATCH", `repos/${a.repo}/issues/comments/${id}`, "-F", `body=@${arquivo}`]);
+  if (r.status !== 0) throw falhou("gh api -X PATCH", r);
+  return "atualizado";
 }
 
 function ehPontoDeEntrada() {

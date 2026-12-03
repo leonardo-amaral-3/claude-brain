@@ -21,7 +21,9 @@ function afirmar(ok, msg) {
 }
 const sha = (t) => createHash("sha256").update(t).digest("hex");
 
-// O `gh` falso: o estado inteiro mora em $GH_FALSO (JSON). `pr comment` acrescenta um comentário do dono.
+// O `gh` falso: o estado inteiro mora em $GH_FALSO (JSON). `pr comment` acrescenta um comentário do login
+// (`e.login`, padrão `dono`) com `url` (id numérico) e `createdAt` de um relógio no estado; `api user` devolve
+// o login; `api -X PATCH repos/<r>/issues/comments/<id> -F body=@<arq>` troca o corpo e anota em `e.patches`.
 const GH_FALSO = `#!/usr/bin/env node
 const fs = require("node:fs");
 const f = process.env.GH_FALSO;
@@ -37,7 +39,19 @@ if (grupo === "issue" && acao === "view") {
 }
 if (grupo === "pr" && acao === "comment") {
   const corpo = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
-  e.pr.comments.push({ author: { login: "dono" }, authorAssociation: "OWNER", body: corpo });
+  e.relogio = (e.relogio ?? 0) + 1;
+  e.pr.comments.push({ author: { login: e.login ?? "dono" }, authorAssociation: "OWNER", body: corpo,
+    url: "https://github.com/o/r/pull/7#issuecomment-" + (1000 + e.relogio), createdAt: new Date(Date.UTC(2026, 11, 3, 12, 0, e.relogio)).toISOString() });
+  fs.writeFileSync(f, JSON.stringify(e)); process.exit(0);
+}
+if (grupo === "api" && acao === "user") { process.stdout.write((e.login ?? "dono") + "\\n"); process.exit(0); }
+if (grupo === "api" && acao === "-X" && id === "PATCH") {
+  const m = args[3].match(/^repos\\/[^/]+\\/[^/]+\\/issues\\/comments\\/(\\d+)$/);
+  const campo = args[args.indexOf("-F") + 1];
+  const c = m && e.pr.comments.find((x) => String(x.url ?? "").endsWith("#issuecomment-" + m[1]));
+  if (!c || !campo.startsWith("body=@")) { process.stderr.write("HTTP 404: Not Found\\n"); process.exit(1); }
+  c.body = fs.readFileSync(campo.slice("body=@".length), "utf8");
+  (e.patches = e.patches ?? []).push(m[1]);
   fs.writeFileSync(f, JSON.stringify(e)); process.exit(0);
 }
 process.stderr.write("gh falso: comando não previsto: " + args.join(" ") + "\\n"); process.exit(64);
@@ -92,7 +106,7 @@ try {
   const A1 = `${RODADA}/revisor-1`;
 
   const estado = join(raiz, "estado.json");
-  const novoEstado = (extra = {}) => writeFileSync(estado, JSON.stringify({ pr: { state: "OPEN", headRefOid: head, comments: [], ...extra.pr }, issues: extra.issues ?? {} }));
+  const novoEstado = (extra = {}) => writeFileSync(estado, JSON.stringify({ pr: { state: "OPEN", headRefOid: head, comments: [], ...extra.pr }, issues: extra.issues ?? {}, ...(extra.login ? { login: extra.login } : {}) }));
   const lerEstado = () => JSON.parse(readFileSync(estado, "utf8"));
   const rodar = (args, env = {}) => {
     const r = spawnSync(process.execPath, [script, ...args], { cwd: clone, encoding: "utf8", timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: estado, CLAUDE_CONFIG_DIR: casa, ...ambienteGit, ...env } });
@@ -298,20 +312,24 @@ try {
     gravarPareceres(head);
     writeFileSync(tratamentoArq, `${A1}: corrigido em ${correcao.slice(0, 9)}\n`);
     local(["--tratamento", tratamentoArq]);
+    const veredito = () => JSON.parse(readFileSync(join(comum, "vereditos", `${head}.json`), "utf8"));
+    afirmar(veredito().tratamento_sha256 === sha(corpoG4(`${A1}: corrigido em ${correcao.slice(0, 9)}`)), "o --local grava no veredito o sha256 do corpo do tratamento que julgou (com o marcador da rodada)");
+    const pub = (extra = []) => rodar(["--publicar", ...base, "--pr", "7", "--tratamento", tratamentoArq, ...extra]);
     novoEstado();
-    const p1 = rodar(["--publicar", ...base, "--pr", "7"]);
-    afirmar(p1.r.status === 0 && p1.saida.publicados.length === 2 && lerEstado().pr.comments.length === 2, "publica um gm:parecer por papel");
-    afirmar(lerEstado().pr.comments.every((c) => /^<!-- gm:parecer id=codigo-/.test(c.body)), "cada comentário leva o marcador gm:parecer id=<id_parecer>");
-    const p2 = rodar(["--publicar", ...base, "--pr", "7"]);
-    afirmar(p2.r.status === 0 && p2.saida.publicados.length === 0 && lerEstado().pr.comments.length === 2, "publicação idempotente: não duplica");
+    const p1 = pub();
+    const parecerComs = () => lerEstado().pr.comments.filter((c) => c.body.includes("gm:parecer"));
+    afirmar(p1.r.status === 0 && p1.saida.publicados.length === 2 && parecerComs().length === 2, "publica um gm:parecer por papel");
+    afirmar(parecerComs().every((c) => /^<!-- gm:parecer id=codigo-/.test(c.body)), "cada comentário leva o marcador gm:parecer id=<id_parecer>");
+    const p2 = pub();
+    afirmar(p2.r.status === 0 && p2.saida.publicados.length === 0 && parecerComs().length === 2, "publicação idempotente: não duplica");
     novoEstado({ pr: { headRefOid: "f".repeat(40) } });
-    const outro = rodar(["--publicar", ...base, "--pr", "7"]);
+    const outro = pub();
     afirmar(outro.r.status === 1 && outro.saida.falhas.some((f) => f.startsWith("veredito local")) && lerEstado().pr.comments.length === 0, "veredito local de outro sha não vale, e nada é publicado");
     // O veredito prende o conteúdo: um parecer trocado depois do --local não é publicado com o veredito velho.
     novoEstado();
     const arqRevisor = join(comum, "pareceres", RODADA, "revisor.json");
     writeFileSync(arqRevisor, JSON.stringify({ ...JSON.parse(readFileSync(arqRevisor, "utf8")), achados: [] }));
-    const trocado = rodar(["--publicar", ...base, "--pr", "7"]);
+    const trocado = pub();
     afirmar(trocado.r.status === 1 && trocado.saida.falhas.some((f) => f.includes("mudaram depois do --local")) && lerEstado().pr.comments.length === 0, "parecer trocado depois do --local → recusa, nada publicado");
     // Transição: o --publicar só aceita "nada a publicar" com o veredito de transição do --local no head.
     rmSync(join(comum, "pareceres"), { recursive: true, force: true });
@@ -321,17 +339,84 @@ try {
     afirmar(local().saida?.condicoes?.transicao === true, "--local sem pareceres → transição, com veredito gravado");
     const transicao = rodar(["--publicar", ...base, "--pr", "7"]);
     afirmar(transicao.r.status === 0 && transicao.saida.publicados.length === 0 && lerEstado().pr.comments.length === 0, "transição com veredito → sai 0 sem publicar nada");
+    const transicaoTrat = pub();
+    afirmar(transicaoTrat.r.status === 0 && transicaoTrat.saida.tratamento === null && transicaoTrat.saida.notas.includes("transição: o tratamento segue a regra antiga (gm:g4 sem rodada); não publicado") && lerEstado().pr.comments.length === 0, "transição com --tratamento → 0, nada publicado, com a nota");
     gravarPareceres(head);
     local(["--tratamento", tratamentoArq]);
-    const chamadas = readFileSync(estado + ".chamadas", "utf8").split("\n");
-    afirmar(chamadas.filter((c) => c.startsWith("pr comment")).length === 2, "a única escrita do script é `gh pr comment`");
+    const chamadas = readFileSync(estado + ".chamadas", "utf8").split("\n").filter(Boolean);
+    const escritas = chamadas.filter((c) => !/^(pr view|issue view|api user) /.test(c));
+    afirmar(escritas.length > 0 && escritas.every((c) => c.startsWith("pr comment ") || c.startsWith("api -X PATCH ")), "as escritas do script são `gh pr comment` e `gh api -X PATCH`");
+  }
+
+  console.log("--publicar: o tratamento (gm:g4 rodada=)");
+  {
+    const linhaOk = `${A1}: corrigido em ${correcao.slice(0, 9)}\n`;
+    const preparar = (texto = linhaOk) => {
+      gravarPareceres(head);
+      writeFileSync(tratamentoArq, texto);
+      const l = local(["--tratamento", tratamentoArq]);
+      if (l.r.status !== 0) throw new Error(`--local de preparo: ${l.r.stdout}${l.r.stderr}`);
+    };
+    const pub = (extra = []) => rodar(["--publicar", ...base, "--pr", "7", "--tratamento", tratamentoArq, ...extra]);
+    const g4s = () => lerEstado().pr.comments.filter((c) => c.body.includes(`gm:g4 rodada=${RODADA}`));
+    const patches = () => lerEstado().patches ?? [];
+    const esperado = (texto) => `<!-- gm:g4 rodada=${RODADA} -->\n${texto}`;
+
+    preparar();
+    novoEstado();
+    const t1 = pub();
+    afirmar(t1.r.status === 0 && t1.saida.tratamento === "publicado" && g4s().length === 1 && g4s()[0].body === esperado(linhaOk), "publica 1 gm:g4 rodada= com o corpo julgado pelo --local");
+    afirmar(lerEstado().pr.comments.at(-1).body.includes(`gm:g4 rodada=${RODADA}`), "o gm:g4 é o último comentário, depois dos gm:parecer");
+    const t2 = pub();
+    afirmar(t2.r.status === 0 && t2.saida.tratamento === "igual" && g4s().length === 1 && patches().length === 0, "2ª execução: corpo igual → nem comentário novo nem PATCH");
+
+    // Corpo diferente, último da rodada do próprio login → edita esse.
+    const linhaNova = `${linhaOk}revisado de novo\n`;
+    preparar(linhaNova);
+    const total = lerEstado().pr.comments.length;
+    const t3 = pub();
+    afirmar(t3.r.status === 0 && t3.saida.tratamento === "atualizado" && patches().length === 1 && lerEstado().pr.comments.length === total && g4s()[0].body === esperado(linhaNova), "último da rodada do próprio login com corpo diferente → um PATCH, nenhum comentário novo");
+    afirmar(readFileSync(estado + ".chamadas", "utf8").includes(`api -X PATCH repos/o/r/issues/comments/${g4s()[0].url.split("-").at(-1)} -F body=@`), "o PATCH usa o id numérico da url do comentário");
+
+    // Último da rodada de OUTRO autor permitido → cria um novo, o dele intacto.
+    const deOutro = { author: { login: "outro" }, authorAssociation: "MEMBER", body: esperado(linhaOk), url: "https://github.com/o/r/pull/7#issuecomment-555", createdAt: "2026-12-03T11:00:00Z" };
+    novoEstado({ pr: { comments: [deOutro] } });
+    const comDois = ["--autores", "dono,outro"];
+    gravarPareceres(head);
+    local(["--tratamento", tratamentoArq, ...comDois]);
+    const t4 = pub(comDois);
+    afirmar(t4.r.status === 0 && t4.saida.tratamento === "publicado" && patches().length === 0 && g4s().length === 2 && g4s()[0].body === deOutro.body && g4s().at(-1).author.login === "dono" && g4s().at(-1).body === esperado(linhaNova), "último da rodada de outro autor permitido → comentário novo do dono, nenhum PATCH, o dele intacto");
+
+    // gm:g4 da rodada de autor NÃO permitido é ignorado: o do dono é criado.
+    novoEstado({ pr: { comments: [{ ...deOutro, author: { login: "intruso" }, authorAssociation: "NONE", body: esperado("x: y\n") }] } });
+    const t5 = pub();
+    afirmar(t5.r.status === 0 && t5.saida.tratamento === "publicado" && patches().length === 0 && g4s().length === 2 && g4s().at(-1).author.login === "dono", "gm:g4 da rodada de autor não permitido é ignorado (cria o do dono)");
+
+    // Recusas antes de qualquer escrita.
+    novoEstado();
+    writeFileSync(tratamentoArq, `${linhaNova}mais uma linha\n`);
+    const t6 = pub();
+    afirmar(t6.r.status === 1 && t6.saida.falhas.includes("tratamento: o arquivo mudou depois do --local (rode --local de novo)") && lerEstado().pr.comments.length === 0, "arquivo trocado depois do --local → 1, nenhuma escrita (nem gm:parecer)");
+    writeFileSync(tratamentoArq, linhaNova);
+    const t7 = rodar(["--publicar", ...base, "--pr", "7"]);
+    afirmar(t7.r.status === 1 && t7.saida.falhas.includes("tratamento: o --local julgou um tratamento; passe o mesmo arquivo em --tratamento") && lerEstado().pr.comments.length === 0, "veredito com tratamento e --publicar sem --tratamento → 1, nenhuma escrita");
+    const arqVeredito = join(comum, "vereditos", `${head}.json`);
+    const { tratamento_sha256: _, ...antigo } = JSON.parse(readFileSync(arqVeredito, "utf8"));
+    writeFileSync(arqVeredito, JSON.stringify(antigo));
+    const t8 = pub();
+    afirmar(t8.r.status === 1 && t8.saida.falhas.some((f) => f.startsWith("tratamento: o arquivo mudou")) && lerEstado().pr.comments.length === 0, "veredito antigo (sem tratamento_sha256) e --tratamento → 1, nenhuma escrita");
+    afirmar(readFileSync(estado + ".chamadas", "utf8").split("\n").filter((c) => c.startsWith("api user")).length === 2, "o login do gh só é lido quando o último gm:g4 da rodada tem corpo diferente (os dois casos acima)");
+
+    // O --local seguinte do --so-comentarios parte de um veredito do head com o tratamento de hoje.
+    preparar();
   }
 
   console.log("--so-comentarios (o check do CI)");
   {
     // Os pareceres e o veredito moram na máquina; o CI só tem os comentários.
     novoEstado();
-    rodar(["--publicar", ...base, "--pr", "7"]);
+    rodar(["--publicar", ...base, "--pr", "7", "--tratamento", tratamentoArq]);
+    { const e = lerEstado(); e.pr.comments = e.pr.comments.filter((c) => !c.body.includes("gm:g4")); writeFileSync(estado, JSON.stringify(e)); }
     rmSync(join(comum, "pareceres"), { recursive: true, force: true });
     rmSync(join(comum, "vereditos"), { recursive: true, force: true });
     const g4 = { author: { login: "dono" }, authorAssociation: "OWNER", body: corpoG4(`${A1}: corrigido em ${correcao.slice(0, 9)}`) };
