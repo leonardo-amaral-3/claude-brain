@@ -228,7 +228,12 @@ formas, escrita no comentário `<!-- gm:g4 rodada=<rodada> -->`, uma linha por i
 
 Achado largado como “fora do escopo” sem card é defeito, e o portão recusa. Quem recusa é um script
 (`plugins/gm/skills/_esteira/portao-pr.mjs`) chamado por um hook (`plugins/gm/hooks/portao-pr.js`) em `gh pr create` e
-`gh pr merge`, e o `merge-dev.mjs` só aceita o G4 de **autor com escrita no repo**: comentário forjado
+`gh pr merge`. Na PR para a `main`, o hook não chama o portão quando a branch está num dos formatos do
+`gm-release` (`release/v…`, `release/hotfix-<n>-…`, `release/<data>`: o trem e o hotfix) ou quando não há
+card, porque ali toda rodada de card já mesclado na `dev` contaria; ele diz isso no stderr. Na `main`, o
+que compensa é o merge humano, regra de instrução e não controle técnico. Uma PR de card com base `main`
+fora desses formatos segue julgada contra a `main`, e um deny com achados de outro card ali tem essa causa.
+O `merge-dev.mjs` só aceita o G4 de **autor com escrita no repo**: comentário forjado
 de quem não está na lista de `autores` da política não conta. Em um repo com a `dev` protegida, o mesmo
 script pode ser o status check.
 
