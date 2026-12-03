@@ -211,8 +211,8 @@ Passo sem arquivo é erro do condutor, não uma sessão vazia. A forma `PROXIMO:
 **Onde a frente termina.** Na `dev`, com a PR mergeada e o card em 🧪 Validação em Dev. Ela não faz
 merge na `main`, tag nem release: isso é o `gm-release`. Spec sensível também termina em `PARADA
 caso=c` (o merge na `dev` espera o humano), porque o merge sozinho só vale para spec não sensível.
-Uma frente despachada por achado termina na PR pronta, com CI verde, em `PARADA caso=c`: o merge na
-`dev` dela é do humano.
+Uma frente despachada por achado termina como qualquer outra: na `dev` quando o `merge-dev.mjs`
+devolve `pode: true`, e em `PARADA caso=c` quando ele recusa.
 A `dev` recebe o que já rodou no local: os critérios passaram pelo passo `qa` no head da PR, e o corpo
 traz `## Validação local`. Na 🧪 Validação em Dev fica só o que um humano valida (`[humano]`); os itens
 `[comando]` de `## Validação em dev` continuam lá como rechecagem de integração, que o trem do
