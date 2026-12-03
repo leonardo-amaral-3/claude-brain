@@ -997,9 +997,83 @@ console.log("onda paralela: uma task fecha em PARADA, as outras ainda são junta
   mu.iniciar();
   const est = await esperarCondutor(mu, 5);
   const u = unidade(est, 5);
-  afirmar(u.resultado === "parada" && u.motivo === "task 2 travou", "a unidade para depois, com o motivo da task");
+  afirmar(u.resultado === "parada" && u.motivo === "task 2 travou" && u.caso === "b", `a unidade para depois, com o motivo e o caso da task (${u.caso}: ${u.motivo})`);
   afirmar(existsSync(join(mu.wtUnidade, "src", "a.txt")) && !existsSync(join(mu.wtUnidade, "src", "b.txt")), "a task 1, que fechou em PROXIMO, foi juntada; a 2 não");
   afirmar(mu.comentarios(5)[0].body.includes("- [x] 1 — a") && git(mu.checkout, "ls-remote", "origin", "feat/5-solo").split("\t")[0] === git(mu.wtUnidade, "rev-parse", "HEAD").trim(), "…e empurrada e marcada");
+}
+
+console.log("modo task: FIM com ✅ conta como PROXIMO, na onda paralela e na de uma task (#163)");
+{
+  const mu = mundoOnda({ claude: { comportamento: { "implement:5:1": { acao: "fim" }, "implement:5:3": { acao: "fim" } } }, duracaoMs: 300 });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  const wt = mu.wtUnidade;
+  afirmar(existsSync(join(wt, "src", "a.txt")) && existsSync(join(wt, "src", "b.txt")) && existsSync(join(wt, "src", "c.txt")), "as três tasks foram juntadas, a 1 e a 3 fechando em FIM");
+  const corpo = mu.comentarios(5)[0].body;
+  afirmar(corpo.includes("- [x] 1 — a") && corpo.includes("- [x] 2 — b") && corpo.includes("- [x] 3 — c"), `os três checkboxes marcados (${corpo})`);
+  afirmar(u.resultado === "concluida", `a frente segue até concluir, sem parar no FIM (${u.motivo || u.resultado})`);
+  const flog = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
+  afirmar(flog.includes("task 1 fechou em FIM com ✅: aceita como PROXIMO") && flog.includes("task 3 fechou em FIM com ✅: aceita como PROXIMO"), "o frente.log diz que o FIM com ✅ foi aceito como PROXIMO, nas duas ondas");
+}
+
+console.log("modo task: FIM sem ✅ para com caso c e motivo (#163)");
+{
+  const mu = mundoOnda({ claude: { comportamento: { "implement:5:3": { acao: "fim-sem-check" } } }, duracaoMs: 300 });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c", `FIM sem ✅ → parada com caso c (${u.resultado}, caso ${u.caso})`);
+  afirmar(u.motivo === "a task 3 fechou em FIM mas não está ✅ no último commit da branch", `o motivo nomeia a task e o FIM (${u.motivo})`);
+  afirmar(mu.comentarios(5)[0].body.includes("- [ ] 3 — c"), "o checkbox da task 3 não foi marcado");
+}
+
+console.log("modo task: FIM sem ✅ na onda paralela para com caso c (#163)");
+{
+  const mu = mundoOnda({ claude: { comportamento: { "implement:5:2": { acao: "fim-sem-check" } } }, duracaoMs: 300 });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c", `FIM sem ✅ na onda paralela → parada com caso c (${u.resultado}, caso ${u.caso})`);
+  afirmar(u.motivo === "a task 2 fechou em FIM mas não está ✅ no último commit da branch dela", `o motivo nomeia a task, o FIM e a branch dela (${u.motivo})`);
+  afirmar(existsSync(join(mu.wtUnidade, "src", "a.txt")), "a task 1, que fechou em PROXIMO com ✅, foi juntada");
+  const corpo = mu.comentarios(5)[0].body;
+  afirmar(corpo.includes("- [x] 1 — a") && corpo.includes("- [ ] 2 — b"), `só o checkbox da task 1 foi marcado (${corpo})`);
+  afirmar(!intervalos(mu).some((x) => x.task === "3"), "a onda seguinte não abriu");
+}
+
+console.log("parada de unidade nunca sai sem caso (#163)");
+{
+  const mu = mundoOnda({ claude: { comportamento: { "implement:5:3": { acao: "semlinha" } } }, duracaoMs: 300 });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c", `sessão de task sem linha → parada com o caso c padrão (${u.resultado}, caso ${u.caso})`);
+  afirmar(String(u.motivo).includes("saída sem linha de despacho"), `o motivo diz que a sessão saiu sem linha (${u.motivo})`);
+}
+
+console.log("modo task: PROXIMO sem ✅ para com caso c (#163)");
+{
+  const mu = mundoOnda({ claude: { comportamento: { "implement:5:3": { acao: "proximo-sem-check" } } }, duracaoMs: 300 });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c", `PROXIMO sem ✅ → parada com caso c (${u.resultado}, caso ${u.caso})`);
+  afirmar(u.motivo === "a task 3 fechou em PROXIMO mas não está ✅ no último commit da branch", `o motivo nomeia a task e o PROXIMO (${u.motivo})`);
+  afirmar(mu.comentarios(5)[0].body.includes("- [ ] 3 — c"), "o checkbox da task 3 não foi marcado");
+}
+
+console.log("passo implementar: em modo task a linha é PROXIMO (#163)");
+{
+  const texto = readFileSync(join(aqui, "..", "plugins", "gm", "skills", "esteira", "passos", "implementar.md"), "utf8");
+  const linhas = texto.split("\n");
+  const ini = linhas.findIndex((l) => l.startsWith("In **task mode** (`--task`) the task is one piece of a wave"));
+  const fimPar = ini < 0 ? -1 : linhas.findIndex((l, i) => i > ini && l.trim() === "");
+  const paragrafo = ini < 0 ? "" : linhas.slice(ini, fimPar < 0 ? undefined : fimPar).join("\n");
+  afirmar(
+    linhas.includes("- `FIM: <resumo>` — only when there is nothing left to deliver, and never in task mode.") && paragrafo.includes("PROXIMO: passo:implementar") && paragrafo.includes("PROXIMO: passo:entregar"),
+    "o passo implementar fecha o FIM em modo task e o parágrafo do modo task cita os dois PROXIMO",
+  );
 }
 
 console.log("retomada: matar o condutor no meio da onda e iniciar de novo (R1.5)");
