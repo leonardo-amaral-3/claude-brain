@@ -602,6 +602,42 @@ console.log("G4 da F1: range, etapa codigo, brain ausente, semáforo injetado");
   afirmar(igual(reservas.sort(), ["arquiteto", "dev-dominio"]) && liberadas === 2 && saida.ok, "reservar (semáforo da F4a): uma vaga por papel, devolvida no fim");
 }
 
+console.log("#174: guarda do relator e executor exportado (sem_brain)");
+{
+  const r = ambiente({ workspace: { painel: { por_etapa: { plano: ["arquiteto", "relator"] } } } });
+  const rr = r.rodar("plano", []);
+  afirmar(rr.status === 2 && rr.stderr.includes('tire "relator" de por_etapa.plano') && r.chamadas().length === 0, "relator em por_etapa → erro de config (2), antes de rodar qualquer papel");
+  const ro = ambiente({ workspace: { painel: { por_etapa: { plano: ["arquiteto", "relator?"] } } } });
+  afirmar(ro.rodar("plano", ["--sensivel", "nao"]).status === 2, "relator? (opcional) também é recusado, mesmo com a spec não sensível");
+
+  afirmar(typeof P.executarClaude === "function" && typeof P.emParalelo === "function", "executarClaude e emParalelo exportados");
+  const ordem = await P.emParalelo([async () => 1, async () => 2, async () => 3], 2);
+  afirmar(igual(ordem, [1, 2, 3]), "emParalelo devolve na ordem das tarefas");
+
+  const relator = { id: "relator", mandato: "m", precisa_brain: false, sem_brain: true, tools_claude: null };
+  const ar = P.argumentosClaude({ papel: relator, arquivoSettings: "s", arquivoMcp: "m" });
+  afirmar(!ar.slice(ar.indexOf("--allowedTools"), ar.indexOf("--disallowedTools")).some((x) => x.startsWith("mcp__brain__")), "sem_brain: nenhuma tool do brain no --allowedTools");
+  const permitidasRel = ar.slice(ar.indexOf("--allowedTools") + 1, ar.indexOf("--disallowedTools"));
+  afirmar(igual(permitidasRel, P.PERMITIDAS) && igual(ar.slice(ar.indexOf("--disallowedTools") + 1), P.PROIBIDAS), "sem_brain: as mesmas tools de leitura e as mesmas proibidas");
+  const papelHoje = P.carregarPapeis([P.PASTA_PAPEIS]).get("arquiteto");
+  const hoje = P.argumentosClaude({ papel: papelHoje, arquivoSettings: "s", arquivoMcp: "m" });
+  afirmar(igual(hoje.slice(hoje.indexOf("--allowedTools") + 1, hoje.indexOf("--disallowedTools")), [...P.PERMITIDAS, ...P.TOOLS_BRAIN.map((t) => `mcp__brain__${t}`)]), "sem o campo: os args de hoje (as quatro tools do brain no --allowedTools)");
+
+  const e = ambiente();
+  const semBrain = join(e.dir, "home-sem-brain");
+  gravar(join(semBrain, ".claude.json"), { mcpServers: { outro: { command: "x" } } });
+  const base = { entrada: {}, cwd: e.repo, timeoutMs: 30_000, falso: e.env.BRAIN_PAINEL_FALSO };
+  const x = await P.executarClaude({ ...base, papel: relator, prompt: "papel=relator\ndados", env: e.env });
+  const cx = e.chamadas().find((c) => c.papel === "relator");
+  afirmar(x.texto && cx && igual(JSON.parse(cx.mcp), { mcpServers: {} }), "sem_brain: o mcp.json gravado é {\"mcpServers\":{}}, mesmo com o brain registrado");
+  afirmar(!cx.args.slice(0, cx.args.indexOf("--disallowedTools")).some((a) => a.startsWith("mcp__brain__")), "sem_brain: o claude falso não recebe tool do brain permitida (as proibidas seguem negadas)");
+  const voto = await P.executarClaude({ ...base, papel: { ...relator, id: "dev-dominio", precisa_brain: true }, prompt: "papel=dev-dominio\ndados", env: { ...e.env, CLAUDE_CONFIG_DIR: semBrain, HOME: semBrain } });
+  afirmar(!voto.falha && voto.texto, "sem_brain: nunca falha sem-brain (o voto de um papel que precisa do brain roda sem ele)");
+  const comBrain = await P.executarClaude({ ...base, papel: { ...relator, id: "arquiteto", sem_brain: undefined }, prompt: "papel=arquiteto\ndados", env: e.env });
+  const cb = e.chamadas().find((c) => c.papel === "arquiteto");
+  afirmar(comBrain.texto && igual(Object.keys(JSON.parse(cb.mcp).mcpServers), ["brain"]), "sem sem_brain: o mcp.json de hoje, só com o brain");
+}
+
 // ---------------------------------------------------------------------------------------------
 // #176: `papel?` condicional por área, `norma-dominio` só pelo pack, `--spec`. Os casos usam um `por_etapa`
 // explícito (workspace ou pack): o padrão do preset é outra task.
