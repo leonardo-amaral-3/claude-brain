@@ -631,33 +631,35 @@ the rest of the step runs as written. The argument may add stops; it never turns
 
 | Ponto de decisão | Exemplo (skill · header) | Despachado |
 |---|---|---|
-| Aprovar artefato do próprio card: critérios, card, spec, tasks, corpo da PR, comentário | `gm-card`; passos `especificar`, `planejar`, `entregar` | **decide** — Aprovar, depois da crítica que o passo exige |
+| Aprovar artefato do próprio card: critérios, card, spec, tasks, corpo da PR, comentário | `gm-card`; passos `especificar`, `planejar`, `entregar` | **decide** — Aprovar, depois da crítica que o passo exige e, quando o passo roda o painel, do Relator (`relator.mjs`) |
 | Caminho entre os que a skill oferece: rota, profundidade, recorte, escopo, abordagem | `gm-card` · `Rota`; passo `especificar` · `Profundidade`, `Recorte`; `gm-triage` · `Escopo` | **decide** pela regra da própria skill |
 | Segundo revisor de spec sensível | passo `especificar` · `2º revisor` | **para** — salvo quando o argumento autoriza seguir sem ele, por nome; aí o revisor de IA independente roda igual. Workspace que declara não ter segundo humano: a pergunta nem existe |
 | Commit e push na branch do card | passo `implementar` · `Commit`; a correção de achados | **decide**, com a verificação verde — só na branch do card (`feat/<n>-*`, `fix/<n>-*`); nunca `--force`, nunca `--no-verify`, nunca push em `dev` ou `main` |
 | Fila no fim, sem decisão da spec caída | passo `implementar` · `Fim da fila` | **decide**: fechar e abrir a PR |
 | Checkout principal com alteração | passo `implementar` · `Árvore suja` | **decide**: deixar onde estão |
 | Alvo ambíguo: repo, card, pasta, PR | `Repo`, `Card`, `Pasta`, `PR alvo`, `Destino` | **para** — o argumento nomeia o alvo |
-| Escolha de produto que card, spec, argumento e decisões registradas não respondem | qualquer | **para** |
-| Desvio da spec, decisão que caiu, emenda | passos `implementar` e `entregar` | **para** |
+| Escolha de produto que card, spec, argumento e decisões registradas não respondem | passo `especificar` · `Escolha` | **decide** pela equipe: a sessão propõe, o painel e o Relator decidem, e a decisão vai para a ata (`ata.mjs`) |
+| Desvio da spec, decisão que caiu, emenda | passos `planejar`, `implementar` e `entregar` | **decide** pela equipe: proposta de emenda, painel da spec e Relator; aprovada, entra no `spec.md` e no `gm:spec` com nota datada, vai para a ata e a frente segue (`## Relator e ata`) |
+| Decisão da equipe que contradiz o pedido do humano, ou emenda que a equipe recusa duas vezes | `relator.mjs` sai `3`; `## Relator e ata` · `Emenda` | **para** — `caso=b`, com o trecho do pedido (ou as duas propostas recusadas) e as saídas |
 | Teste vermelho, ambiente quebrado, `CLAUDE.md` que não declara o que a skill exige | qualquer | **para**, com a saída que prova |
-| Merge na dev da PR do próprio card | passo `entregar` · `Merge dev` | **decide** quando o `merge-dev.mjs` devolve `pode: true` (G4 de autor com escrita no repo, QA e painel verdes); spec sensível ou condição falhando: **para** com `caso=c`, dizendo qual |
+| Merge na dev da PR do próprio card | passo `entregar` · `Merge dev` | **decide** quando o `merge-dev.mjs` devolve `pode: true` (G4 de autor com escrita no repo, QA e painel verdes) — inclusive com spec sensível **só pelo fail-closed** (o autor disse "não" nas quatro categorias; o classificador não rodou ou não teve certeza) num repo cujo `CLAUDE.md` em `origin/<base>` declara `Segundo humano: não`: o `merge-dev` dispensa a condição `sensivel` quando o `seguranca` não deixou `alta` no painel da spec nem em rodada nenhuma do código, e diz isso em `notas`, que vão ao comentário do merge e ao registro da decisão; spec sensível sem essa dispensa ou condição falhando: **para** com `caso=c`, dizendo qual |
 | Base da PR em branch de outro card | passos `implementar` e `entregar` | **decide**: base `dev`; outra só com `Motivo da base:` na spec |
-| Remover worktree e branch de task que a frente criou, depois de juntá-la | o condutor | **decide**: `git worktree remove` sem `--force`, `git branch -d` |
+| Remover worktree e branch de task que a frente criou, depois de juntá-la | o condutor | **decide**: `git worktree remove` sem `--force`, `git branch -d`; e os arquivos da unidade em `esteira/pedidos/` e `esteira/emendas/`, quando ela conclui |
 | Merge na `main`, tag, release, deploy, produção, instalação viva, apagar | `gm-release` inteira (e o hotfix, que é o modo S1 dela); qualquer | **para**, sempre |
 | Esperar CI, agendar retorno, rodar em segundo plano | qualquer | **não faz** — o condutor é um processo à parte, e é ele quem espera o CI e as sessões |
 | Perguntar o que o card, a spec, o argumento ou o cofre já respondem | qualquer | **não pergunta** — lê |
 | Devolver comando `/gm-*` para alguém digitar | qualquer | **não faz** — o próximo passo vai na linha `PROXIMO: passo:<id>` |
 | Propor algo que cria infraestrutura, move dado para fora da máquina ou do ambiente, mexe em acesso ou credencial, tem custo recorrente ou é difícil de desfazer | qualquer, e a conversa | **painel antes**: lança `arquiteto` e `seguranca` (os mandatos de `_papeis/`, ao lado de `_comum/`) como subagentes em paralelo, contexto novo, só leitura, e mostra a proposta já com os dois pareceres e o que mudou por causa deles |
 
-**The human is stopped only for:** (a) release to `main` and hotfix; (b) a product choice with no
-consensus — a `alta` finding of `produto` or `seguranca` that another role contests and a second
-round does not close; (c) a Validação em Dev item only a human can do, or QA that cannot run; (d) the
+**The human is stopped only for:** (a) release to `main` and hotfix; (b) a team decision that
+contradicts what the human asked — the Relator flags it quoting the request, or the script sees an
+amendment change the acceptance criteria (`relator.mjs` exit `3`) —, an amendment the team refuses
+twice, or a target the argument does not name; (c) a Validação em Dev item only a human can do, or QA that cannot run; (d) the
 front's budget exceeded; (e) an irreversible action or one that leaves our control — deletion,
 credential, cloud cost, private data leaving the machine, a permission or account setting change.
 Every such question carries `<!-- gm:parada caso=<a-e> -->`; a question without it is a defect. The
 rows marked **para** in the table above keep stopping, mapped to these cases: ambiguous target,
-product choice not answered, spec deviation or amendment → `caso=b`; red test, broken environment,
+a team decision that contradicts the request, an amendment refused twice → `caso=b`; red test, broken environment,
 second reviewer, merge on `dev` refused by `merge-dev.mjs` → `caso=c`; release, hotfix, anything that
 changes `main` or the live installation → `caso=a`.
 
@@ -669,7 +671,9 @@ card of an author with write access.
 
 **Every decide is recorded on the spot:** the decision tool of the workspace
 (`mcp__brain__lembrar` where the `brain` MCP runs) with what, why and what was discarded, and one
-comment on the card per stage, with the prefix the argument gives.
+comment on the card per stage, with the prefix the argument gives; and, when it is a decision of the
+front — a Relator decision, an amendment, a path the skill offers (route, depth, slicing) — as an
+item of the card's `gm:ata` through `ata.mjs` (`## Relator e ata`, where the step has it).
 
 **What the argument still carries — only what belongs to the card:** card and repo; where to work
 (worktree, branch, PR base when stacked); the recorded decisions that bind it; stops beyond this

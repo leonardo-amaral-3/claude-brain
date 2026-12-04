@@ -14,8 +14,18 @@
 // `$(...)` dentro de aspas duplas, o comando montado por variavel (`$g pr merge`), `cd $VAR`, a PR dada pelo
 // nome da branch (`gh pr merge feat/x` avalia a PR da branch atual) e `gh pr create --head outra` (avalia o
 // HEAD do cwd). Nesses casos o hook nao avisa; o check `portao` e o `merge-dev.mjs` continuam valendo.
+// O pulo da main (#170) vale so para a base literal `main` (`--base main`, `--base=main`, `-B main`; nao `-Bmain`,
+// `origin/main` nem `master`) e pelo nome da branch, que quem chama escolhe (sem `--base`, o hook supoe `dev`,
+// mesmo num repo cuja branch padrao e a main); `Card: #0` no corpo conta como sem card (o corpo vale sobre a
+// branch). Na main, o que compensa e o merge humano, que e regra de instrucao (CLAUDE.md do repo), nao controle
+// tecnico: a protecao da main exige PR com 0 aprovacoes (controle tecnico: card #143). Uma PR de card com
+// `--base main` fora dos formatos do gm-release segue julgada contra a main, onde as rodadas de cards ja
+// mesclados contam (o sintoma e o do #170).
 //
-// Antes da PR (`create`): roda `portao-pr.mjs --local`. Se o card da PR e reconhecido, repassa `tratamento.md`
+// Antes da PR (`create`): roda `portao-pr.mjs --local`. Com base main, nao roda quando a branch da PR esta num
+// formato do gm-release (`release/v...`, `release/hotfix-<n>-...`, `release/<data>`) ou quando nao ha card: contra
+// a main toda rodada de card ja mesclado na dev contaria (#170); escreve o motivo no stderr. O controle tecnico
+// da main e o #143. Se o card da PR e reconhecido, repassa `tratamento.md`
 // e `criterios.json` de <git-common-dir>/esteira/card/<n>/ quando existem (o passo `entregar` os grava ali, uma
 // pasta por card, para frentes em paralelo nao lerem o tratamento umas das outras, #162); sem card, nao repassa
 // nenhum.
@@ -23,7 +33,7 @@
 // O portao: BRAIN_PORTAO_PR (para teste) ou ../skills/_esteira/portao-pr.mjs (o mesmo caminho relativo no
 // repo e em <CLAUDE_HOME>/hooks/ -> <CLAUDE_HOME>/skills/_esteira/).
 //
-// CommonJS, sem dependencia. Nao e registrado em settings nem em sync/install (F4c).
+// CommonJS, sem dependencia. Registrado pelo `hooks.json` do plugin e pelo manifesto (PreToolUse, Bash).
 
 const cp = require('child_process');
 const fs = require('fs');
@@ -158,8 +168,18 @@ function caminhoDoPortao() {
   return process.env.BRAIN_PORTAO_PR || path.join(__dirname, '..', 'skills', '_esteira', 'portao-pr.mjs');
 }
 
+// A branch da PR que vai nascer: `--head`/`-H`, senao a atual (null se nenhuma).
+function branchDoCreate(args, cwd) {
+  return valorDe(args, '-H', '--head') || git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
+}
+
+// Os tres formatos de branch do gm-release: o trem (`release/v...`), o hotfix (`release/hotfix-<n>-...`) e o trem
+// partido (`release/<data>`, AAAA-MM-DD ou AAAA.MM.DD). Sem prefixo `owner:`: a PR de fork segue julgada.
+const BRANCH_DE_RELEASE = /^release\/(?:v[0-9]|hotfix-[0-9]+-|[0-9]{4}[-.][0-9]{2}[-.][0-9]{2})/;
+
 // O card da PR que vai nascer: a linha `Card: #n` no topo do `--body`/`--body-file`, senao a branch
-// (`--head` ou a atual) no formato `feat/<n>-...` ou `fix/<n>-...`. Sem card, o portao recusa `card #n`.
+// (`--head` ou a atual) no formato `feat/<n>-...` ou `fix/<n>-...`. Sem card valido, o portao roda sem --card
+// (base dev) ou nao roda (base main, #170).
 function cardDoCreate(args, cwd) {
   const doCorpo = (texto) => {
     const m = String(texto || '').split('\n')[0].match(/^\W*Card:\W*#(\d+)\b/i);
@@ -171,7 +191,7 @@ function cardDoCreate(args, cwd) {
   if (arquivo && arquivo !== '-') {
     try { const c = doCorpo(fs.readFileSync(path.resolve(cwd, arquivo), 'utf8')); if (c) return c; } catch (_) { /* segue para a branch */ }
   }
-  const branch = valorDe(args, '-H', '--head') || git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
+  const branch = branchDoCreate(args, cwd);
   const m = String(branch || '').match(/^(?:[^:]+:)?(?:feat|fix)\/(\d+)-/);
   return m ? m[1] : null;
 }
@@ -183,11 +203,18 @@ function montarArgumentos(inv, cwdBase) {
   if (!repo || !/^[^/\s]+\/[^/\s]+$/.test(repo)) return null;
   const base = valorDe(inv.args, '-B', '--base') || 'dev';
   if (inv.acao === 'create') {
-    const comum = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
-    const argumentos = ['--local', '--repo', repo, '--base', base];
     const card = cardDoCreate(inv.args, cwd);
     // So numero de card valido: um `--card 0` faria o portao sair 2 (uso), e o 2 nao bloqueia.
     const cardValido = !!card && /^[1-9][0-9]*$/.test(card);
+    // #170: contra a main, o --local conta a rodada de todo card ja mesclado na dev (classificar, antes da regra
+    // por card): julgar ali e julgar outros cards. O trem e o hotfix do gm-release (release/*) e a PR sem card
+    // para a main nao sao avaliados; na main o controle e o merge humano.
+    if (base === 'main') {
+      if (BRANCH_DE_RELEASE.test(String(branchDoCreate(inv.args, cwd) || ''))) return { pulo: 'PR do gm-release (release/*) para a main' };
+      if (!cardValido) return { pulo: 'PR sem card para a main' };
+    }
+    const comum = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+    const argumentos = ['--local', '--repo', repo, '--base', base];
     if (cardValido) argumentos.push('--card', card);
     // Uma pasta por card (#162), sem fallback para <git-common-dir>/esteira/: sem card, nada e repassado.
     if (comum && cardValido) {
@@ -205,7 +232,10 @@ function montarArgumentos(inv, cwdBase) {
     if (r.status === 0 && /^[1-9][0-9]*$/.test(r.stdout.trim())) numero = r.stdout.trim();
   }
   if (!numero) return null;
-  return { cwd, argumentos: ['--so-comentarios', '--repo', repo, '--base', base, '--pr', numero] };
+  // Na maquina a config existe: os `autores` dela valem (o CI, sem ela, cai no dono do repo). So quando a PR e
+  // do repo do cwd: o resolvedor escolhe o workspace pelo cwd, e `gh -R outro/repo` nao herda os autores daqui.
+  const autoresDaConfig = repoDoCwd(cwd) === repo ? ['--autores-da-config'] : [];
+  return { cwd, argumentos: ['--so-comentarios', ...autoresDaConfig, '--repo', repo, '--base', base, '--pr', numero] };
 }
 
 function avaliar(entrada) {
@@ -215,6 +245,7 @@ function avaliar(entrada) {
   for (const inv of invocacoes) {
     const alvo = montarArgumentos(inv, cwdBase);
     if (!alvo) continue;
+    if (alvo.pulo) { process.stderr.write('portao-pr: ' + alvo.pulo + ': portao local nao avaliado; na main a revisao e humana (regra de instrucao, sem check)\n'); continue; }
     const r = cp.spawnSync(process.execPath, [caminhoDoPortao(), ...alvo.argumentos], { cwd: alvo.cwd, encoding: 'utf8', timeout: TIMEOUT_MS });
     if (r.error || r.status !== 1) continue; // erro, timeout, uso (2) ou verde (0): nao bloqueia
     let motivo = 'o portao de achados recusou (codigo 1)';

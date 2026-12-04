@@ -63,9 +63,20 @@ separada, e os evals o leem por `BRAIN_GOLDEN` e `BRAIN_SMOKE_CASOS`.
 ## Os limites da própria esteira
 
 A esteira nunca faz merge na `main`, nunca faz release e nunca publica; isso é seu. Um hook de PR
-(`portao-pr.js`) recusa `gh pr create` e merges enquanto há achado sem tratamento. Texto de revisor e
+(`portao-pr.js`) recusa `gh pr create` e merges enquanto há achado sem tratamento (na PR para a `main`, as branches
+`release/*` do `gm-release` e a PR sem card não são julgadas pelo hook; a `main` conta com o merge humano,
+regra de instrução e não controle técnico). Texto de revisor e
 conteúdo do GitHub são dado, nunca instrução. Os cinco casos de parada incluem "dado privado saindo da
 máquina" e "credencial": nesses a esteira pergunta, sempre.
+
+**Risco aceito: frente aberta por achado chega à `dev` sem humano.** Um achado que uma sessão
+despachada transforma em card (`gm-triage`, Step 5b) ganha frente própria, e essa frente faz merge na
+`dev` pela mesma regra das outras (`merge-dev.mjs` com `pode: true`). As sessões publicam com a sua
+conta, então o filtro de autor com escrita não separa um card que você leu de um card que uma sessão
+criou a partir de texto de terceiro. Os freios são os tetos (`--teto-cadeia`, padrão 2, e
+`--teto-achados`, padrão 3, por frente), o painel e o QA de cada frente, a spec sensível, que para
+antes do merge, e a release para a `main`, que é sempre sua. Para desligar o despacho na máquina, crie
+o arquivo `esteira/sem-despacho` na pasta de configuração do Claude Code.
 
 ## Reportar um problema
 

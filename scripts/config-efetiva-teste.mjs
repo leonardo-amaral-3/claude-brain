@@ -24,6 +24,8 @@ try {
   process.exit(2);
 }
 
+const { PADRAO_POR_ETAPA } = await import(pathToFileURL(join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "portao-config.mjs")).href);
+
 let falhas = 0;
 function afirmar(ok, msg) {
   console.log(`  ${ok ? "ok  " : "FALHA"} ${msg}`);
@@ -632,9 +634,19 @@ console.log("painel, qa e autores: padrão do preset, pack, workspace, listas e 
   // Padrão do preset
   const pad = resolver({});
   afirmar(pad.painel.gpt === false && pad.painel.versao === 1, "padrão: gpt desligado, versao 1");
-  afirmar(igual(pad.painel.por_etapa["spec-feature"], ["produto", "arquiteto", "seguranca"]), "padrão: spec-feature tem 3 papéis");
+  afirmar(igual(pad.painel.por_etapa["spec-feature"], ["produto", "arquiteto", "seguranca", "dados?", "ux?", "operacao?"]), "padrão: spec-feature tem 3 papéis e dados?, ux?, operacao? condicionais");
+  afirmar(igual(pad.painel.por_etapa["spec-correcao"], ["dev-dominio", "qa", "seguranca?", "dados?", "ux?", "operacao?"]), "padrão: spec-correcao ganha dados?, ux?, operacao?");
+  afirmar(igual(pad.painel.por_etapa.plano, ["arquiteto", "dev-dominio", "dados?", "operacao?"]), "padrão: plano ganha dados? e operacao?");
+  // Critério 2 do #176: o especialista de norma só entra pela declaração de um pack.
+  afirmar(
+    Object.values(pad.painel.por_etapa).every((l) => !l.some((p) => p.replace(/\?$/, "") === "norma-dominio")),
+    "padrão sem pack: nenhuma etapa lista norma-dominio",
+  );
+  // O portão lê só `codigo`, com `?` = sensível (P7 do #176): papel com `area` nunca pode chegar lá.
+  afirmar(igual(pad.painel.por_etapa.codigo, PADRAO_POR_ETAPA.codigo), "padrão: codigo do preset = PADRAO_POR_ETAPA.codigo do portao-config.mjs");
   afirmar(igual(pad.painel.por_etapa.qa, ["qa"]) && igual(pad.painel.distribuicao, { arquiteto: "alternar", revisor: "alternar" }), "padrão: etapa qa e distribuição");
   afirmar(pad.painel.teto_sessoes === null && igual(pad.painel.orcamento_por_frente, { sessoes: 40, usd: null }), "padrão: teto null, orçamento de 40 sessões");
+  afirmar(pad.painel.sem_progresso_min === 20 && pad.origem["painel.sem_progresso_min"] === "preset", "padrão: vigia de 20 min, origem preset");
   afirmar(igual(pad.qa, { superficie: null, evidencia: "local", console_allowlist: null }), "padrão do qa: evidência local");
   afirmar(pad.origem["painel.gpt"] === "preset" && pad.origem["qa.evidencia"] === "preset", "origem: preset");
 
@@ -656,6 +668,9 @@ console.log("painel, qa e autores: padrão do preset, pack, workspace, listas e 
   afirmar(igual(pk.autores, ["fulano", "ciclana"]) && pk.origem.autores === "pack", "pack: autores declarados, origem pack");
   afirmar(pk.origem["painel.teto_sessoes"] === "pack" && pk.origem["painel.gpt"] === "pack" && pk.origem["qa.superficie"] === "pack", "origem: pack nas chaves que ele trouxe");
   afirmar(pk.origem["painel.versao"] === "preset", "origem: preset nas que ele não trouxe");
+  const pkV = resolver({}, base({ painel: { sem_progresso_min: 7 } }));
+  afirmar(pkV.painel.sem_progresso_min === 7 && pkV.origem["painel.sem_progresso_min"] === "pack", "pack: sem_progresso_min, origem pack");
+  afirmar(resolver({ painel: { sem_progresso_min: 0 } }, base({ painel: { sem_progresso_min: 7 } })).painel.sem_progresso_min === 0, "workspace desliga o vigia com 0");
 
   // Workspace vence o pack; lista substitui; gpt e gpt_repos só aqui
   const ws = resolver(
@@ -681,6 +696,10 @@ console.log("painel, qa e autores: padrão do preset, pack, workspace, listas e 
   afirmar(tem(errosPack({ painel: { por_etapa: { plano: ["Maius"] } } }), "fora do formato de papel"), "papel fora do formato → erro");
   afirmar(tem(errosPack({ painel: { distribuicao: { revisor: "gemini" } } }), "distribuicao.revisor"), "executor desconhecido → erro");
   afirmar(tem(errosPack({ painel: { teto_sessoes: 0 } }), "teto_sessoes"), "teto_sessoes 0 → erro");
+  // 0 desliga o vigia (é o caminho do rollback na spec do card) e null é o padrão; o resto é erro.
+  afirmar(errosPack({ painel: { sem_progresso_min: 0 } }).length === 0 && errosPack({ painel: { sem_progresso_min: null } }).length === 0, "sem_progresso_min 0 ou null → aceito");
+  for (const ruim of [-1, 1.5, "20", true])
+    afirmar(tem(errosPack({ painel: { sem_progresso_min: ruim } }), "sem_progresso_min"), `sem_progresso_min ${JSON.stringify(ruim)} → erro`);
   afirmar(tem(errosPack({ painel: { orcamento_por_frente: { usd: -1 } } }), "orcamento_por_frente.usd"), "usd negativo → erro");
   afirmar(tem(errosPack({ painel: { orcamento_por_frente: { reais: 1 } } }), "orcamento_por_frente: reais"), "orcamento com chave estranha → erro");
   afirmar(tem(errosPack({ qa: { superficie: "mobile" } }), "qa.superficie"), "superfície desconhecida → erro");

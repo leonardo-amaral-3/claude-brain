@@ -11,7 +11,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const hook = join(aqui, "..", "plugins", "gm", "hooks", "portao-pr.js");
+// BRAIN_PORTAO_HOOK: a verificação pós-deploy roda o mesmo teste contra a cópia instalada (#170).
+const hook = process.env.BRAIN_PORTAO_HOOK || join(aqui, "..", "plugins", "gm", "hooks", "portao-pr.js");
 const { PROIBIDOS, comoDisallowedTools } = await import(join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "proibidos.mjs"));
 
 let falhas = 0;
@@ -123,9 +124,12 @@ try {
     afirmar(cardDe(dispara("gh pr create --head topico --fill")) === null, "create: sem card reconhecível, não inventa --card");
     afirmar(cardDe(dispara(`gh pr create --body "Card: #0"`)) === null, "create: Card: #0 não vira --card (o portão sairia 2, que não bloqueia)");
     x = dispara("gh pr merge 12");
-    afirmar(JSON.stringify(x.chamadas[0]) === JSON.stringify(["--so-comentarios", "--repo", "o/r", "--base", "dev", "--pr", "12"]), "merge: --so-comentarios com o número da PR");
+    afirmar(JSON.stringify(x.chamadas[0]) === JSON.stringify(["--so-comentarios", "--autores-da-config", "--repo", "o/r", "--base", "dev", "--pr", "12"]), "merge: --so-comentarios com o número da PR e os autores da config da máquina");
     x = dispara("gh -R outro/repo pr merge 4");
     afirmar(x.chamadas[0].includes("outro/repo"), "o --repo do comando vale sobre o origin");
+    afirmar(!x.chamadas[0].includes("--autores-da-config"), "merge com -R de outro repo: sem --autores-da-config (o workspace do cwd não vale para outro repo)");
+    x = dispara("gh -R o/r pr merge 4");
+    afirmar(x.chamadas[0].includes("--autores-da-config"), "merge com -R do próprio repo do cwd: leva --autores-da-config");
   }
 
   console.log("comandos que passam sem custo");
@@ -219,6 +223,130 @@ try {
       afirmar(k !== -1 && a[k + 1] === n, `worktree ${branch} → --card ${n}`);
       afirmar(arquivo === join(comum, "esteira", "card", n, "tratamento.md") && readFileSync(arquivo, "utf8") === `tratamento da frente ${n}\n`, `worktree ${branch} → --tratamento da própria pasta (card/${n}/), com o conteúdo da sua frente`);
     }
+  }
+
+  console.log("PR para a main do gm-release e PR sem card (#170)");
+  {
+    const real = join(aqui, "..", "plugins", "gm", "skills", "_esteira", "portao-pr.mjs");
+    const repo3 = join(raiz, "repo3");
+    mkdirSync(repo3);
+    // Um `gh` falso no PATH: o teste prova que nada aqui chama o gh de verdade (o portão real sem --pr não chama).
+    const bin = join(raiz, "bin3");
+    mkdirSync(bin);
+    const ghLog = join(raiz, "gh3.log");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${ghLog}"\nexit 99\n`, { mode: 0o755 });
+    const amb = { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+    const g3 = (...a) => { const r = spawnSync("git", a, { cwd: repo3, encoding: "utf8", env: amb }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+    const commitar3 = (arquivo, msg) => { writeFileSync(join(repo3, arquivo), `${msg}\n`); g3("add", "-A"); g3("commit", "-q", "-m", msg); return g3("rev-parse", "HEAD"); };
+    // A P1 da spec: main com origin/main; dev com o merge de feat/167-x e origin/dev; a branch do 167 apagada.
+    g3("init", "-q", "-b", "main");
+    g3("remote", "add", "origin", "https://github.com/o/r.git");
+    commitar3("a.txt", "inicio");
+    g3("update-ref", "refs/remotes/origin/main", "HEAD");
+    g3("checkout", "-q", "-b", "dev");
+    g3("checkout", "-q", "-b", "feat/167-x");
+    const head167 = commitar3("b.txt", "card 167");
+    g3("checkout", "-q", "dev");
+    g3("merge", "-q", "--no-ff", "-m", "merge 167", "feat/167-x");
+    g3("update-ref", "refs/remotes/origin/dev", "HEAD");
+    g3("branch", "-q", "-D", "feat/167-x");
+    g3("checkout", "-q", "-b", "release/v0.2.0");
+    const pareceres = join(realpathSync(repo3), ".git", "esteira", "pareceres");
+    const gravarRodada = (rodada, headRevisado, card) => {
+      mkdirSync(join(pareceres, rodada), { recursive: true });
+      for (const papel of ["revisor", "arquiteto", "seguranca", "qa", "dev-dominio"]) {
+        writeFileSync(join(pareceres, rodada, `${papel}.json`), JSON.stringify({
+          versao: 1, rodada, id_parecer: `${rodada}/${papel}`, papel, etapa: "codigo", executor: "claude", executor_pedido: "claude",
+          modelo: "m", head_revisado: headRevisado, estado: "ok", motivo: null, envio_sha256: null, divergencias: [], resumo: "r", ms: 1, card,
+          achados: [{ id: `${rodada}/${papel}-1`, severidade: "media", arquivo: "b.txt", linha: 1, titulo: "t", evidencia: "e", sugestao: "s" }],
+        }));
+      }
+    };
+    gravarRodada("codigo-d7f3a3dabbc4-20261203T100000", head167, "o/r#167");
+    // Os corpos ficam fora do git: um commit a mais na release tiraria o head do 167 do diff vazio.
+    writeFileSync(join(repo3, "corpo.md"), "## Trem v0.2.0\n\nx\n");
+
+    const amb3 = { ...amb, CLAUDE_CONFIG_DIR: join(raiz, "claude-home3") };
+    const dispara3 = (comando, { real: comReal = false, cwd = repo3 } = {}) => {
+      limpar();
+      const r = spawnSync(process.execPath, [hook], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: comando }, cwd }), encoding: "utf8",
+        env: { ...amb3, BRAIN_PORTAO_PR: comReal ? real : falso, FALSO_LOG: log, FALSO_CODIGO: "1" },
+      });
+      let saida = null;
+      try { saida = JSON.parse(r.stdout); } catch { /* sem decisão */ }
+      return { status: r.status, stdout: r.stdout, stderr: r.stderr, negou: saida?.hookSpecificOutput?.permissionDecision === "deny", motivo: saida?.hookSpecificOutput?.permissionDecisionReason ?? "", chamadas: comReal ? [] : chamadas() };
+    };
+    const semDecisao = (x) => !x.negou && x.stdout === "" && x.status === 0;
+    const pulou = (x, prefixo) => x.chamadas.length === 0 && x.stderr.startsWith(prefixo);
+
+    // 1. o fixture reproduz o bug: o portão real, chamado direto contra a main, recusa.
+    {
+      const r = spawnSync(process.execPath, [real, "--local", "--repo", "o/r", "--base", "main"], { cwd: repo3, encoding: "utf8", env: amb3 });
+      let falhas3 = [];
+      try { falhas3 = JSON.parse(r.stdout.trim().split("\n").pop()).falhas ?? []; } catch { /* fica vazio */ }
+      afirmar(r.status === 1 && String(falhas3[0] ?? "").startsWith("tratamento:"), "o fixture reproduz o bug: o portão real chamado direto (--base main, da release/v0.2.0) sai 1, primeira falha tratamento:");
+    }
+
+    // 2. trem.
+    const trem = "gh pr create --base main --head release/v0.2.0 --title \"release v0.2.0\" --body-file corpo.md";
+    afirmar(semDecisao(dispara3(trem, { real: true })), "trem (release/v0.2.0 → main), portão real: não nega, stdout vazio, hook sai 0");
+    afirmar(pulou(dispara3(trem), "portao-pr: PR do gm-release"), "trem, portão falso: zero chamadas e stderr «portao-pr: PR do gm-release»");
+    for (const head of ["-H release/v0.2.0", "--head=release/v0.2.0", "--head release/v2026.12.03", "--head release/2026-12-03", "--head release/2026.12.03"]) {
+      afirmar(pulou(dispara3(`gh pr create --base main ${head} --body-file corpo.md`), "portao-pr: PR do gm-release"), `trem com ${head}: zero chamadas e stderr do gm-release`);
+    }
+
+    // 3. hotfix: sai da main, abre sem --head, com **Card:** #9 no corpo.
+    g3("checkout", "-q", "-b", "release/hotfix-9-x", "main");
+    writeFileSync(join(repo3, "hotfix.md"), "**Card:** #9\n\nx\n");
+    const hotfix = "gh pr create --repo o/r --base main --title \"hotfix: x\" --body-file hotfix.md";
+    afirmar(semDecisao(dispara3(hotfix, { real: true })), "hotfix (release/hotfix-9-x → main), portão real: não nega, stdout vazio, hook sai 0");
+    afirmar(pulou(dispara3(hotfix), "portao-pr: PR do gm-release"), "hotfix, portão falso: zero chamadas e stderr «portao-pr: PR do gm-release»");
+    rmSync(join(repo3, "hotfix.md"), { force: true });
+
+    // 4. sem card para a main.
+    g3("checkout", "-q", "dev");
+    afirmar(semDecisao(dispara3("gh pr create --base main --head dev --fill", { real: true })), "sem card para a main (--head dev), portão real: não nega");
+    for (const base of ["--base main", "--base=main", "-B main"]) {
+      afirmar(pulou(dispara3(`gh pr create ${base} --head dev --fill`), "portao-pr: PR sem card"), `sem card para a main (${base}): zero chamadas e stderr «portao-pr: PR sem card»`);
+    }
+    afirmar(pulou(dispara3("gh pr create --base main --head feat/12-x --body \"Card: #0\""), "portao-pr: PR sem card"), "Card: #0 no corpo vale sobre a branch feat/12-x: sem card para a main, zero chamadas");
+
+    // 5. sem card para a dev (C2 b): o portão segue chamado, sem --card, e a rodada do 167 (na dev) é ignorada.
+    g3("checkout", "-q", "release/v0.2.0");
+    afirmar(semDecisao(dispara3("gh pr create --base dev --fill", { real: true })), "sem card para a dev, da release/v0.2.0, portão real: não nega (a rodada do 167 está na dev)");
+    let x = dispara3("gh pr create --base dev --fill");
+    afirmar(x.chamadas.length === 1 && !x.chamadas[0].includes("--card"), "sem card para a dev, da release/v0.2.0, portão falso: uma chamada, sem --card");
+    g3("checkout", "-q", "-b", "topico", "dev");
+    commitar3("c.txt", "topico");
+    afirmar(semDecisao(dispara3("gh pr create --base dev --fill", { real: true })), "sem card para a dev, branch topico com commit, portão real: não nega");
+    x = dispara3("gh pr create --base dev --fill");
+    afirmar(x.chamadas.length === 1 && !x.chamadas[0].includes("--card"), "sem card para a dev, branch topico, portão falso: uma chamada, sem --card");
+
+    // 6. bordas que continuam chegando ao portão.
+    g3("checkout", "-q", "release/v0.2.0");
+    for (const comando of [
+      "gh pr create --base dev --head release/v0.2.0 --body \"Card: #12\"",
+      "gh pr create --base main --head releases/x --body \"Card: #12\"",
+      "gh pr create --base main --head release/x --body \"Card: #12\"",
+      "gh pr create --base main --head release/2026-12 --body \"Card: #12\"",
+      "gh pr create --base main --head outro:release/v0.2.0 --body \"Card: #12\"",
+      "gh pr create --base main --head feat/12-release/x",
+      "gh pr create --base main --head feat/12-x",
+      "gh pr create --head feat/171-y",
+    ]) {
+      const y = dispara3(comando);
+      afirmar(y.chamadas.length === 1 && y.stderr === "", `continua julgado (uma chamada, stderr vazio): ${comando}`);
+    }
+
+    // 7. o caso de card continua barrado.
+    g3("checkout", "-q", "-b", "feat/171-y", "dev");
+    const head171 = commitar3("d.txt", "card 171");
+    gravarRodada("codigo-0a1b2c3d4e5f-20261203T110000", head171, "o/r#171");
+    x = dispara3("gh pr create --base dev --fill", { real: true });
+    afirmar(x.negou && x.motivo.startsWith("portao de achados (antes da PR): tratamento:"), "card 171 (feat/171-y → dev) com achado sem tratamento, portão real: nega, motivo começa por tratamento:");
+
+    afirmar(!existsSync(ghLog), "nenhuma chamada ao gh nesta seção");
   }
 
   console.log("lista de proibidos dos despachos");

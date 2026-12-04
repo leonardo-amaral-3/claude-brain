@@ -73,15 +73,16 @@ const PRESETS = congelar({
         gpt: false,
         distribuicao: { arquiteto: "alternar", revisor: "alternar" },
         por_etapa: {
-          "spec-feature": ["produto", "arquiteto", "seguranca"],
-          "spec-correcao": ["dev-dominio", "qa", "seguranca?"],
-          plano: ["arquiteto", "dev-dominio"],
+          "spec-feature": ["produto", "arquiteto", "seguranca", "dados?", "ux?", "operacao?"],
+          "spec-correcao": ["dev-dominio", "qa", "seguranca?", "dados?", "ux?", "operacao?"],
+          plano: ["arquiteto", "dev-dominio", "dados?", "operacao?"],
           codigo: ["revisor", "arquiteto", "seguranca?"],
           "sob-demanda": ["arquiteto", "seguranca"],
           qa: ["qa"],
         },
         teto_sessoes: null,
         orcamento_por_frente: { sessoes: 40, usd: null },
+        sem_progresso_min: 20,
       },
       qa: { superficie: null, evidencia: "local", console_allowlist: null },
       autores: null,
@@ -192,7 +193,7 @@ const CHAVES_POLITICA = [
   "qa",
   "autores",
 ];
-const CHAVES_PAINEL = ["versao", "gpt", "gpt_repos", "distribuicao", "por_etapa", "teto_sessoes", "orcamento_por_frente"];
+const CHAVES_PAINEL = ["versao", "gpt", "gpt_repos", "distribuicao", "por_etapa", "teto_sessoes", "orcamento_por_frente", "sem_progresso_min"];
 // O opt-in do GPT só nasce na máquina: pack com `gpt: true` ou com isto é inválido.
 const CHAVES_PAINEL_SO_WORKSPACE = ["gpt_repos"];
 const ETAPAS_PAINEL = ["spec-feature", "spec-correcao", "plano", "codigo", "sob-demanda", "qa"];
@@ -245,6 +246,9 @@ function errosDePainel(v, onde, { peloPack }) {
   }
   if (v.teto_sessoes !== undefined && v.teto_sessoes !== null && !inteiroPositivo(v.teto_sessoes))
     erros.push(`${onde}.teto_sessoes deve ser inteiro positivo ou null`);
+  // Minutos sem saída nova e sem CPU até o condutor matar a sessão; 0 desliga o vigia, null é o padrão (20).
+  if (v.sem_progresso_min !== undefined && v.sem_progresso_min !== null && v.sem_progresso_min !== 0 && !inteiroPositivo(v.sem_progresso_min))
+    erros.push(`${onde}.sem_progresso_min deve ser inteiro positivo, 0 (vigia desligado) ou null`);
   if (v.orcamento_por_frente !== undefined) {
     const o = v.orcamento_por_frente;
     if (!ehObjeto(o)) erros.push(`${onde}.orcamento_por_frente deve ser um objeto {sessoes, usd}`);

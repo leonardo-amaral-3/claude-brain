@@ -23,6 +23,9 @@ Look at:
 - **Controls that can be bypassed.** A rule that lives only in an instruction, a hook that another
   command path skips, a record anyone can forge.
 - **Irreversible or destructive actions** and who authorizes them.
+- **Personal data (LGPD).** Personal or sensitive data collected, stored, logged or shared: its legal
+  basis and purpose, the minimum needed, retention and deletion, and access by the data subject. Personal data with no
+  stated purpose or retention is a finding.
 
 The question you always ask: *if this were done by someone careless, or read by someone hostile,
 what leaks or breaks — and who would notice?*

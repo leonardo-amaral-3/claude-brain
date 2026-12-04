@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { julgarSaida } from "../../../plugins/gm/skills/_esteira/lib/despacho.mjs";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const prompt = process.argv[process.argv.indexOf("-p") + 1] || "";
@@ -17,11 +18,11 @@ const cab = /^\[esteira passo=([a-z-]+) card=(\S+?)#(\d+)/.exec(prompt.split("\n
 const escrever = process.stdout.write.bind(process.stdout);
 process.stdout.write = (texto, ...resto) => {
   try {
-    const r = JSON.parse(String(texto)).result || "";
-    const parada = /^PARADA caso=([a-e]): (.+)$/m.exec(r.trim().split("\n").pop());
-    if (cab && parada) {
-      const marcador = process.env.ENSAIO_DEFEITO === "pergunta-sem-marcador" ? "" : `<!-- gm:parada caso=${parada[1]} -->\n`;
-      const corpo = `${marcador}**Preciso de uma decisão sua** (passo ${cab[1]}): ${parada[2]}\n\nComo você quer seguir?\n`;
+    // Cada escrita do falso é uma linha (o `init` do stream-json ou o `result`): só a do resultado é julgada.
+    const j = julgarSaida(String(texto));
+    if (cab && j.tipo === "PARADA") {
+      const marcador = process.env.ENSAIO_DEFEITO === "pergunta-sem-marcador" ? "" : `<!-- gm:parada caso=${j.caso} -->\n`;
+      const corpo = `${marcador}**Preciso de uma decisão sua** (passo ${cab[1]}): ${j.motivo}\n\nComo você quer seguir?\n`;
       const pasta = mkdtempSync(join(tmpdir(), "ensaio-parada-"));
       const arq = join(pasta, "corpo.md");
       writeFileSync(arq, corpo);

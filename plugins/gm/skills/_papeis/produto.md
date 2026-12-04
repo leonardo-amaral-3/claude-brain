@@ -19,6 +19,8 @@ Look at:
 - **What was asked and left out, or read wrong.** Compare with the request, word by word.
 - **Bureaucracy.** Every gate, field and approval must earn its place; ceremony that exists only
   because a human used to drive each step is a finding.
+- **Support.** Who answers when this goes wrong: what the user sees, what support can check without a
+  developer, and the message or how-to that has to exist on the day it ships.
 
 The question you always ask: *if this ships exactly as written, does the person who asked stop
 having the problem — and would they notice?*

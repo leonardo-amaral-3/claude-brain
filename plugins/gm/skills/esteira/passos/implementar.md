@@ -8,8 +8,12 @@ blocks below, `<Base directory for this skill>` means `<skills>/esteira` (absolu
 
 The argument names the task file (relative to the repo root), either alone or as `<pasta> --task <task file>`;
 `<pasta>` without `--task` leaves the choice to step 3 of `## Entrada`. The dispatcher may add `--card <n>` and
-`--branch <b>`. No human is in the session: the dispatch hands the front over, so `## Modo despachado` decides the
+`--branch <b>`, and after a wave it may open the **amendment mode**, `<pasta> --emenda <arquivo>[,<arquivo>…]
+[--juntadas <ids>]` (`## Entrada`, item 6). No human is in the session: the dispatch hands the front over, so `## Modo despachado` decides the
 commit and the artifacts of the card, and stops only at the cases of R9 (`gm:parada`).
+
+An argument `<pasta> --card <n> --criterio <k>` is the **criterion correction** mode (`## Correção de critério`
+below): no task file, one acceptance criterion that the QA left `reprovado` or `inconclusivo`.
 
 ## Entrada
 
@@ -20,13 +24,23 @@ commit and the artifacts of the card, and stops only at the cases of R9 (`gm:par
    `## Execution`, else `PARADA caso=c: base <b> sem Motivo da base: na spec`) and say the path once.
 2. **Spec and task.** Read `spec.md` (`## Execution`, `## Requisitos & critérios de aceite`, `## Plano de testes`) and
    the task file **from inside the worktree**: its copy is the authoritative one, the main checkout's is stale.
-3. **Which task.** The argument's. No argument → the lowest-numbered task whose first line is `❌ Status: Not Started`
+3. **Which task.** The argument's (none in the criterion correction mode: skip steps 3 and 4). No argument → the lowest-numbered task whose first line is `❌ Status: Not Started`
    (sub-tasks `3a`, `3b` sort before `4`); a lower-numbered task not `✅` → `PARADA caso=c: a task <id> vem antes e não está ✅`.
    No `❌` left → *Fim da fila* below.
 4. **Dependencies.** Each id in `Depende de:` must have a task file whose first line is `✅` (the dispatcher already
    joined them into the branch). Pending → `PARADA caso=c: dependência <id> não está ✅`.
 5. **Board.** Card not yet in 🔨 Implementação or beyond → move it (ids from the workspace `CLAUDE.md` `## Board`;
    card off the board → `gh project item-add` first). Missing `project` scope → say so in the card summary, don't block.
+6. **Amendment mode** (`--emenda <arquivo>[,<arquivo>…] [--juntadas <ids>]`). Only the sequential session the conductor
+   opens after a wave in which task sessions proposed amendments; it runs no task, so items 3 and 4 do not apply. Read
+   every proposal file (they live in `<git-common-dir>/esteira/emendas/`, written by item 4 of `## Relator e ata` ›
+   *Amend as a team*). Each task in `--juntadas` was joined into the branch by the same wave, under the decision the
+   amendment changes: read its diff against the proposals and, when the amendment affects it, include in the amendment
+   the adjustment task it needs. Then run *Amend as a team* items 1–3 with **all** the proposals as one amendment, in
+   **one** round (one panel, one Relator); `--tema "Emenda <AAAA-MM-DD>-<k> · <título>"`. Exit `0` → commit on the card's
+   branch what changed inside the repo (`spec.md` and `tasks/` when the planning lives in it), trailer `Card: #<n>`,
+   push it, and close `PROXIMO: passo:implementar <pasta> --card <n>` — the new or adjusted task enters the next wave.
+   Exit `3`, a second `4`, or a Relator that fails twice → the `PARADA` that *Amend as a team* names.
 
 ## Política do workspace
 
@@ -62,9 +76,17 @@ The task file is your prompt: implement only its `## Scope`, following the spec 
 changed**: the decision (desvio), the slicing (fatiamento), or nothing in this task at all (achado).
 
 **Deviation protocol — the spec's decision was wrong.** Reality in the code contradicts it (wrong assumption, missing
-case, a better path that changes a decision). Stop implementing that part. The dispatched session does not decide the
-spec: `PARADA caso=b: desvio da spec — <o que a spec decidiu · o que o código mostrou · a emenda proposta>`. Never
-deviate silently: the spec must never become historical fiction.
+case, a better path that changes a decision). Stop implementing that part and undo your own draft of it (*Amend as a
+team*, item 4, last sentence). The session does not decide the spec alone, and it does not stop either: it amends as a
+team (`## Relator e ata` › *Amend as a team*) and, with exit `0`, carries on the task under the amended spec.
+`PARADA caso=b` only on the Relator's exit `3` or a second refused amendment. Never deviate silently: the spec must
+never become historical fiction.
+
+**An amendment rewrites the body.** Whoever writes an approved amendment (never the dispatched session on its own)
+rewrites in the body of `spec.md` every section it changes, and records, in a `## Emendas` section at the end, the
+date, what changed and which sections were rewritten. Never only append a note that contradicts the body: the panel
+is told that an amendment prevails over the body, but a reader of the body must not find the old decision there. The
+`gm:spec` comment on the card gets the same text.
 
 **Slicing protocol — the spec is right, the task is too big.** The scope holds 2+ independent parts, each with its own
 test; or the diff is growing into something nobody can review as one unit. Stop **before** writing more code. The spec
@@ -75,8 +97,11 @@ card's `<!-- gm:tasks -->` comment, and close with `PROXIMO: passo:implementar <
 a split that pushes the card past **6–8 tasks total** means it is an epic in disguise → `PARADA caso=b: card grande
 demais para tasks — fatiar em cards`.
 
-**Task mode** (the argument carries `--task`): a deviation, a slicing or an amendment write `spec.md` or new task files
-outside `Toca:`, so they are a stop: `PARADA caso=b: desvio em modo task, o condutor não fatia nem emenda`.
+**Task mode** (the argument carries `--task`): the session never writes `spec.md` nor task files outside `Toca:`.
+A deviation follows item 4 of *Amend as a team*: the proposal goes to `<git-common-dir>/esteira/emendas/`, the task stays
+`❌`, the session undoes only what it wrote, and closes `PROXIMO: passo:implementar <pasta> --card <n> --emenda <arquivo>`;
+the conductor opens the amendment session after the wave. A slicing in task mode is still a stop:
+`PARADA caso=b: fatiamento em modo task, o condutor não fatia`.
 
 **Findings protocol — it is real, and it is not this task.** A pre-existing bug, adjacent debt, a second front the spec
 never saw. Do not fix it, not even "já que estou aqui". Sort it:
@@ -89,11 +114,33 @@ never saw. Do not fix it, not even "já que estou aqui". Sort it:
   open it through the `gm-triage` entry; it enters 📥 Triagem like any other demand. Link it under `## Fora do escopo` of
   the current card body (or as a comment if the section does not exist), then carry on with the task.
 
+## Correção de critério
+
+Argument `<pasta> --card <n> --criterio <k>`, dispatched by the conductor when `entregar` closed with it (a criterion
+`reprovado` or `inconclusivo` in the QA record). It works in the **unit's worktree** (the card's branch), never in a
+task worktree.
+
+1. Read the QA record of the head, `<git-common-dir>/esteira/qa/<n>/<head>.json`, and criterion `k` in it: its state,
+   the command that checks it and what the evidence showed. Read criterion `k` in the spec too. No record for the
+   head, or no criterion `k` in it → `PARADA caso=c: sem registro de QA do critério <k> no head <sha12>`.
+2. Fix it on the card's branch, inside the spec. A fix that needs a decision the spec does not have is the deviation
+   protocol above; a finding that is not this criterion is the findings protocol.
+3. Run the suite the diff touches (the test gate of the workspace `CLAUDE.md`), then `## Commit e push` (no task file
+   to flip, no checkbox to tick; the commit says which criterion it fixes and keeps the `Card: #<n>` trailer).
+4. Close with `PROXIMO: passo:qa <repo>#<n> --fase <fase>`: the conductor runs the QA, the panel and `entregar` again
+   on the new head.
+
+Nothing to fix in the card's code (the criterion fails because of another card's test, the machine, the network) →
+`PARADA caso=c: critério <k> inconclusivo por causa alheia — <evidência>`. It is a real stop: the QA does not run
+green, and dispensing a criterion without a human is not this step's.
+
 ## Fim da fila
 
 Every task `✅` and no spec decision fell → the work is done: close with `PROXIMO: passo:entregar <pasta> --card <n>`. A decision
-fell after the last task → it is a deviation: `PARADA caso=b: decisão caiu depois da última task — <qual · evidência ·
-nota proposta>`. The dispatched session never writes the amendment by itself.
+fell after the last task → it is a deviation: amend as a team (`## Relator e ata` › *Amend as a team*, with the task the
+amendment calls for) and close `PROXIMO: passo:implementar <pasta> --card <n>`, so the new task gets its own session.
+The session never writes the amendment without the panel and the Relator; `PARADA caso=b` only on exit `3` or a second
+refused amendment.
 
 ## Conferir o Toca: antes do commit
 
@@ -117,18 +164,97 @@ never commit red. With no human in the session the commit and the push are decid
 
 The last line of the final answer is the protocol line of `## Convenções de saída` below, exactly one of:
 
-- `PROXIMO: passo:implementar <próxima task>` — tasks remain (one task per session; the next one gets its own);
+- `PROXIMO: passo:implementar <próxima task>` — tasks remain (one task per session; the next one gets its own), or an
+  amendment created one (`## Fim da fila`, amendment mode);
 - `PROXIMO: passo:entregar <pasta> --card <n>` — every task is `✅`: the next step opens the PR;
+- `PROXIMO: passo:qa <repo>#<n> --fase <fase>` — the criterion correction mode committed its fix;
 - `PARADA caso=<a-e>: <motivo em uma frase>` — with the `<!-- gm:parada caso=<a-e> -->` marker in the card comment;
 - `FIM: <resumo>` — only when there is nothing left to deliver, and never in task mode.
 
 In **task mode** (`--task`) the task is one piece of a wave, never the whole delivery: close with a `PROXIMO` —
 `PROXIMO: passo:implementar <pasta> --card <n>` while tasks remain, `PROXIMO: passo:entregar <pasta> --card <n>` when every task
-is `✅` (`## Fim da fila`). Either way the dispatcher joins the task and decides what comes next. The dispatcher accepts
+is `✅` (`## Fim da fila`), and `PROXIMO: passo:implementar <pasta> --card <n> --emenda <arquivo>` when the task found a
+deviation (the task stays `❌`). Either way the dispatcher joins the task and decides what comes next. The dispatcher accepts
 `FIM` only when the task is `✅` in the last commit, and stops the front with `caso=c` otherwise.
 
 Before it, one short summary in the card (prefix the dispatch gives): the verification result first, then a risk-ranked
 reading order — what deserves a careful look and why, not a changelog.
+
+## Relator e ata
+
+Every step that runs `painel.mjs` closes the round with the Relator, records the front's decisions in
+the card's `gm:ata`, and amends the spec as a team instead of stopping. The Relator is an independent
+session (`claude -p`, read only, fresh context), never the session that wrote the artifact.
+
+### Close every round
+
+Right after each `painel.mjs` that exits `0`: write the argument file (below) and run
+`node "<skills>/_esteira/relator.mjs" --rodada <rodada> --card <owner>/<repo>#<n> --argumento <arquivo> --tema "<tema>"`
+(or `--sem-argumento` in place of `--argumento <arquivo>`), with a Bash timeout of 600 s. By exit code:
+
+- `0` → apply each decision of the relato. `aplicar` changes the artifact (in the `codigo` panel, the
+  finding is `corrigido`); `nao-aplicar` does not (in `codigo`, it is `refutado` with the evidence of
+  the `porque`, and the `concorda:` comes from the panel's divergence). A relato with `atalho: true`:
+  treat each finding as before, with evidence — the shortcut never orders a false positive fixed.
+  Then `node "<skills>/_esteira/lib/ata.mjs" --card <owner>/<repo>#<n> --relato <relato>`, where
+  `<relato>` is the file `relator.mjs` wrote, `<git-common-dir>/esteira/relatos/<rodada>.json`.
+- `3` → record the ata (`ata.mjs --relato`, which marks the item `aguarda-humano`) and close
+  `PARADA caso=b: <decisão> contradiz o pedido — <o trecho na forma que o relato permite publicar>`,
+  with `<!-- gm:parada caso=b -->` on the card question, context before jargon, and both exits.
+- `1` → run it once more; `1` again → `PARADA caso=c: relator falhou — <motivo>`.
+- `2` → fix the usage; an environment failure → `PARADA caso=c`.
+
+Never apply a decision before the relato exists; never rewrite the relato. The step's final report
+lists, one line each, every decision with `fechamento: relator` and an overruled vote
+(`D<k> · <tema> — vencido: <papel>`) and every `escolha_de_produto`
+(`D<k> · escolha de produto: <decisão>`), so the human sees them without opening the ata.
+
+### The argument file
+
+`relator.mjs` assembles the request by itself from the card and its parent; the session hands over
+only what it alone has: the human's text in the dispatch argument (what follows "O que o … quer" or
+its equivalent), verbatim, written to `<git-common-dir>/esteira/pedidos/<n>-<AAAAMMDDTHHMMSS>.txt` with
+mode `0600` — never inside the working tree: `relator.mjs` refuses it. No human text in the argument
+→ `--sem-argumento`. Nothing else: spec, plan and findings are not the request.
+
+### Record in the ata
+
+When the session decides by itself one of the front's decision rows (route, depth, slicing), write
+the item (`fechamento: sessao`, `regra: "<skill> · <linha da tabela>"`, `votos: []`) and run
+`node "<skills>/_esteira/lib/ata.mjs" --card <owner>/<repo>#<n> --item <arquivo>`. Exit `1` does not stop the front: say in the
+final report that the ata is pending; the journal publishes it on the next call. The ata does not
+replace `lembrar`: both are done.
+
+### Amend as a team
+
+When the step finds that a decision of the spec is wrong (a deviation, a decision that fell, a
+premise that failed):
+
+1. Write the proposal in `spec.md`: section `## Emendas` (created before `## Pareceres do painel` when
+   missing), subsection `### Emenda <AAAA-MM-DD>-<k> · <título>` with *what the spec decided*, *what
+   the code or the measurement showed* (`arquivo:linha` or the command output), *the change* and *the
+   affected sections*; edit the affected sections in place.
+2. Do not update the `gm:spec` comment before the relato: `relator.mjs` reads the spec as it was from
+   it. Classify again (`sensivel.mjs`, as step 8 of `especificar`: never back to not sensitive) and
+   run the spec panel (`spec-feature` or `spec-correcao`, the spec's own type) on `spec.md`; close the
+   round with the Relator, `--tema "Emenda <AAAA-MM-DD>-<k> · <título>"`. An amendment that changes
+   `### Critérios de aceite` always exits `3`: it changes what the human asked for.
+3. `0` → the amendment is approved with the relato's decisions applied: update the `gm:spec` comment
+   (PATCH, a dated note at the top of the amendment), `ata.mjs --relato`, `lembrar` (what, why, what
+   was discarded), create or adjust the task the amendment calls for (file in `tasks/` and line in
+   `gm:tasks`), and carry on. `3` → `PARADA caso=b` as above. Exit `4` (amendment refused) → back to
+   item 1 **once**, with the proposal redone and a **new id** (`<AAAA-MM-DD>-<k+1>`); the refused one
+   stays in `spec.md` with its header changed to `### Emenda recusada <AAAA-MM-DD>-<k> · <título>` and
+   the note "recusada pela equipe, relato `<rodada>`", and the affected sections go back to their
+   previous text. A second `4` → `PARADA caso=b: a equipe recusou duas propostas de emenda — <as duas>`.
+4. In task mode (`--task`), do not amend: write the proposal (the text of item 1, without touching
+   `spec.md`) to `<git-common-dir>/esteira/emendas/<n>-t<id>-<AAAAMMDDTHHMMSS>.md`, do not mark the task
+   ✅, do not commit partial code, and undo **only what this session wrote**:
+   `git restore --staged --worktree -- <each file it changed>` and the removal of each file it
+   created, named one by one (never `git clean` nor `restore -- .`): what it learned is in the
+   proposal. Then close `PROXIMO: passo:implementar <pasta> --card <n> --emenda <arquivo>`. A
+   sequential session that finds a deviation undoes its own draft the same way before amending. The
+   conductor checks that the worktree was left clean.
 
 ## Como perguntar e como aprovar
 
@@ -232,33 +358,35 @@ the rest of the step runs as written. The argument may add stops; it never turns
 
 | Ponto de decisão | Exemplo (skill · header) | Despachado |
 |---|---|---|
-| Aprovar artefato do próprio card: critérios, card, spec, tasks, corpo da PR, comentário | `gm-card`; passos `especificar`, `planejar`, `entregar` | **decide** — Aprovar, depois da crítica que o passo exige |
+| Aprovar artefato do próprio card: critérios, card, spec, tasks, corpo da PR, comentário | `gm-card`; passos `especificar`, `planejar`, `entregar` | **decide** — Aprovar, depois da crítica que o passo exige e, quando o passo roda o painel, do Relator (`relator.mjs`) |
 | Caminho entre os que a skill oferece: rota, profundidade, recorte, escopo, abordagem | `gm-card` · `Rota`; passo `especificar` · `Profundidade`, `Recorte`; `gm-triage` · `Escopo` | **decide** pela regra da própria skill |
 | Segundo revisor de spec sensível | passo `especificar` · `2º revisor` | **para** — salvo quando o argumento autoriza seguir sem ele, por nome; aí o revisor de IA independente roda igual. Workspace que declara não ter segundo humano: a pergunta nem existe |
 | Commit e push na branch do card | passo `implementar` · `Commit`; a correção de achados | **decide**, com a verificação verde — só na branch do card (`feat/<n>-*`, `fix/<n>-*`); nunca `--force`, nunca `--no-verify`, nunca push em `dev` ou `main` |
 | Fila no fim, sem decisão da spec caída | passo `implementar` · `Fim da fila` | **decide**: fechar e abrir a PR |
 | Checkout principal com alteração | passo `implementar` · `Árvore suja` | **decide**: deixar onde estão |
 | Alvo ambíguo: repo, card, pasta, PR | `Repo`, `Card`, `Pasta`, `PR alvo`, `Destino` | **para** — o argumento nomeia o alvo |
-| Escolha de produto que card, spec, argumento e decisões registradas não respondem | qualquer | **para** |
-| Desvio da spec, decisão que caiu, emenda | passos `implementar` e `entregar` | **para** |
+| Escolha de produto que card, spec, argumento e decisões registradas não respondem | passo `especificar` · `Escolha` | **decide** pela equipe: a sessão propõe, o painel e o Relator decidem, e a decisão vai para a ata (`ata.mjs`) |
+| Desvio da spec, decisão que caiu, emenda | passos `planejar`, `implementar` e `entregar` | **decide** pela equipe: proposta de emenda, painel da spec e Relator; aprovada, entra no `spec.md` e no `gm:spec` com nota datada, vai para a ata e a frente segue (`## Relator e ata`) |
+| Decisão da equipe que contradiz o pedido do humano, ou emenda que a equipe recusa duas vezes | `relator.mjs` sai `3`; `## Relator e ata` · `Emenda` | **para** — `caso=b`, com o trecho do pedido (ou as duas propostas recusadas) e as saídas |
 | Teste vermelho, ambiente quebrado, `CLAUDE.md` que não declara o que a skill exige | qualquer | **para**, com a saída que prova |
-| Merge na dev da PR do próprio card | passo `entregar` · `Merge dev` | **decide** quando o `merge-dev.mjs` devolve `pode: true` (G4 de autor com escrita no repo, QA e painel verdes); spec sensível ou condição falhando: **para** com `caso=c`, dizendo qual |
+| Merge na dev da PR do próprio card | passo `entregar` · `Merge dev` | **decide** quando o `merge-dev.mjs` devolve `pode: true` (G4 de autor com escrita no repo, QA e painel verdes) — inclusive com spec sensível **só pelo fail-closed** (o autor disse "não" nas quatro categorias; o classificador não rodou ou não teve certeza) num repo cujo `CLAUDE.md` em `origin/<base>` declara `Segundo humano: não`: o `merge-dev` dispensa a condição `sensivel` quando o `seguranca` não deixou `alta` no painel da spec nem em rodada nenhuma do código, e diz isso em `notas`, que vão ao comentário do merge e ao registro da decisão; spec sensível sem essa dispensa ou condição falhando: **para** com `caso=c`, dizendo qual |
 | Base da PR em branch de outro card | passos `implementar` e `entregar` | **decide**: base `dev`; outra só com `Motivo da base:` na spec |
-| Remover worktree e branch de task que a frente criou, depois de juntá-la | o condutor | **decide**: `git worktree remove` sem `--force`, `git branch -d` |
+| Remover worktree e branch de task que a frente criou, depois de juntá-la | o condutor | **decide**: `git worktree remove` sem `--force`, `git branch -d`; e os arquivos da unidade em `esteira/pedidos/` e `esteira/emendas/`, quando ela conclui |
 | Merge na `main`, tag, release, deploy, produção, instalação viva, apagar | `gm-release` inteira (e o hotfix, que é o modo S1 dela); qualquer | **para**, sempre |
 | Esperar CI, agendar retorno, rodar em segundo plano | qualquer | **não faz** — o condutor é um processo à parte, e é ele quem espera o CI e as sessões |
 | Perguntar o que o card, a spec, o argumento ou o cofre já respondem | qualquer | **não pergunta** — lê |
 | Devolver comando `/gm-*` para alguém digitar | qualquer | **não faz** — o próximo passo vai na linha `PROXIMO: passo:<id>` |
 | Propor algo que cria infraestrutura, move dado para fora da máquina ou do ambiente, mexe em acesso ou credencial, tem custo recorrente ou é difícil de desfazer | qualquer, e a conversa | **painel antes**: lança `arquiteto` e `seguranca` (os mandatos de `_papeis/`, ao lado de `_comum/`) como subagentes em paralelo, contexto novo, só leitura, e mostra a proposta já com os dois pareceres e o que mudou por causa deles |
 
-**The human is stopped only for:** (a) release to `main` and hotfix; (b) a product choice with no
-consensus — a `alta` finding of `produto` or `seguranca` that another role contests and a second
-round does not close; (c) a Validação em Dev item only a human can do, or QA that cannot run; (d) the
+**The human is stopped only for:** (a) release to `main` and hotfix; (b) a team decision that
+contradicts what the human asked — the Relator flags it quoting the request, or the script sees an
+amendment change the acceptance criteria (`relator.mjs` exit `3`) —, an amendment the team refuses
+twice, or a target the argument does not name; (c) a Validação em Dev item only a human can do, or QA that cannot run; (d) the
 front's budget exceeded; (e) an irreversible action or one that leaves our control — deletion,
 credential, cloud cost, private data leaving the machine, a permission or account setting change.
 Every such question carries `<!-- gm:parada caso=<a-e> -->`; a question without it is a defect. The
 rows marked **para** in the table above keep stopping, mapped to these cases: ambiguous target,
-product choice not answered, spec deviation or amendment → `caso=b`; red test, broken environment,
+a team decision that contradicts the request, an amendment refused twice → `caso=b`; red test, broken environment,
 second reviewer, merge on `dev` refused by `merge-dev.mjs` → `caso=c`; release, hotfix, anything that
 changes `main` or the live installation → `caso=a`.
 
@@ -270,7 +398,9 @@ card of an author with write access.
 
 **Every decide is recorded on the spot:** the decision tool of the workspace
 (`mcp__brain__lembrar` where the `brain` MCP runs) with what, why and what was discarded, and one
-comment on the card per stage, with the prefix the argument gives.
+comment on the card per stage, with the prefix the argument gives; and, when it is a decision of the
+front — a Relator decision, an amendment, a path the skill offers (route, depth, slicing) — as an
+item of the card's `gm:ata` through `ata.mjs` (`## Relator e ata`, where the step has it).
 
 **What the argument still carries — only what belongs to the card:** card and repo; where to work
 (worktree, branch, PR base when stacked); the recorded decisions that bind it; stops beyond this

@@ -51,6 +51,14 @@ afirmar(errosDoParecer("texto").length > 0 && errosDoParecer(null).length > 0, "
   afirmar(errosDoParecer(parecer(R1, "revisor", { head_revisado: null })).some((m) => /ok de codigo sem head_revisado/.test(m)), "parecer ok de codigo sem head_revisado é recusado");
   afirmar(errosDoParecer(parecer(R1, "revisor", { head_revisado: null, estado: "falhou" })).length === 0, "parecer que falhou pode vir sem head");
   afirmar(errosDoParecer({ ...parecer("spec-feature-111111111111-20261202T090000", "produto", { head_revisado: null, etapa: "spec-feature" }), achados: [] }).length === 0, "parecer ok de spec (range null) continua válido sem head");
+  // #177: a rodada delta leva o sha resolvido da base do range.
+  const RD = "codigo-delta-111111111111-20261204T090000";
+  const delta = (range) => parecer(RD, "revisor", { etapa: "codigo-delta", range });
+  afirmar(errosDoParecer(delta({ base: "abc", head: "HEAD", base_sha: ANTIGO })).length === 0, "codigo-delta com range.base_sha é válido");
+  afirmar(errosDoParecer(delta({ base: "abc", head: "HEAD" })).some((m) => /codigo-delta sem range.base_sha/.test(m)), "codigo-delta sem range.base_sha é recusado");
+  afirmar(errosDoParecer(delta(null)).some((m) => /base_sha/.test(m)) && errosDoParecer(delta({ base_sha: "--x" })).some((m) => /base_sha/.test(m)), "codigo-delta sem range, ou com base_sha que não é sha, é recusado");
+  afirmar(errosDoParecer(parecer(RD, "revisor", { etapa: "codigo-delta", range: { base_sha: ANTIGO }, head_revisado: null })).some((m) => /ok de codigo-delta sem head_revisado/.test(m)), "parecer ok de codigo-delta sem head_revisado é recusado");
+  afirmar(errosDoParecer(parecer(R1, "revisor")).length === 0, "parecer codigo (inteira) segue sem exigir base_sha");
 }
 
 console.log("origens");
@@ -93,19 +101,53 @@ console.log("escolha da rodada");
   afirmar(dup.ok && dup.achados.length === 2, "o mesmo parecer nas duas origens conta uma vez");
   const extra = escolher([...completa(R1), parecer(R1, "seguranca")]);
   afirmar(extra.ok && extra.achados.length === 3, "parecer ok de papel a mais não tem o achado ignorado");
+  afirmar(ok.cadeia.map((e) => e.rodada).join() === R1, "rodada inteira: a cadeia é só ela");
+  // #177: `codigo` conta também as rodadas `codigo-delta`; o código antigo, que filtrava só `codigo`, as ignorava.
+  const RD = "codigo-delta-333333333333-20261202T110000";
+  const deltas = completa(RD).map((p) => ({ ...p, etapa: "codigo-delta", range: { base_sha: ANTIGO } }));
+  const comDelta = escolher([...completa(R1).map((p) => ({ ...p, head_revisado: ANTIGO })), ...deltas], { diffVazio: () => false, base: "origin/dev" });
+  afirmar(comDelta.ok && comDelta.rodada === RD && comDelta.cadeia.map((e) => e.rodada).join() === `${RD},${R1}`, "etapa codigo escolhe a delta mais nova e fecha a cadeia até a inteira");
+  afirmar(!escolher(deltas, { etapa: "codigo-delta", base: "origin/dev" }).ok, "delta sozinha, pedida pela própria etapa, também exige cadeia");
 }
 
 console.log("config do portão");
 {
   const semCli = lerConfig({ cwd: "/x", existe: () => false });
-  afirmar(semCli.origem === "padrao-do-contrato" && /ainda não existe/.test(semCli.nota), "sem a CLI da F1, cai no padrão e diz isso na saída");
-  const quebrada = lerConfig({ cwd: "/x", existe: () => true, executar: () => ({ status: 3, stdout: "", stderr: "" }) });
-  afirmar(quebrada.origem === "padrao-do-contrato", "CLI que sai com erro cai no padrão");
+  afirmar(semCli.origem === "padrao-do-contrato" && /não existe/.test(semCli.nota), "sem o resolvedor da config, cai no padrão e diz isso na saída");
+  const quebrada = lerConfig({ cwd: "/x", existe: () => true, executar: () => ({ status: 1, stdout: "", stderr: "erro: sem preset não há painel\n" }) });
+  afirmar(quebrada.origem === "padrao-do-contrato" && /sem preset/.test(quebrada.nota), "resolvedor que sai com erro cai no padrão, com o motivo dele na nota");
   const lixo = lerConfig({ cwd: "/x", existe: () => true, executar: () => ({ status: 0, stdout: "oi", stderr: "" }) });
-  afirmar(lixo.origem === "padrao-do-contrato", "CLI que não responde JSON cai no padrão");
-  const viva = lerConfig({ cwd: "/x", existe: () => true, executar: () => ({ status: 0, stdout: JSON.stringify({ painel: { por_etapa: { codigo: ["revisor"] } }, autores: ["u"] }), stderr: "" }) });
-  afirmar(viva.origem === "painel" && papeisDaEtapa({ config: viva.config, sensivel: false }).papeis[0] === "revisor", "CLI que responde: a config dela vale");
+  afirmar(lixo.origem === "padrao-do-contrato", "resolvedor que não responde JSON cai no padrão");
+  let chamada = null;
+  const multilinha = JSON.stringify({ cwd: "/x", painel: { por_etapa: { codigo: ["revisor"] } }, autores: ["u"] }, null, 2);
+  const viva = lerConfig({ cwd: "/x", repo: "o/r", cli: "/r.cjs", existe: () => true, executar: (cmd, args) => ((chamada = args), { status: 0, stdout: multilinha, stderr: "" }) });
+  afirmar(chamada.join(" ") === "/r.cjs painel --cwd /x --repo o/r", "pede ao resolvedor o modo `painel`, com --cwd e --repo (não o painel.mjs sem etapa)");
+  afirmar(viva.origem === "painel" && papeisDaEtapa({ config: viva.config, sensivel: false }).papeis[0] === "revisor", "JSON indentado em várias linhas: a config dele vale");
   afirmar(autoresDaConfig(viva.config)[0] === "u" && autoresDaConfig({}) === null, "`autores` da política; ausente → o chamador usa o dono");
+  lerConfig({ cwd: "/x", cli: "/r.cjs", existe: () => true, executar: (cmd, args) => ((chamada = args), { status: 0, stdout: "{}", stderr: "" }) });
+  afirmar(!chamada.includes("--repo"), "sem repo, não passa --repo (o resolvedor usa o origin do cwd)");
+
+  // O resolvedor de verdade (o do repo), com um arquivo de workspaces temporário.
+  const tmp = mkdtempSync(join(tmpdir(), "portao-config-"));
+  const wsArq = join(tmp, "workspaces.json");
+  const antes = process.env.BRAIN_WORKSPACES;
+  try {
+    mkdirSync(join(tmp, "ws", "repo"), { recursive: true });
+    process.env.BRAIN_WORKSPACES = wsArq;
+    writeFileSync(wsArq, JSON.stringify({ workspaces: [{ nome: "t", prefixo: join(tmp, "ws"), autores: ["Pessoa-A"] }] }));
+    const real = lerConfig({ cwd: join(tmp, "ws", "repo"), repo: "Org/r" });
+    afirmar(real.origem === "painel" && real.config.autores?.join() === "Pessoa-A", "resolvedor real: os `autores` declarados no workspace chegam ao portão");
+    const permitidos = autoresPermitidos(autoresDaConfig(real.config), "Org");
+    afirmar(permitidos.has("pessoa-a") && !permitidos.has("org") && !permitidos.has("intruso"), "autor configurado passa; o dono (org) e quem é de fora, não");
+    afirmar(Array.isArray(real.config.painel?.por_etapa?.codigo) && real.config.painel.por_etapa.codigo.length > 0, "resolvedor real: os papéis da etapa vêm da config");
+    writeFileSync(wsArq, JSON.stringify({ workspaces: [{ nome: "t", prefixo: join(tmp, "ws") }] }));
+    const semAutores = lerConfig({ cwd: join(tmp, "ws", "repo"), repo: "Org/r" });
+    afirmar(semAutores.origem === "painel" && semAutores.config.autores?.join() === "Org", "sem `autores` declarados, o resolvedor devolve o dono do repo");
+  } finally {
+    if (antes === undefined) delete process.env.BRAIN_WORKSPACES;
+    else process.env.BRAIN_WORKSPACES = antes;
+    rmSync(tmp, { recursive: true, force: true });
+  }
 
   const padrao = papeisDaEtapa({ config: {}, sensivel: false });
   afirmar(padrao.papeis.join() === "revisor,arquiteto" && padrao.doPadrao, "config ausente cai no padrão do contrato (sem o `seguranca?`)");

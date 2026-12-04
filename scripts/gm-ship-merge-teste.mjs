@@ -20,7 +20,8 @@ function afirmar(ok, msg) {
   if (!ok) falhas++;
 }
 
-// O `gh` falso: lê o cenário de $GH_FALSO (JSON) e responde só `pr view` e `pr checks`, como o real:
+// O `gh` falso: lê o cenário de $GH_FALSO (JSON) e responde só `pr view`, `pr checks` e `issue view` (de
+// `cenario.issues`, para o `card #n`), como o real:
 // `pr checks` sai com 8 se algum pending e 1 se algum fail, e imprime o JSON do mesmo jeito.
 const GH_FALSO = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -29,6 +30,11 @@ fs.appendFileSync(process.env.GH_FALSO + ".chamadas", process.argv.slice(2).join
 const [grupo, acao] = process.argv.slice(2);
 if (cenario.ghQuebrado) { process.stderr.write("gh: erro de rede\\n"); process.exit(1); }
 if (grupo === "pr" && acao === "view") { process.stdout.write(JSON.stringify(cenario.pr)); process.exit(0); }
+if (grupo === "issue" && acao === "view") {
+  const i = (cenario.issues ?? {})[process.argv[4]];
+  if (!i) { process.stderr.write("not found\\n"); process.exit(1); }
+  process.stdout.write(JSON.stringify(i)); process.exit(0);
+}
 if (grupo === "pr" && acao === "checks") {
   process.stdout.write(JSON.stringify(cenario.checks));
   const b = cenario.checks.map((c) => c.bucket);
@@ -108,7 +114,7 @@ try {
   {
     const { r, saida } = rodar(cenarioBase());
     afirmar(r.status === 0 && saida?.pode === true && saida.acao === "merge" && saida.head === head, "CI verde, atualizada, G4 tratado, spec limpa → pode true, merge, head do gh");
-    afirmar(saida && Object.values(saida.condicoes).every((v) => v === true) && Object.keys(saida.condicoes).join() === "base,mergeavel,atualizada,ci,g4,sensivel" && saida.falhas.length === 0, "as seis condições true e nenhuma falha");
+    afirmar(saida && Object.values(saida.condicoes).every((v) => v === true) && Object.keys(saida.condicoes).join() === "base,mergeavel,atualizada,ci,g4,sensivel,segundo-humano" && saida.falhas.length === 0 && Array.isArray(saida.notas) && saida.notas.length === 0, "as sete condições true, nenhuma falha e notas vazia");
     const sem = rodar(cenarioBase(), { ci: "nao" });
     afirmar(sem.saida?.pode === true && sem.saida.acao === "merge", "--ci nao com o Portão local verde no head atual → pode");
     const chamadas = readFileSync(arquivoCenario + ".chamadas", "utf8");
@@ -302,7 +308,7 @@ try {
 
     let saida = novo(ok2);
     afirmar(saida?.pode === true && saida.acao === "merge" && saida.condicoes.g4 === true, "pareceres ok no head, nada a tratar e Portão local verde → pode");
-    afirmar(Object.keys(saida.condicoes).join() === "base,mergeavel,atualizada,ci,g4,sensivel", "sem `qa` na política não entra condição nova (a forma da saída não muda)");
+    afirmar(Object.keys(saida.condicoes).join() === "base,mergeavel,atualizada,ci,g4,sensivel,segundo-humano", "sem `qa` na política não entra condição nova (a forma da saída não muda)");
     saida = novo(ok2, { ci: "sim" });
     afirmar(saida?.pode === true, "com --ci sim e checks verdes também passa");
 
@@ -385,6 +391,246 @@ try {
     afirmar(!existsSync(join(raiz, "ci-sem-claude-home")), "o check do CI não toca <CLAUDE_HOME>");
   }
 
+  console.log("#177 critério 1: sensível só pelo fail-closed, sem segundo humano, com o painel de IA");
+  {
+    // Repositório próprio: a dev declara `Segundo humano: não` no CLAUDE.md, e as bases `base-sem` (sem a
+    // linha) e `base-sim` saem dela. A PR é a `feat/81-y`.
+    const origin2 = join(raiz, "origin2.git");
+    const c2 = join(raiz, "clone2");
+    git(raiz, "init", "-q", "--bare", "-b", "dev", origin2);
+    git(raiz, "clone", "-q", origin2, c2);
+    const commitar2 = (arquivo, texto) => {
+      mkdirSync(dirname(join(c2, arquivo)), { recursive: true });
+      writeFileSync(join(c2, arquivo), texto);
+      git(c2, "add", "-A");
+      git(c2, "commit", "-q", "-m", arquivo);
+      return git(c2, "rev-parse", "HEAD");
+    };
+    const claudeMd = (valor) => `# repo\n\n## Convenções da esteira\n\n${valor === null ? "" : `- **Segundo humano**: ${valor}\n`}- **Ambiente**: nada.\n`;
+    git(c2, "checkout", "-q", "-b", "dev");
+    commitar2("CLAUDE.md", claudeMd("não."));
+    git(c2, "push", "-q", "origin", "dev");
+    git(c2, "checkout", "-q", "-b", "base-sem");
+    commitar2("CLAUDE.md", claudeMd(null));
+    git(c2, "push", "-q", "origin", "base-sem");
+    git(c2, "checkout", "-q", "dev");
+    git(c2, "checkout", "-q", "-b", "base-sim");
+    commitar2("CLAUDE.md", claudeMd("sim"));
+    git(c2, "push", "-q", "origin", "base-sim");
+    git(c2, "checkout", "-q", "-b", "feat/81-z"); // muda a linha para "não" sobre uma base que diz "sim"
+    const hz = commitar2("CLAUDE.md", claudeMd("não"));
+    git(c2, "push", "-q", "origin", "feat/81-z");
+    git(c2, "checkout", "-q", "dev");
+    git(c2, "checkout", "-q", "-b", "feat/81-y");
+    const corrigido = commitar2("feature.txt", "feature\n");
+    const hy = commitar2("feature.txt", "feature 2\n");
+    git(c2, "push", "-q", "origin", "feat/81-y");
+
+    // A spec, fora da árvore versionada, com o registro: o autor disse "não" nas quatro e o Jev não rodou.
+    const pasta2 = join(raiz, "planning2", "y");
+    mkdirSync(pasta2, { recursive: true });
+    const spec2 = join(pasta2, "spec.md");
+    const reg2 = join(pasta2, "sensibilidade.json");
+    const texto2 = "# Spec\n\n## Execution\n- Base branch: dev\n\n## Pareceres do painel\n\nrodada 1\n";
+    writeFileSync(spec2, texto2);
+    const cats = ["dado", "precificacao", "deploy", "migration"];
+    const registrar = (uniao) => {
+      const jev = { estado: "indisponivel", motivo: "desligado" };
+      const rodada = { sha256: createHash("sha256").update(texto2).digest("hex"), autor: Object.fromEntries(cats.map((c) => [c, "nao"])), politica: { preset: "p", pack: null, categorias: cats }, categorias: Object.fromEntries(cats.map((c) => [c, { motivos: uniao[c], jev }])) };
+      writeFileSync(reg2, JSON.stringify({ rodadas: [rodada], uniao }));
+    };
+    const soFail = Object.fromEntries(cats.map((c) => [c, ["jev-indisponivel"]]));
+    registrar(soFail);
+
+    // A rodada do painel da spec, nos pareceres locais do diretório comum do git (o `sha256_corpo` é o da spec
+    // sem a seção de pareceres).
+    const corpo = "# Spec\n\n## Execution\n- Base branch: dev\n\n";
+    const shaCorpo = createHash("sha256").update(corpo).digest("hex");
+    const dirPareceres = join(c2, ".git", "esteira", "pareceres");
+    const RSPEC = "spec-feature-bbbbbbbbbbbb-20261204T100000";
+    const parecerSpec = (papel, extra = {}) => ({
+      versao: 1, rodada: RSPEC, id_parecer: `${RSPEC}/${papel}`, papel, etapa: "spec-feature", card: "o/r#81", executor: "claude", modelo: "m",
+      artefato: { caminho: "spec.md", sha256: "x", sha256_corpo: shaCorpo }, head_revisado: null, estado: "ok", achados: [], divergencias: [], resumo: "r", ...extra,
+    });
+    const gravarRodadaSpec = (pareceres, rodada = RSPEC) => {
+      rmSync(dirPareceres, { recursive: true, force: true });
+      mkdirSync(join(dirPareceres, rodada), { recursive: true });
+      for (const p of pareceres) writeFileSync(join(dirPareceres, rodada, `${p.papel}.json`), JSON.stringify({ ...p, rodada, id_parecer: `${rodada}/${p.papel}`, achados: p.achados.map((a) => ({ ...a, id: `${rodada}/${p.papel}-1` })) }));
+    };
+    const altaSpec = { id: `${RSPEC}/seguranca-1`, severidade: "alta", arquivo: "spec.md", linha: 1, titulo: "t", evidencia: "e", sugestao: "s" };
+    gravarRodadaSpec([parecerSpec("seguranca"), parecerSpec("produto")]);
+
+    // A rodada de código na PR, com os três papéis (o `seguranca` entra porque a spec é sensível).
+    const RC = "codigo-cccccccccccc-20261204T110000";
+    const parecerCod = (papel, achados = []) => ({ versao: 1, rodada: RC, id_parecer: `${RC}/${papel}`, papel, etapa: "codigo", executor: "claude", executor_pedido: "claude", modelo: "m", head_revisado: hy, estado: "ok", motivo: null, envio_sha256: null, achados, divergencias: [], resumo: "r", ms: 1 });
+    const dono = (body) => ({ author: { login: "dono" }, authorAssociation: "OWNER", body });
+    const cp = (p) => dono(`<!-- gm:parecer id=${p.id_parecer} -->\n\`\`\`json\n${JSON.stringify(p)}\n\`\`\`\n`);
+    const g4 = (linhas = "", head = hy) => dono(`<!-- gm:g4 rodada=${RC} -->\nPortão local: verde em ${head}\n${linhas}\n`);
+    const limpos = [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), cp(parecerCod("seguranca")), g4()];
+    const cfg = join(raiz, "config-177.json");
+    writeFileSync(cfg, JSON.stringify({ autores: ["dono"] }));
+    const pr177 = ({ comentarios = limpos, head = hy, branch = "feat/81-y", base = "dev", basePr = base, spec = spec2, issues = {}, extra = [] } = {}) => {
+      writeFileSync(arquivoCenario, JSON.stringify({ pr: { state: "OPEN", baseRefName: basePr, mergeable: "MERGEABLE", headRefOid: head, headRefName: branch, body: "Card: #81\nx", comments: comentarios }, checks: [], issues }));
+      const r = spawnSync(process.execPath, [script, "--repo", "o/r", "--pr", "7", "--spec", spec, "--base", base, "--ci", "nao", "--config", cfg, ...extra], { cwd: c2, encoding: "utf8", timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: arquivoCenario, ...ambienteGit } });
+      try { return JSON.parse(r.stdout.trim()); } catch { return { erro: r.stderr }; }
+    };
+
+    let saida = pr177();
+    afirmar(saida?.pode === true && saida.acao === "merge" && saida.condicoes.sensivel === true && saida.condicoes["segundo-humano"] === true, "fail-closed + \"não\" na base + portão novo limpo + spec revisada → pode, sensivel true");
+    const nota = saida?.notas?.[0] ?? "";
+    afirmar(saida?.notas?.length === 1 && nota.startsWith("sensivel: só por fail-closed (Spec sensível: ") && nota.includes("sem segundo humano (CLAUDE.md do repo em origin/dev)")
+      && nota.includes(`aceito com o painel de IA independente (rodada ${RC})`) && nota.includes("Jev: desligado") && nota.includes(`painel da spec: rodada ${RSPEC} (`), "a nota traz a linha do --consultar, o rótulo da fonte, a rodada, o motivo do Jev e a rodada da spec");
+    afirmar(/seguranca [0-9a-f]{12}/.test(nota) && !nota.includes(raiz), "a nota leva os 12 primeiros do sha256 de cada parecer da spec, e nenhum caminho");
+
+    registrar({ ...soFail, dado: ["autor", "jev-indisponivel"] });
+    saida = pr177();
+    afirmar(saida?.pode === false && saida.condicoes.sensivel === false && saida.acao === "parar" && saida.notas.length === 0, "`autor` numa categoria → recusa como hoje");
+    registrar({ ...soFail, deploy: ["jev-sim"] });
+    saida = pr177();
+    afirmar(saida?.pode === false && saida.condicoes.sensivel === false && saida.acao === "parar", "`jev-sim` numa categoria → recusa");
+    registrar({ ...soFail, deploy: ["confianca-baixa"] });
+    afirmar(pr177()?.pode === true, "`confianca-baixa` conta como fail-closed");
+    registrar(soFail);
+
+    // A dispensa vale só para a PR cuja base é a --base: empilhada por `Motivo da base`, o --base escolheria de
+    // onde o `Segundo humano` é lido.
+    const specMotivo = join(raiz, "spec-motivo", "spec.md");
+    mkdirSync(dirname(specMotivo), { recursive: true });
+    const textoMotivo = texto2.replace(/^## Execution\n/m, "## Execution\n- Motivo da base: depende de outra PR\n");
+    writeFileSync(specMotivo, textoMotivo);
+    const regMotivo = JSON.parse(readFileSync(reg2, "utf8"));
+    regMotivo.rodadas[0].sha256 = createHash("sha256").update(textoMotivo).digest("hex");
+    writeFileSync(join(dirname(specMotivo), "sensibilidade.json"), JSON.stringify(regMotivo));
+    afirmar(/Motivo da base/.test(readFileSync(specMotivo, "utf8")), "(a spec do caso traz `Motivo da base` no ## Execution)");
+    saida = pr177({ basePr: "outra", spec: specMotivo });
+    afirmar(saida?.condicoes.base === true && saida.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("dispensa negada: PR fora da base")), "PR empilhada por Motivo da base, --base com o \"não\" → a dispensa é negada");
+
+    saida = pr177({ base: "base-sem" });
+    afirmar(saida?.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("dispensa negada: sem segundo humano não declarado")), "CLAUDE.md da base sem a linha → recusa, com o motivo");
+    saida = pr177({ comentarios: [dono(g4Corpo({ headFinal: hy, portao: hy, tabela: [] }))] });
+    afirmar(saida?.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("regra antiga")), "regra antiga (sem gm:parecer) → recusa");
+
+    saida = pr177({ head: hz, branch: "feat/81-z", base: "base-sim", comentarios: [cp({ ...parecerCod("revisor"), head_revisado: hz }), cp({ ...parecerCod("arquiteto"), head_revisado: hz }), cp({ ...parecerCod("seguranca"), head_revisado: hz }), g4("", hz)] });
+    afirmar(saida?.pode === false && saida.condicoes["segundo-humano"] === false && saida.condicoes.sensivel === false && saida.acao === "parar", "PR que muda a linha para \"não\" com a base dizendo \"sim\" → recusa (segundo-humano e sensivel)");
+    registrar(Object.fromEntries(cats.map((c) => [c, []])));
+    saida = pr177({ head: hz, branch: "feat/81-z", base: "base-sim", comentarios: [cp({ ...parecerCod("revisor"), head_revisado: hz }), cp({ ...parecerCod("arquiteto"), head_revisado: hz }), g4("", hz)] });
+    afirmar(saida?.pode === false && saida.condicoes.sensivel === true && saida.condicoes["segundo-humano"] === false && saida.acao === "parar" && saida.falhas.some((f) => f.startsWith("segundo-humano:")), "PR não sensível que muda a linha → recusa (segundo-humano), parar");
+    registrar(soFail);
+
+    gravarRodadaSpec([parecerSpec("seguranca", { achados: [altaSpec] }), parecerSpec("produto")]);
+    saida = pr177();
+    afirmar(saida?.pode === false && saida.condicoes.sensivel === false && saida.falhas.some((f) => f.includes("alta do seguranca na spec")), "`alta` do seguranca na rodada da spec → recusa");
+    gravarRodadaSpec([parecerSpec("seguranca", { estado: "falhou" }), parecerSpec("produto")]);
+    afirmar(pr177()?.condicoes.sensivel === false, "seguranca que falhou na rodada da spec → recusa");
+    gravarRodadaSpec([parecerSpec("seguranca", { artefato: { caminho: "spec.md", sha256: "x", sha256_corpo: "0".repeat(64) } })]);
+    saida = pr177();
+    afirmar(saida?.condicoes.sensivel === false && saida.falhas.some((f) => f.includes("sem rodada do painel da spec na versão atual")), "rodada da spec de outra versão → recusa");
+    gravarRodadaSpec([parecerSpec("seguranca", { card: "o/r#82" })]);
+    afirmar(pr177()?.condicoes.sensivel === false, "rodada da spec de outro card → recusa");
+    gravarRodadaSpec([parecerSpec("seguranca", { achados: [altaSpec] })], "spec-feature-bbbbbbbbbbbb-20261204T090000");
+    mkdirSync(join(dirPareceres, RSPEC), { recursive: true });
+    writeFileSync(join(dirPareceres, RSPEC, "seguranca.json"), JSON.stringify(parecerSpec("seguranca")));
+    afirmar(pr177()?.pode === true, "duas rodadas da versão atual → vale a mais recente");
+    gravarRodadaSpec([parecerSpec("seguranca"), parecerSpec("produto")]);
+
+    const altaCod = { id: `${RC}/seguranca-1`, severidade: "alta", arquivo: "feature.txt", linha: 1, titulo: "t", evidencia: "e", sugestao: "s" };
+    saida = pr177({ comentarios: [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), cp(parecerCod("seguranca", [altaCod])), g4(`${RC}/seguranca-1: corrigido em ${corrigido.slice(0, 9)}`)] });
+    afirmar(saida?.condicoes.g4 === true && saida.condicoes.sensivel === false && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${RC}/seguranca-1)`)), "`alta` do seguranca no código, mesmo tratado → recusa");
+    saida = pr177({ comentarios: [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), g4()] });
+    afirmar(saida?.condicoes.g4 === false && saida.pode === false, "sem o parecer do seguranca no código → g4 falha (o papel é exigido com spec sensível)");
+    saida = pr177({ comentarios: [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), g4()], extra: ["--papeis", "revisor,arquiteto"] });
+    afirmar(saida?.condicoes.g4 === true && saida.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes(`dispensa negada: sem parecer ok do seguranca na rodada de código ${RC}`)), "`--papeis` sem o seguranca e rodada sem ele → g4 passa, mas a dispensa é negada");
+
+    // #177 critérios 3, 5 e 7: cadeia de rodadas publicada, `alta` do seguranca num elo anterior, card de
+    // follow-up que cita a PR, e herança de head depois de um merge da dev.
+    const R1 = "codigo-dddddddddddd-20261204T120000";
+    const R2 = "codigo-eeeeeeeeeeee-20261204T130000";
+    const papeis3 = ["revisor", "arquiteto", "seguranca"];
+    const pc = (rodada, papel, h, { achados = [], delta = null, divergencias = [] } = {}) => ({ versao: 1, rodada, id_parecer: `${rodada}/${papel}`, papel, etapa: delta ? "codigo-delta" : "codigo", executor: "claude", executor_pedido: "claude", modelo: "m", head_revisado: h, estado: "ok", motivo: null, envio_sha256: null, achados, divergencias, resumo: "r", ms: 1, ...(delta ? { range: { base: delta, head: h, base_sha: delta } } : {}) });
+    const g4r = (rodada, linhas = "", h = hy) => dono(`<!-- gm:g4 rodada=${rodada} -->\nPortão local: verde em ${h}\n${linhas}\n`);
+    const rodada1 = (porPapel = {}) => papeis3.map((p) => cp(pc(R1, p, corrigido, porPapel[p] ?? {})));
+    const rodada2 = (porPapel = {}) => papeis3.map((p) => cp(pc(R2, p, hy, { delta: corrigido, ...(porPapel[p] ?? {}) })));
+
+    saida = pr177({ comentarios: [...rodada1(), ...rodada2(), g4r(R2)] });
+    afirmar(saida?.pode === true && saida.condicoes.g4 === true && saida.notas[0]?.includes(`(rodada ${R2})`), "cadeia de duas rodadas (inteira em r1, delta em r2) publicada → aceita, com a dispensa na rodada delta");
+    saida = pr177({ comentarios: [...rodada2(), g4r(R2)] });
+    afirmar(saida?.pode === false && saida.condicoes.g4 === false && saida.falhas.some((f) => f.includes(`rodada delta ${R2} sem cadeia até uma rodada inteira`)), "rodada delta sem a inteira publicada → recusa");
+    const media1 = { id: `${R1}/revisor-1`, severidade: "media", arquivo: "feature.txt", linha: 1, titulo: "t", evidencia: "e", sugestao: "s" };
+    saida = pr177({ comentarios: [...rodada1({ revisor: { achados: [media1] } }), ...rodada2(), g4r(R2)] });
+    afirmar(saida?.condicoes.g4 === false && saida.falhas.some((f) => f.includes(`não há gm:g4 rodada=${R1} (elo da cadeia)`)) && saida.falhas.some((f) => f.includes(`${R1}/revisor-1: sem linha`)), "achado de um elo anterior sem o gm:g4 dele → recusa, nomeando o elo");
+
+    // `alta` do seguranca refutado (com concorda) na rodada 1, rodada 2 delta limpa: o g4 passa, a dispensa não.
+    const alta1 = { id: `${R1}/seguranca-1`, severidade: "alta", arquivo: "feature.txt", linha: 1, titulo: "t", evidencia: "e", sugestao: "s" };
+    const comAlta = [
+      ...rodada1({ seguranca: { achados: [alta1] }, arquiteto: { divergencias: [{ achado_id: alta1.id, papeis_contra: ["arquiteto"] }] } }),
+      g4r(R1, `${R1}/seguranca-1: refutado: feature.txt:1 não é exposto concorda: ${R1}/arquiteto`, corrigido),
+      ...rodada2(), g4r(R2),
+    ];
+    saida = pr177({ comentarios: comAlta });
+    afirmar(saida?.condicoes.g4 === true && saida.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${R1}/seguranca-1)`)), "`alta` do seguranca refutado na rodada 1 e rodada 2 delta limpa → recusa (a cadeia inteira conta)");
+
+    // Rodada inteira nova depois da que teve o `alta`: a cadeia termina nela, mas o `alta` anterior ainda conta,
+    // publicado na PR ou só nos pareceres locais do card (achado seguranca-1 da rodada de código do #177).
+    const R3 = "codigo-ffffffffffff-20261204T140000";
+    const rodada3 = () => papeis3.map((p) => cp(pc(R3, p, hy)));
+    saida = pr177({ comentarios: [...comAlta.slice(0, 4), ...rodada3(), g4r(R3)] });
+    afirmar(saida?.condicoes.g4 === true && saida.condicoes.sensivel === false && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${R1}/seguranca-1)`)), "`alta` do seguranca numa rodada inteira anterior, fora da cadeia, publicada → recusa");
+    mkdirSync(join(dirPareceres, R1), { recursive: true });
+    writeFileSync(join(dirPareceres, R1, "seguranca.json"), JSON.stringify({ ...pc(R1, "seguranca", corrigido, { achados: [alta1] }), card: "o/r#81" }));
+    saida = pr177({ comentarios: [...rodada3(), g4r(R3)] });
+    afirmar(saida?.condicoes.sensivel === false && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${R1}/seguranca-1)`)), "`alta` do seguranca só num parecer local do card → recusa");
+    writeFileSync(join(dirPareceres, R1, "seguranca.json"), JSON.stringify({ ...pc(R1, "seguranca", corrigido, { achados: [alta1] }), card: "r#81" }));
+    saida = pr177({ comentarios: [...rodada3(), g4r(R3)] });
+    afirmar(saida?.condicoes.sensivel === false && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${R1}/seguranca-1)`)), "`alta` do seguranca num parecer local gravado como `<repo>#<n>` → recusa");
+    writeFileSync(join(dirPareceres, R1, "seguranca.json"), JSON.stringify({ ...pc(R1, "seguranca", corrigido, { achados: [alta1] }), card: "outro/r#81" }));
+    afirmar(pr177({ comentarios: [...rodada3(), g4r(R3)] })?.pode === true, "`alta` local de outro dono não conta");
+    writeFileSync(join(dirPareceres, R1, "seguranca.json"), JSON.stringify({ ...pc(R1, "seguranca", corrigido, { achados: [alta1] }), card: "o/r#82" }));
+    afirmar(pr177({ comentarios: [...rodada3(), g4r(R3)] })?.pode === true, "`alta` local de outro card não conta");
+    rmSync(join(dirPareceres, R1), { recursive: true, force: true });
+
+    // `já refutado em` pelos comentários: só de autor permitido.
+    const media2 = { id: `${R2}/revisor-1`, severidade: "media", arquivo: "feature.txt", linha: 4, titulo: "T", evidencia: "e", sugestao: "s" };
+    const jaRef = (g4De1) => [...rodada1({ revisor: { achados: [media1] } }), g4De1, ...rodada2({ revisor: { achados: [media2] } }), g4r(R2, `${R2}/revisor-1: refutado: já refutado em ${R1}/revisor-1`)];
+    saida = pr177({ comentarios: jaRef(g4r(R1, `${R1}/revisor-1: refutado: feature.txt:1 cobre`, corrigido)) });
+    afirmar(saida?.pode === true, "`já refutado em` de uma rodada anterior publicada, de autor permitido → aceita");
+    const intruso = (body) => ({ author: { login: "intruso" }, authorAssociation: "NONE", body });
+    saida = pr177({ comentarios: jaRef(g4r(R1, `${R1}/revisor-1: refutado: não acho que seja`, corrigido)) });
+    afirmar(saida?.pode === false && saida.falhas.some((f) => f.includes(`${R2}/revisor-1`) && f.includes("não há refutação válida")), "`já refutado em` de uma refutação anterior sem evidência → recusa (a anterior é reavaliada)");
+    saida = pr177({ comentarios: jaRef(intruso(g4r(R1, `${R1}/revisor-1: refutado: feature.txt:1 cobre`, corrigido).body)) });
+    afirmar(saida?.pode === false && saida.falhas.some((f) => f.includes(`${R2}/revisor-1`) && f.includes("não há refutação válida")), "a refutação anterior num gm:g4 de terceiro não vale → recusa");
+
+    // `card #<f>` de follow-up que cita a PR (critério 5).
+    const comCard = [...rodada1(), ...rodada2({ revisor: { achados: [media2] } }), g4r(R2, `${R2}/revisor-1: card #90`)];
+    saida = pr177({ comentarios: comCard, issues: { 90: { state: "OPEN", author: { login: "dono" }, body: "Follow-up da entrega do #81\n\nPR: #7\n", comments: [] } } });
+    afirmar(saida?.pode === true, "`card #<f>` aberto, de autor permitido, que cita a PR → aceito");
+    saida = pr177({ comentarios: comCard, issues: { 90: { state: "OPEN", author: { login: "dono" }, body: "Follow-up da entrega do #81\n", comments: [] } } });
+    afirmar(saida?.pode === false && saida.falhas.some((f) => f.includes("não cita a PR")), "`card #<f>` que não cita a PR → recusa");
+
+    // Merge da dev: a dev avança sem tocar o card, e a branch junta a dev.
+    git(c2, "checkout", "-q", "dev");
+    commitar2("dev3.txt", "dev3\n");
+    git(c2, "push", "-q", "origin", "dev");
+    git(c2, "checkout", "-q", "-b", "feat/81-m", hy);
+    git(c2, "checkout", "-q", "feat/81-y");
+    git(c2, "fetch", "-q", "origin");
+    git(c2, "merge", "-q", "--no-edit", "origin/dev");
+    const hm = git(c2, "rev-parse", "HEAD");
+    const herdado = [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), cp(parecerCod("seguranca"))];
+    saida = pr177({ head: hm, comentarios: [...herdado, g4("", hm)] });
+    afirmar(saida?.pode === true && saida.condicoes.g4 === true && saida.condicoes.atualizada === true, "merge da dev sem tocar arquivo do card → pode, com a rodada de antes do merge (sem rodada nova)");
+    saida = pr177({ head: hm, comentarios: [...herdado, g4("", hy)] });
+    afirmar(saida?.pode === false && saida.condicoes.ci === false && saida.condicoes.g4 === true, "o Portão local verde no head revisado não vale para o head do merge (a suíte roda de novo)");
+    // Merge "mau": junta a dev e, no mesmo commit, muda o arquivo do card.
+    git(c2, "checkout", "-q", "feat/81-m");
+    git(c2, "merge", "-q", "--no-commit", "--no-ff", "origin/dev");
+    writeFileSync(join(c2, "feature.txt"), "mudado no merge\n");
+    git(c2, "add", "-A");
+    git(c2, "commit", "-q", "--no-edit");
+    const hmau = git(c2, "rev-parse", "HEAD");
+    saida = pr177({ head: hmau, branch: "feat/81-m", comentarios: [...herdado, g4("", hmau)] });
+    afirmar(saida?.pode === false && saida.condicoes.g4 === false && saida.falhas.some((f) => f.startsWith("g4: pareceres: nenhuma rodada")), "merge que muda arquivo do card → recusa (a revisão não herda)");
+  }
+
   console.log("só leitura");
   {
     const status = () => git(clone, "status", "--porcelain");
@@ -400,7 +646,7 @@ try {
     afirmar(status() === antes.status && refs().split("\n").filter((l) => !l.includes("refs/remotes/")).join() === antes.refs.split("\n").filter((l) => !l.includes("refs/remotes/")).join(), "a árvore e as refs locais ficam como estavam");
     afirmar(readFileSync(registro, "utf8") === antes.registro, "o registro da spec não é reescrito");
     const verbos = readFileSync(arquivoCenario + ".chamadas", "utf8").split("\n").filter(Boolean).map((l) => l.split(" ").slice(0, 2).join(" "));
-    afirmar(verbos.every((v) => v === "pr view" || v === "pr checks"), "o gh só recebe pr view e pr checks");
+    afirmar(verbos.every((v) => v === "pr view" || v === "pr checks" || v === "issue view"), "o gh só recebe leituras: pr view, pr checks e issue view (o `card #n`)");
   }
 
   console.log("código 2: argumento e leitura");

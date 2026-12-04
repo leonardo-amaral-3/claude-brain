@@ -9,15 +9,21 @@
 //   <id>: refutado: <evidência>                      (alta: com `concorda: <id_parecer>` de outro papel)
 //   <id>: card #<n>
 //   <id1>, <id2>, ...: aceito: <motivo>              (só `baixa`; vale em lote)
+//   <id>: refutado: já refutado em <id anterior>     (#177: o mesmo achado, refutado numa rodada anterior;
+//                                                      alta: com `concorda: <id_parecer>` da rodada atual)
 // Prefixo de lista (`- `, `* `) e crases em volta do id são aceitos.
+//
+// Este módulo é também o dono único do formato de `rodadas/` (#177): o tratamento julgado de cada rodada,
+// arquivado em `<git-common-dir>/esteira/card/<n>/rodadas/<rodada>.md`, com as mesmas linhas `<id>: <tratamento>`.
+import { join } from "node:path";
 
 // Associação de escrita com o repo: o repo pode ser público, e comentário de terceiro nunca vale.
 export const ASSOCIACOES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 const SHA = /^[0-9a-f]{7,40}$/i;
 // `arquivo:linha` (com extensão) ou a saída de um comando (`$ cmd`, bloco de código ou `saída: …`).
-const EVIDENCIA_ARQUIVO_LINHA = /[\w./@-]+\.[A-Za-z0-9]+:\d+/;
-const EVIDENCIA_SAIDA = /(?:^|\s)\$\s+\S|```|\bsa[ií]da(?:\s+de\s+\S+)?\s*:\s*\S/i;
+export const EVIDENCIA_ARQUIVO_LINHA = /[\w./@-]+\.[A-Za-z0-9]+:\d+/;
+export const EVIDENCIA_SAIDA = /(?:^|\s)\$\s+\S|```|\bsa[ií]da(?:\s+de\s+\S+)?\s*:\s*\S/i;
 
 /** O dono do repo é o autor padrão quando a política não traz `autores`. */
 export function autoresPermitidos(autores, dono) {
@@ -72,9 +78,14 @@ export function lerTratamento({ comentarios, rodada, autores }) {
   const marcador = new RegExp(`<!--\\s*gm:g4\\s+rodada=${escapar(rodada)}\\s*-->`);
   const comMarcador = (Array.isArray(comentarios) ? comentarios : []).filter((c) => typeof c?.body === "string" && marcador.test(c.body));
   const permitidos = comMarcador.filter((c) => comentarioPermitido(c, autores));
+  if (permitidos.length === 0) return { linhas: new Map(), comentarioEncontrado: false, ignorados: comMarcador.length };
+  return { linhas: linhasDoTratamento(permitidos.at(-1).body), comentarioEncontrado: true, ignorados: comMarcador.length - permitidos.length };
+}
+
+/** As linhas `<id>: <tratamento>` de um texto (comentário `gm:g4` ou arquivo de `rodadas/`) → `Map<id, texto>`. */
+export function linhasDoTratamento(texto) {
   const linhas = new Map();
-  if (permitidos.length === 0) return { linhas, comentarioEncontrado: false, ignorados: comMarcador.length };
-  for (const bruta of permitidos.at(-1).body.split("\n")) {
+  for (const bruta of String(texto ?? "").split("\n")) {
     const linha = bruta.trim().replace(/^[-*]\s+/, "");
     const m = linha.match(/^([^:]+?)\s*:\s*(\S.*)$/);
     if (!m) continue;
@@ -82,7 +93,37 @@ export function lerTratamento({ comentarios, rodada, autores }) {
       if (id !== "" && !/\s/.test(id)) linhas.set(id, m[2].trim());
     }
   }
-  return { linhas, comentarioEncontrado: true, ignorados: comMarcador.length - permitidos.length };
+  return linhas;
+}
+
+// `rodada` vira nome de arquivo: só letras, dígitos e hífen (a mesma regra do parecer).
+const NOME_RODADA = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+
+/** `<dirComum>/esteira/card/<n>/rodadas`. `card` precisa ser inteiro positivo (vira caminho). */
+export function pastaDeRodadas({ dirComum, card }) {
+  if (!/^[1-9][0-9]*$/.test(String(card))) throw new Error(`card inválido para rodadas/: ${card}`);
+  return join(dirComum, "esteira", "card", String(card), "rodadas");
+}
+
+/** `<dirComum>/esteira/card/<n>/rodadas/<rodada>.md`. */
+export function caminhoDaRodada({ dirComum, card, rodada }) {
+  if (!NOME_RODADA.test(String(rodada ?? ""))) throw new Error(`rodada inválida para rodadas/: ${rodada}`);
+  return join(pastaDeRodadas({ dirComum, card }), `${rodada}.md`);
+}
+
+/** O nome de um arquivo da pasta `rodadas/` → a rodada; o que não é `<rodada>.md` → null. */
+export function rodadaDoArquivo(nome) {
+  const m = String(nome ?? "").match(/^([A-Za-z0-9][A-Za-z0-9-]*)\.md$/);
+  return m ? m[1] : null;
+}
+
+/**
+ * Lê o texto de um arquivo de `rodadas/` (os mesmos bytes do arquivo de tratamento julgado) →
+ * `{ rodada, linhas }`: `rodada` do marcador `gm:g4 rodada=` (null sem ele) e as linhas `<id>: <tratamento>`.
+ */
+export function lerRodadaArquivada(texto) {
+  const m = String(texto ?? "").match(/<!--\s*gm:g4\s+rodada=([A-Za-z0-9][A-Za-z0-9-]*)\s*-->/);
+  return { rodada: m ? m[1] : null, linhas: linhasDoTratamento(texto) };
 }
 
 function escapar(texto) {
@@ -97,7 +138,11 @@ function escapar(texto) {
  *   - `card(n)`                 → `{estado: "OPEN"|…, citaPr: boolean}` ou `null` se não existe;
  *   - `cardDaPr`                → o número do card da própria PR (`Card: #n`), que não adia nada; `null` se
  *                                 não se sabe (então `card #n` é recusado); ausente = não se aplica;
- *   - `parecer(idParecer)`      → o JSON do parecer v1, ou `null`.
+ *   - `parecer(idParecer)`      → o JSON do parecer v1, ou `null`;
+ *   - `refutadoAntes(id, ctx)`  → o achado `{id, papel, severidade, titulo, arquivo, linha}` de uma rodada anterior
+ *                                 (da cadeia ou de `rodadas/`) cujo tratamento foi `refutado` válido, ou `null`;
+ *                                 ausente = `já refutado em` não é verificável aqui (recusa).
+ * `achado` traz também `titulo`, `arquivo` e `linha` (do parecer) para a correspondência do `já refutado em`.
  */
 export function avaliarAchado(achado, linha, ctx) {
   if (linha === undefined) return recusa("sem linha no gm:g4");
@@ -109,6 +154,9 @@ export function avaliarAchado(achado, linha, ctx) {
     if (ctx.estaNaBase(m[1])) return recusa(`${m[1]} já estava na dev antes da PR: não corrige nada nela`);
     return aceita("corrigido", m[1]);
   }
+
+  m = linha.match(/^refutado:\s*j[áa]\s+refutado\s+em\s+`?([^\s`]+?)`?(?=[\s,;]|$)(.*)$/i);
+  if (m) return jaRefutado(achado, m[1], m[2], ctx);
 
   m = linha.match(/^refutado:\s*(\S.*)$/i);
   if (m) {
@@ -130,6 +178,9 @@ export function avaliarAchado(achado, linha, ctx) {
   if (m) {
     // `cardDaPr === null`: quem chama não achou o card da PR (sem `Card: #n` na primeira linha, nem `--card`):
     // sem ele não há como saber se o card é o da própria PR, e a recusa fecha. `undefined` = não se aplica.
+    // Achado do `seguranca` nunca vai a card (#177): o repo pode ser público, e o card publicaria título e
+    // arquivo:linha. Só `corrigido` ou `refutado`.
+    if (achado.papel === "seguranca") return recusa(`card #${m[1]}: achado do seguranca não vai a card (repo pode ser público); só corrigido ou refutado`);
     if (ctx.cardDaPr === null) return recusa(`card #${m[1]}: o card da PR não é conhecido (\`Card: #n\` na primeira linha do corpo, ou --card)`);
     if (ctx.cardDaPr !== undefined && Number(m[1]) === Number(ctx.cardDaPr)) return recusa(`card #${m[1]} é o card da própria PR: não adia nada`);
     const card = ctx.card(Number(m[1]));
@@ -146,6 +197,60 @@ export function avaliarAchado(achado, linha, ctx) {
   }
 
   return recusa(`tratamento não reconhecido: «${linha.slice(0, 60)}»`);
+}
+
+// `refutado: já refutado em <id>` (#177): o achado repete um que já foi refutado numa rodada anterior. Vale só se
+// a refutação anterior existe e foi válida (`ctx.refutadoAntes`), o achado não pede para retomá-la (`[retoma `) e
+// corresponde mecanicamente ao anterior; em `alta`, a rodada atual ainda precisa de um `concorda:` de outro papel.
+function jaRefutado(achado, idAnterior, resto, ctx) {
+  if (typeof ctx.refutadoAntes !== "function") return recusa("já refutado em: refutação anterior não verificável aqui");
+  if (String(achado.titulo ?? "").trimStart().toLowerCase().startsWith("[retoma ")) {
+    return recusa("o achado pede para retomar a refutação ([retoma …]): precisa de tratamento próprio");
+  }
+  if (String(idAnterior).split("/")[0] === String(achado.id).split("/")[0]) return recusa(`já refutado em ${idAnterior}: é da mesma rodada do achado`);
+  // O ctx vai junto: quem responde reavalia a refutação anterior com ele (`refutacaoAnteriorValida`).
+  const anterior = ctx.refutadoAntes(idAnterior, ctx);
+  if (!anterior) return recusa(`já refutado em ${idAnterior}: não há refutação válida desse achado numa rodada anterior`);
+  const diferente = divergenciaDoAnterior(achado, anterior);
+  if (diferente) return recusa(`já refutado em ${idAnterior}: não é o mesmo achado (${diferente})`);
+  if (achado.severidade === "alta") {
+    const concorda = resto.match(/\bconcorda:\s*`?([^\s`,;)]+)`?/i)?.[1] ?? null;
+    if (concorda === null) return recusa("achado alta já refutado exige também `concorda: <id de parecer>` de outro papel desta rodada");
+    const falha = conferirConcorda(achado, concorda, ctx);
+    if (falha) return recusa(falha);
+  }
+  return aceita("refutado", `já refutado em ${idAnterior}`);
+}
+
+/**
+ * A refutação anterior vale? `linha` é o tratamento que o `achado` (de uma rodada anterior) recebeu na rodada
+ * dele. Vale só quando, reavaliada com `ctx` (o `concorda` de um `alta` conferido, um `já refutado em` seguido),
+ * ela é um `refutado` aceito: uma linha `refutado:` sem evidência, ou um `alta` sem `concorda`, não encadeia.
+ * Devolve o `achado` ou null. `ctx.visitados` guarda os ids já no caminho (ciclo de `já refutado em` = null).
+ */
+export function refutacaoAnteriorValida(achado, linha, ctx) {
+  if (!achado || typeof linha !== "string" || !/^refutado:/i.test(linha)) return null;
+  const visitados = ctx?.visitados ?? new Set();
+  if (visitados.has(achado.id)) return null;
+  const v = avaliarAchado(achado, linha, { ...ctx, visitados: new Set([...visitados, achado.id]) });
+  return v.ok && v.tratamento === "refutado" ? achado : null;
+}
+
+// Minúsculas, sem acento, espaços colapsados.
+const normalizarTitulo = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+const vazio = (v) => v === null || v === undefined || v === "";
+
+// O que impede a correspondência com o achado anterior (null = corresponde): mesmo papel, mesmo arquivo (ou os
+// dois sem), linha a até 10 de distância (ou as duas sem) e título igual depois de normalizado.
+function divergenciaDoAnterior(achado, anterior) {
+  if (String(achado.papel ?? "") !== String(anterior.papel ?? "") || vazio(achado.papel)) return "outro papel";
+  const [a, b] = [achado.arquivo, anterior.arquivo];
+  if (vazio(a) !== vazio(b) || (!vazio(a) && String(a) !== String(b))) return "outro arquivo";
+  const [la, lb] = [achado.linha, anterior.linha];
+  if (vazio(la) !== vazio(lb)) return "outra linha";
+  if (!vazio(la) && !(Number.isFinite(Number(la)) && Number.isFinite(Number(lb)) && Math.abs(Number(la) - Number(lb)) <= 10)) return "linha a mais de 10 de distância";
+  if (normalizarTitulo(achado.titulo) !== normalizarTitulo(anterior.titulo)) return "outro título";
+  return null;
 }
 
 // `concorda` vale quando o JSON do parecer citado, e não o texto do comentário, diz que concorda:

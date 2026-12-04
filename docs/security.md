@@ -62,9 +62,20 @@ it through `BRAIN_GOLDEN` and `BRAIN_SMOKE_CASOS`.
 ## The pipeline's own limits
 
 The pipeline never merges to `main`, never releases and never publishes; those are yours. A PR hook
-(`portao-pr.js`) refuses `gh pr create` and merges while findings are untreated. Reviewer text and
+(`portao-pr.js`) refuses `gh pr create` and merges while findings are untreated (on PRs to `main`, the `gm-release`
+`release/*` branches and card-less PRs are not judged by the hook; `main` relies on the human merge, an
+instruction rule rather than a technical control). Reviewer text and
 GitHub content are treated as data, never as instructions. The five stop cases include "private data
 leaving the machine" and "credentials": there the pipeline asks, always.
+
+**Accepted risk: a front opened from a finding reaches `dev` without a human.** A finding that a
+dispatched session turns into a card (`gm-triage`, Step 5b) gets a front of its own, and that front
+merges into `dev` by the same rule as any other (`merge-dev.mjs` with `pode: true`). Sessions post as
+your account, so the write-access author filter does not tell a card you read from a card a session
+created out of third-party text. The brakes are the ceilings (`--teto-cadeia`, default 2, and
+`--teto-achados`, default 3, per front), each front's panel and QA, a sensitive spec, which stops
+before the merge, and the release to `main`, which is always yours. To switch dispatch off on the
+machine, create the file `esteira/sem-despacho` in the Claude Code config folder.
 
 ## Reporting a problem
 

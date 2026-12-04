@@ -42,6 +42,34 @@ Layers, from least to most specific: product default, preset, pack, workspace.
   (`chave não permitida em pack: <key>`). `escrita` and `dados` come only from `brain.config.json`.
 - Pack policy needs a preset; `"preset": null` turns both off.
 
+## The domain-rules reviewer (`politica.painel.por_etapa`)
+
+A pack may also carry `politica.painel` (the `gm` panel config; `gpt: true` and `gpt_repos` are refused there,
+only the workspace grants GPT. Its `por_etapa` is where a domain opts into the `norma-dominio` role,
+the reviewer that checks an artifact against the domain's written rules: that role joins **only** when
+the effective `por_etapa` comes from the pack layer, and the panel exits with code `2` if a workspace or
+preset lists it. A layer's `por_etapa` replaces the whole map of the layer below, so the pack carries
+every stage — copy the preset's current map and add `norma-dominio` where you want it:
+
+```json
+"politica": {
+  "painel": {
+    "por_etapa": {
+      "spec-feature": ["produto", "arquiteto", "seguranca", "dados?", "ux?", "operacao?"],
+      "spec-correcao": ["dev-dominio", "qa", "seguranca?", "dados?", "ux?", "operacao?"],
+      "plano": ["arquiteto", "dev-dominio", "dados?", "operacao?", "norma-dominio"],
+      "codigo": ["revisor", "arquiteto", "seguranca?"],
+      "sob-demanda": ["arquiteto", "seguranca"],
+      "qa": ["qa"]
+    }
+  }
+}
+```
+
+That map has to keep up with the preset: a role the preset gains later does not reach a pack that
+declares its own `por_etapa`. `exige_pack` is a scope and opt-in rule, not access control: whoever
+controls the workspace config controls the pack; do not use it to decide who may do what or where data goes.
+
 ## CLI
 
 ```

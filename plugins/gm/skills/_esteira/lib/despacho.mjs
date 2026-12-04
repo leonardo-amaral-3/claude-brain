@@ -31,7 +31,9 @@ export function montarPrompt({ passo, card, fase = 1, arg = "", contexto = "", p
 export function argsClaude({ prompt, addDir }) {
   const a = ["-p", prompt, "--permission-mode", "auto", "--permission-prompts", "none"];
   if (addDir) a.push("--add-dir", addDir);
-  a.push("--disallowedTools", ...comoDisallowedTools(), "--output-format", "json");
+  // `stream-json` escreve enquanto a sessão trabalha (o vigia do condutor mede o tamanho da saída); o `claude -p`
+  // recusa `stream-json` sem `--verbose`, e com as mensagens parciais uma resposta longa também escreve bytes.
+  a.push("--disallowedTools", ...comoDisallowedTools(), "--output-format", "stream-json", "--verbose", "--include-partial-messages");
   return a;
 }
 
@@ -50,16 +52,51 @@ export function julgarLinha(ultima) {
   return erro(`última linha: «${ultima.slice(0, 80)}»`);
 }
 
-// Julga o texto JSON da saída do `claude -p` (`--output-format json`).
-export function julgarSaida(textoJson) {
-  const semLinha = (q) => ({ tipo: "erro", motivo: `saída sem linha de despacho (${q})` });
-  if (textoJson == null) return semLinha("arquivo de saída ausente");
-  let j;
+// Lê o objeto de resultado da saída do `claude -p` nas duas formas: `json` (um objeto só: sessões adotadas de antes da
+// troca, e os testes) ou `stream-json` (JSONL; vale o **último** evento `type:"result"`). Devolve o objeto ou null.
+function objetoResultado(texto) {
   try {
-    j = JSON.parse(textoJson);
+    const j = JSON.parse(texto);
+    // Um evento solto do stream (o `init` sozinho) não é resultado; o JSON da forma antiga sempre traz `result`.
+    if (j && typeof j === "object" && !Array.isArray(j) && (j.type === "result" || "result" in j || "is_error" in j)) return j;
   } catch {
-    return semLinha("JSON ilegível");
+    // não é um JSON único: segue como stream
   }
+  let ultimo = null;
+  for (const linha of String(texto).split("\n")) {
+    const l = linha.trim();
+    if (!l.startsWith("{")) continue;
+    try {
+      const o = JSON.parse(l);
+      if (o && o.type === "result") ultimo = o;
+    } catch {
+      // linha cortada (sessão morta no meio): ignora
+    }
+  }
+  return ultimo;
+}
+
+// `true` quando a saída já tem o resultado final (o arquivo do `stream-json` cresce antes do fim da sessão).
+export function temResultado(texto) {
+  if (texto == null || texto === "") return false;
+  return objetoResultado(texto) !== null;
+}
+
+// A linha `result` sozinha (JSON de uma linha), ou null: é o que o condutor guarda da saída depois de julgá-la (o
+// `stream-json --verbose` traz a saída das ferramentas, que não fica em disco).
+export function linhaResultado(texto) {
+  if (texto == null || texto === "") return null;
+  const j = objetoResultado(texto);
+  return j ? JSON.stringify(j) : null;
+}
+
+// Julga a saída do `claude -p` (`--output-format json` ou `stream-json`).
+export function julgarSaida(texto) {
+  const semLinha = (q) => ({ tipo: "erro", motivo: `saída sem linha de despacho (${q})` });
+  if (texto == null) return semLinha("arquivo de saída ausente");
+  const j = objetoResultado(texto);
+  // Uma linha só que não parseia é a forma `json` quebrada; várias linhas sem `result` é o stream incompleto.
+  if (!j) return semLinha(String(texto).trim().includes("\n") ? "sem evento result no stream" : "JSON ilegível");
   if (j.is_error) return semLinha(`is_error verdadeiro${j.subtype ? `: ${j.subtype}` : ""}`);
   const ultima = String(j.result ?? "").split("\n").map((l) => l.trim()).filter(Boolean).pop() || "";
   return julgarLinha(ultima);
