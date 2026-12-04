@@ -5,18 +5,23 @@
 //
 // Estado: a pasta $FALSO_DIR, escrita pelo teste e alterada por este arquivo e pelo claude-falso.mjs:
 //   config.json              {owner, repo, origin, projeto, bloqueado: {"<n>": "texto"}}   (só leitura)
-//   issues.json              {"<n>": {number, title, state, labels: [nomes], body, parent, subs: [n]}} (só leitura)
+//   issues.json              {"<n>": {number, title, state, labels: [nomes], body, parent, subs: [n],
+//                             author, authorAssociation}}; `parent` é <n> (mesmo repo) ou {repo, number};
+//                             a issue de outro repo mora na chave "<owner>/<repo>#<n>" (só leitura)
 //   comentarios/<n>.json     [{id, body, user, author, authorAssociation}]                  (mutável)
+//   fixados.json             [node_id]   os comentários fixados por pinIssueComment         (mutável)
 //   prs/<pr>.json            {number, state, url, headRefName, baseRefName, mergedAt}       (mutável)
 //   checks/<pr>.json         [{bucket}]   (ausente → "no checks reported")                  (só leitura)
 //   gh-chamadas.log          uma linha JSON por chamada
 //
 // A superfície é a que o condutor usa:
-//   issue view <n> --repo R --json …
+//   issue view <n> --repo R --json …   (com `author`, `authorAssociation` e `parent` {number, url} além do resto)
 //   api repos/R/issues/<n>/sub_issues | /parent | /comments
 //   api -X POST repos/R/issues/<n>/comments -F body=@arquivo   (o ensaio: resumos do condutor, paradas com marcador)
 //   api -X PATCH repos/R/issues/comments/<id> -F body=@arquivo
 //   api graphql -f query=…   (projectItems / ids da base e da issue / createLinkedBranch)
+//   api graphql -f query=mutation…pinIssueComment… -f id=<node_id>   (a ata do #174: fixar o comentário)
+// A listagem de comentários devolve também `author_association`, `node_id` e `html_url`, como o REST de verdade.
 //   pr list --repo R --head B --state all --json …
 //   pr checks <pr> --repo R --json bucket
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -50,6 +55,13 @@ const valorDe = (flag) => {
 function comentarios(n) {
   return lerJson(join("comentarios", `${n}.json`), []);
 }
+// O que o REST de verdade traz em cada comentário e o estado guardado pode não ter.
+const comoRest = (n) => (c) => ({
+  ...c,
+  author_association: c.author_association ?? c.authorAssociation,
+  node_id: c.node_id ?? `IC_${c.id}`,
+  html_url: c.html_url ?? `https://github.com/${config.owner || "own"}/${config.repo || "repo"}/issues/${n}#issuecomment-${c.id}`,
+});
 function prs() {
   const pasta = join(dir, "prs");
   if (!existsSync(pasta)) return [];
@@ -60,8 +72,23 @@ const issue = (n) => issues[String(n)] || falha(`gh-falso: issue ${n} não exist
 const [cmd, sub] = args;
 
 if (cmd === "issue" && sub === "view") {
-  const i = issue(args[2]);
-  saida({ number: i.number, title: i.title, state: i.state, body: i.body || "", labels: (i.labels || []).map((name) => ({ name })) });
+  // `--repo` de outro repo: a issue `"<owner>/<repo>#<n>"` do estado, quando existe (o pai de outro repo do #174).
+  const repoPedido = valorDe("--repo");
+  const deFora = repoPedido && repoPedido !== `${config.owner}/${config.repo}` ? issues[`${repoPedido}#${args[2]}`] : undefined;
+  const i = deFora || issue(args[2]);
+  const dono = config.owner || "own";
+  // `parent` como o `gh` de verdade: objeto com `number` e `url` (número → mesmo repo; {repo, number} → outro).
+  const pai = i.parent === undefined || i.parent === null ? null : typeof i.parent === "object" ? i.parent : { repo: `${dono}/${config.repo || "repo"}`, number: i.parent };
+  saida({
+    number: i.number,
+    title: i.title,
+    state: i.state,
+    body: i.body || "",
+    labels: (i.labels || []).map((name) => ({ name })),
+    author: { login: i.author || dono },
+    authorAssociation: i.authorAssociation || "OWNER",
+    parent: pai ? { number: pai.number, url: `https://github.com/${pai.repo}/issues/${pai.number}` } : null,
+  });
 }
 
 if (cmd === "pr" && sub === "list") {
@@ -104,6 +131,14 @@ if (cmd === "api") {
       if (r.status !== 0) falha(`gh-falso: ref ${ref} não existe na origin`);
       saida({ data: { repository: { id: "R_falso", issue: { id: `I_${numero}` }, ref: { target: { oid: r.stdout.trim() } } } } });
     }
+    if (q.includes("pinIssueComment")) {
+      const id = args.find((a) => a.startsWith("id="))?.slice(3) || /issueCommentId:\s*"([^"]+)"/.exec(q)?.[1];
+      if (!id) falha("gh-falso: pinIssueComment sem id");
+      const fixados = lerJson("fixados.json", []);
+      fixados.push(id);
+      writeFileSync(join(dir, "fixados.json"), JSON.stringify(fixados));
+      saida({ data: { pinIssueComment: { clientMutationId: null } } });
+    }
     if (q.includes("projectItems")) {
       issue(numero);
       const texto = (config.bloqueado || {})[numero];
@@ -122,11 +157,11 @@ if (cmd === "api") {
       if (!i.parent) falha("gh: Not Found (HTTP 404)");
       saida({ number: i.parent });
     }
-    saida(comentarios(m[1]));
+    saida(comentarios(m[1]).map(comoRest(m[1])));
   }
   // Comentários de um número que não é issue do estado (o de uma PR): lista o que houver, sem 404.
   const mPr = /^repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(alvo || "");
-  if (mPr && metodo === "GET") saida(comentarios(mPr[1]));
+  if (mPr && metodo === "GET") saida(comentarios(mPr[1]).map(comoRest(mPr[1])));
   if (mPr && metodo === "POST") {
     const campo = valorDe("-F") || valorDe("-f") || "";
     const corpo = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
@@ -135,7 +170,7 @@ if (cmd === "api") {
     lista.push({ id, body: corpo, user: { login: config.owner || "own" }, author: { login: config.owner || "own" }, author_association: "OWNER", authorAssociation: "OWNER" });
     mkdirSync(join(dir, "comentarios"), { recursive: true });
     writeFileSync(join(dir, "comentarios", `${mPr[1]}.json`), JSON.stringify(lista));
-    saida({ id });
+    saida({ id, node_id: `IC_${id}`, html_url: comoRest(mPr[1])({ id }).html_url });
   }
 
   const p = /^repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+)$/.exec(alvo || "");

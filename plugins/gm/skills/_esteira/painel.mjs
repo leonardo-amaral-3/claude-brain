@@ -269,6 +269,8 @@ export function papeisDaEtapa({ etapa, painel, papeis, sensivel, areas = null, o
   for (const item of lista) {
     const opcional = item.endsWith("?");
     const id = opcional ? item.slice(0, -1) : item;
+    // O Relator fecha a rodada (relator.mjs); não é revisor, nem por config nem por pack (também como `relator?`).
+    if (id === "relator") throw new ErroDeConfig(`o relator fecha a rodada, não a revisa: tire "relator" de por_etapa.${etapa}`);
     const papel = papeis.get(id);
     // Nenhum papel é pulado: um papel configurado que não existe (ou não serve à etapa) é erro, não omissão —
     // mesmo quando a condição o deixaria de fora.
@@ -496,12 +498,15 @@ function mcpDoBrain(env) {
   return { mcpServers: {} };
 }
 
-/** Os argumentos do `claude -p` do papel (a spec: `### F1` › Executor Claude). */
+/**
+ * Os argumentos do `claude -p` do papel (a spec: `### F1` › Executor Claude). Papel com `sem_brain: true`
+ * (o Relator e os votos da 2ª rodada; nunca vem de frontmatter) não leva as tools do brain.
+ */
 export function argumentosClaude({ papel, arquivoSettings, arquivoMcp, modelo }) {
   // `tools_claude` já foi conferido na carga: é subconjunto de PERMITIDAS. `--tools` leva os nomes base.
   const permitidas = papel.tools_claude ? papel.tools_claude.filter((t) => TOOLS_PAPEL_PERMITIDAS.has(t)) : PERMITIDAS;
   const tools = [...new Set(permitidas.map((t) => t.replace(/\(.*$/, "")))];
-  const brain = TOOLS_BRAIN.map((t) => `mcp__brain__${t}`);
+  const brain = papel.sem_brain ? [] : TOOLS_BRAIN.map((t) => `mcp__brain__${t}`);
   const args = [
     "-p",
     "--output-format", "json",
@@ -545,14 +550,15 @@ export function ambienteClaude(env) {
   return novo;
 }
 
-async function executarClaude({ papel, entrada, prompt, cwd, env, timeoutMs, falso, contextoBrain }) {
+/** O executor Claude de um papel. `sem_brain: true` → `--mcp-config` com `mcpServers` vazio e sem a checagem `sem-brain`. */
+export async function executarClaude({ papel, entrada, prompt, cwd, env, timeoutMs, falso, contextoBrain }) {
   const tmp = mkdtempSync(join(tmpdir(), "painel-claude-"));
   try {
     const arquivoSettings = join(tmp, "settings.json");
     const arquivoMcp = join(tmp, "mcp.json");
-    const mcp = mcpDoBrain(env);
+    const mcp = papel.sem_brain ? { mcpServers: {} } : mcpDoBrain(env);
     // Papel que precisa do brain sem o brain e sem o contexto já calculado: o parecer não finge que consultou.
-    if (papel.precisa_brain && !contextoBrain && !mcp.mcpServers.brain) return { falha: "sem-brain", detalhe: "o papel precisa do brain e não há mcpServers.brain nesta máquina" };
+    if (!papel.sem_brain && papel.precisa_brain && !contextoBrain && !mcp.mcpServers.brain) return { falha: "sem-brain", detalhe: "o papel precisa do brain e não há mcpServers.brain nesta máquina" };
     writeFileSync(arquivoSettings, JSON.stringify({ hooks: {}, disableAllHooks: true }));
     writeFileSync(arquivoMcp, JSON.stringify(mcp), { mode: 0o600 });
     const args = argumentosClaude({ papel, arquivoSettings, arquivoMcp, modelo: env.BRAIN_PAINEL_MODELO });
@@ -865,7 +871,7 @@ export function acharDivergencias(pareceres) {
 // Pool, gravação e CLI
 // ---------------------------------------------------------------------------------------------
 
-async function emParalelo(tarefas, limite) {
+export async function emParalelo(tarefas, limite) {
   const saida = new Array(tarefas.length);
   let proximo = 0;
   const operario = async () => {

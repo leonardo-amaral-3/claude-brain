@@ -10,6 +10,7 @@
 //   especificar  `#n`                      escreve planning/<pasta>/spec.md e sensibilidade.json (sem commit)
 //   planejar     `<pasta> --card n`        escreve as tasks de cards[n].tasks (sem commit)
 //   implementar  `… --task <arq>`          cria o arquivo do Toca:, vira o ✅ da task (salvo nas ações `*-sem-check`) e commita (Card: #n)
+//   implementar  `… --emenda <a>[,<b>] [--juntadas <ids>]`   a sessão de emenda do condutor (#174): estação `emenda`
 //   entregar     `… --card n`              abre a PR (estado em prs/)
 //   entregar     `… --card n --merge`      mergeia a PR (estado em prs/) e fecha em FIM
 //   qa           `<pasta> --card n [--superficie cli]`  fecha em FIM (o argumento fica no prompt gravado)
@@ -21,16 +22,30 @@
 // `fim` (implementar): faz a task como sempre (Toca, ✅, commit) e fecha em `FIM`, e não em `PROXIMO` (#163).
 // `fim-sem-check` (implementar): escreve o Toca e commita sem virar o ✅, e fecha em `FIM`.
 // `proximo-sem-check` (implementar): escreve o Toca e commita sem virar o ✅, e fecha no `PROXIMO` de sempre.
+// `emenda` (implementar, modo task, #174): acha um desvio. Não escreve o Toca, não vira o ✅ e não commita; grava a
+// proposta em `<git-common-dir>/esteira/emendas/<n>-t<id>-<AAAAMMDDTHHMMSS>.md` e fecha
+// `PROXIMO: passo:implementar <pasta> --card <n> --emenda <arquivo>`. Variações, para as guardas do condutor:
+// `nome` (outro nome-base), `link: true` (o arquivo é um link simbólico), `subir: true` (o caminho passa por `..`),
+// `rascunho: true` (deixa um arquivo sem commit na worktree), `commitar: true` (commita antes de fechar).
+// Estação `emenda` (a sessão `--emenda`): escreve as tasks de `tasks` (como o planejar), acrescenta à spec a linha
+// `<!-- emenda-falsa -->` e, com `cabecalho: "<id>"`, o `### Emenda <id> · ajuste`; `relato: true` roda o painel
+// (`sob-demanda`) e o `relator.mjs` de verdade (com o painel falso do teste) sobre a spec, com o tema da emenda;
+// `criterios: "<linha>"` acrescenta uma linha aos critérios de aceite; commita o que mudou (salvo
+// `semCommit: true`) e fecha `PROXIMO: passo:implementar <pasta> --card <n>`.
+// O início de cada sessão registra em sessoes.jsonl `emendada` (a spec que ela lê traz `<!-- emenda-falsa -->`).
+// `emenda` (entregar --merge, #174): desvio com a PR aberta; escreve `tasks`, emenda a spec (`cabecalho` opcional),
+// commita e fecha `PROXIMO: passo:implementar`, sem mergear.
 // `pedir-qa` (entregar): sem abrir PR, fecha em `PROXIMO: passo:qa` — com `commitar: true`, depois de commitar uma
 // correção (o head anda), como o `entregar` cujo portão recusa o head novo sem registro do QA.
-// `vezes: k` vale para as k primeiras chamadas da chave; depois ela sai do claude.json e o falso segue o de sempre.
+// `vezes: k` vale para as k primeiras chamadas da chave; depois ela deixa de valer e o falso segue a próxima chave, ou o de sempre.
 // chave = `<estacao>:<card>:<id da task>` | `<estacao>:<card>` | `<estacao>`, a mais específica vale;
-// estacao = spec | plan-tasks | implement | ship | ship-merge | qa. `caso` (a-e) escolhe o caso da PARADA (padrão b).
+// estacao = spec | plan-tasks | implement | emenda | ship | ship-merge | qa. `caso` (a-e) escolhe o caso da PARADA (padrão b).
 // A resposta usa `PROXIMO: passo:<id>`, `PARADA caso=<x>:` e `FIM:`.
 // Registro: $FALSO_DIR/sessoes.jsonl, uma linha por início e por fim, com o horário, para provar sobreposição.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const dir = process.env.FALSO_DIR;
 if (!dir) {
@@ -87,7 +102,7 @@ if (skill === "spec") {
   pasta = arg.split(/\s+/)[0];
   card = opcao(arg, "--card") ?? cab?.[2];
   task = opcao(arg, "--task");
-  estacao = { "plan-tasks": "plan-tasks", implement: "implement", ship: arg.includes("--merge") ? "ship-merge" : "ship" }[skill];
+  estacao = { "plan-tasks": "plan-tasks", implement: opcao(arg, "--emenda") ? "emenda" : "implement", ship: arg.includes("--merge") ? "ship-merge" : "ship" }[skill];
 }
 if (!estacao) {
   console.error(`claude-falso: skill desconhecida: ${skill}`);
@@ -95,16 +110,22 @@ if (!estacao) {
 }
 const idTask = task ? task.split("/").pop().split("-")[0] : undefined;
 const chaves = [`${estacao}:${card}:${idTask}`, `${estacao}:${card}`, estacao].filter((c) => !c.endsWith(":undefined"));
-const chave = chaves.find((c) => (config.comportamento || {})[c]);
+// O uso de cada chave com `vezes` é contado num arquivo próprio (`vezes-<chave>`, um byte por chamada, por
+// append): sessões paralelas de chaves diferentes não reescrevem o claude.json umas por cima das outras.
+const arqVezes = (c) => join(dir, `vezes-${c.replace(/[^\w.-]/g, "_")}`);
+const usadas = (c) => (existsSync(arqVezes(c)) ? readFileSync(arqVezes(c), "utf8").length : 0);
+const vale = (c) => {
+  const b = (config.comportamento || {})[c];
+  return Boolean(b) && (typeof b.vezes !== "number" || usadas(c) < b.vezes);
+};
+const chave = chaves.find(vale);
 const comportamento = chave ? config.comportamento[chave] : {};
-if (chave && typeof comportamento.vezes === "number") {
-  if (comportamento.vezes <= 1) delete config.comportamento[chave];
-  else config.comportamento[chave] = { ...comportamento, vezes: comportamento.vezes - 1 };
-  writeFileSync(join(dir, "claude.json"), JSON.stringify(config, null, 2));
-}
+if (chave && typeof comportamento.vezes === "number") appendFileSync(arqVezes(chave), "x");
 const cfgCard = (config.cards || {})[card] || {};
 
-registrar("inicio", { estacao, card, task: idTask });
+const specDaSessao = pasta ? join(planning(), pasta, "spec.md") : null;
+const emendada = Boolean(specDaSessao) && existsSync(specDaSessao) && readFileSync(specDaSessao, "utf8").includes("<!-- emenda-falsa -->");
+registrar("inicio", { estacao, card, task: idTask, emendada });
 const fim = (texto) => {
   registrar("fim", { estacao, card, task: idTask });
   responder(texto);
@@ -153,11 +174,87 @@ if (estacao === "plan-tasks") {
   fim(`Tasks escritas.\n\nPROXIMO: passo:implementar ${pasta} --card ${card}`);
 }
 
+const comum = () => resolve(process.cwd(), git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.trim());
+const dirTasks = () => join(planning(), pasta, "tasks", ...(cfgCard.fase ? [cfgCard.fase] : []));
+const escreverTasks = (lista) => {
+  const d = dirTasks();
+  mkdirSync(d, { recursive: true });
+  for (const t of lista || []) {
+    const novas = t.onda !== undefined;
+    const linhas = ["❌ Status: Not Started"];
+    if (novas) linhas.push(`Onda: ${t.onda}`, `Depende de: ${t.dep && t.dep.length ? t.dep.join(", ") : "—"}`, `Toca: ${t.toca.map((p) => `\`${p}\``).join(", ")}`);
+    writeFileSync(join(d, t.nome), [...linhas, "", `# Task ${t.nome}`, ""].join("\n"));
+  }
+};
+// Um carimbo AAAAMMDDTHHMMSS por proposta, distinto mesmo dentro do mesmo segundo (o contador soma segundos).
+const carimbo = () => {
+  const arq = join(dir, "emendas.cnt");
+  const k = existsSync(arq) ? Number(readFileSync(arq, "utf8")) + 1 : 0;
+  writeFileSync(arq, String(k));
+  return new Date(Date.UTC(2026, 11, 3, 12, 0, 0) + k * 1000).toISOString().slice(0, 19).replace(/[-:]/g, "");
+};
+
+if (estacao === "emenda") {
+  await esperar(comportamento.duracaoMs ?? 200);
+  const branch = opcao(arg, "--branch");
+  const atual = git("branch", "--show-current").stdout.trim();
+  if (branch && atual !== branch) fim(`Branch errada.\n\nPARADA caso=b: a worktree está em ${atual}, esperava ${branch}`);
+  escreverTasks(comportamento.tasks);
+  const arqSpec = join(planning(), pasta, "spec.md");
+  let spec = existsSync(arqSpec) ? readFileSync(arqSpec, "utf8") : "";
+  if (comportamento.criterios) spec = spec.replace(/(### Crit[ée]rios de aceite\n(?:.*\S.*\n)*)/, `$1${comportamento.criterios}\n`);
+  // A marca vai depois do título, fora dos critérios de aceite (que a conferência compara com a âncora).
+  spec = spec.includes("\n") ? spec.replace("\n", "\n<!-- emenda-falsa -->\n") : `${spec}\n<!-- emenda-falsa -->\n`;
+  if (comportamento.cabecalho) spec += `\n## Emendas\n\n### Emenda ${comportamento.cabecalho} · ajuste\n\nA equipe aprovou.\n`;
+  writeFileSync(arqSpec, spec);
+  if (comportamento.relato) {
+    const esteira = join(dirname(fileURLToPath(import.meta.url)), "..", "plugins", "gm", "skills", "_esteira");
+    const cardTxt = `${cab[0].match(/card=(\S+?)(?: |\])/)[1]}`;
+    const p = spawnSync(process.execPath, [join(esteira, "painel.mjs"), "sob-demanda", "--card", cardTxt, "--artefato", arqSpec, "--cwd", process.cwd()], { encoding: "utf8" });
+    let rodada = null;
+    try {
+      rodada = JSON.parse(p.stdout).rodada;
+    } catch {}
+    if (!rodada) fim(`Painel falhou.\n\nPARADA caso=c: painel ${p.status}: ${(p.stderr || "").trim().slice(0, 200)}`);
+    const r = spawnSync(process.execPath, [join(esteira, "relator.mjs"), "--rodada", rodada, "--card", cardTxt, "--tema", `Emenda ${comportamento.cabecalho} · ajuste`, "--sem-argumento", "--cwd", process.cwd()], { encoding: "utf8" });
+    if (r.status !== 0) fim(`Relator falhou.\n\nPARADA caso=c: relator ${r.status}: ${(r.stderr || "").trim().slice(0, 200)}`);
+  }
+  if (!comportamento.semCommit) {
+    git("add", "-A");
+    git("commit", "-q", "-m", `docs(${card}): emenda da spec`, "-m", `Card: #${card}`);
+  }
+  fim(`Emenda aplicada pela equipe.\n\nPROXIMO: passo:implementar ${pasta} --card ${card}`);
+}
+
 if (estacao === "implement") {
   const branch = opcao(arg, "--branch");
   const atual = git("branch", "--show-current").stdout.trim();
   if (branch && atual !== branch) fim(`Branch errada.\n\nPARADA caso=b: a worktree está em ${atual}, esperava ${branch}`);
   await esperar(comportamento.duracaoMs ?? config.duracaoMs ?? 1000);
+
+  if (comportamento.acao === "emenda") {
+    const pastaEmendas = join(comum(), "esteira", "emendas");
+    mkdirSync(pastaEmendas, { recursive: true, mode: 0o700 });
+    const nome = comportamento.nome || `${card}-t${idTask}-${carimbo()}.md`;
+    let valor = join(pastaEmendas, nome);
+    if (comportamento.link) {
+      const fora = join(dir, `fora-${nome}`);
+      writeFileSync(fora, "proposta fora da pasta\n");
+      symlinkSync(fora, valor);
+    } else if (comportamento.subir) {
+      writeFileSync(join(pastaEmendas, "..", nome), "proposta fora da pasta\n", { mode: 0o600 });
+      valor = `${pastaEmendas}/../emendas/../${nome}`;
+    } else {
+      writeFileSync(valor, `# Proposta de emenda da task ${idTask}\n\nO código contradiz a spec.\n`, { mode: 0o600 });
+    }
+    if (comportamento.rascunho) writeFileSync(join(process.cwd(), "rascunho.txt"), "rascunho do desvio\n");
+    if (comportamento.commitar) {
+      writeFileSync(join(process.cwd(), `antes-t${idTask}.txt`), "commit antes do desvio\n");
+      git("add", `antes-t${idTask}.txt`);
+      git("commit", "-q", "-m", `wip: task ${idTask}`, "-m", `Card: #${card}`);
+    }
+    fim(`Desvio da spec: proposta gravada.\n\nPROXIMO: passo:implementar ${pasta} --card ${card} --emenda ${valor}`);
+  }
 
   const arquivo = resolve(process.cwd(), task); // relativo à raiz, ou absoluto (planning no workspace)
   const texto = readFileSync(arquivo, "utf8");
@@ -200,6 +297,21 @@ if (estacao === "ship") {
     JSON.stringify({ number: numero, state: "OPEN", url: `https://github.com/falso/falso/pull/${numero}`, headRefName: branch, baseRefName: "dev", mergedAt: null }),
   );
   fim(`PR #${numero} aberta.\n\nPROXIMO: passo:entregar ${pasta} --card ${card} --merge`);
+}
+
+if (estacao === "ship-merge" && comportamento.acao === "emenda") {
+  // #174: desvio achado com a PR aberta. Emenda a spec (com `cabecalho`, o `### Emenda`), escreve as `tasks`,
+  // commita e fecha `PROXIMO: passo:implementar`, sem mergear.
+  await esperar(comportamento.duracaoMs ?? 200);
+  escreverTasks(comportamento.tasks);
+  const arqSpec = join(planning(), pasta, "spec.md");
+  let spec = existsSync(arqSpec) ? readFileSync(arqSpec, "utf8") : "";
+  spec = spec.includes("\n") ? spec.replace("\n", "\n<!-- emenda-falsa -->\n") : `${spec}\n<!-- emenda-falsa -->\n`;
+  if (comportamento.cabecalho) spec += `\n## Emendas\n\n### Emenda ${comportamento.cabecalho} · ajuste\n\nSem relato.\n`;
+  writeFileSync(arqSpec, spec);
+  git("add", "-A");
+  git("commit", "-q", "-m", `docs(${card}): emenda da spec com a PR aberta`, "-m", `Card: #${card}`);
+  fim(`Emenda com a PR aberta.\n\nPROXIMO: passo:implementar ${pasta} --card ${card}`);
 }
 
 if (estacao === "ship-merge") {

@@ -110,8 +110,17 @@ ambiente que a spec nomeia; premissa só provada no papel é ponto aberto. Um é
 fatiado pelos seus `## Pontos`, qualquer que seja o tamanho.
 
 É **spec viva**: emenda aprovada durante a implementação atualiza o `spec.md` *e* o comentário, com
-nota datada. A spec publicada nunca vira mentira histórica. Desvio que muda contrato com outra fase
-é `PARADA caso=b`.
+nota datada. A spec publicada nunca vira mentira histórica. Quem aprova a emenda é a equipe, não o
+humano (`## O Relator e a ata`); só para em `PARADA caso=b` a emenda que muda os `### Critérios de
+aceite` ou que a equipe recusa duas vezes.
+
+Escolha de produto que card, spec, argumento e decisões registradas não respondem também não para: a
+sessão escolhe, escreve em `## Technical Decisions` marcada `Escolha de produto`, com as duas saídas, e
+o painel e o Relator decidem. Depois de publicar o `gm:spec`, o passo grava a **âncora** dos critérios
+de aceite (`relator.mjs --ancorar`), contra a qual toda emenda futura é comparada. Numa
+re-especificação que responde a uma `PARADA caso=b`, a âncora anda **antes** do painel, com a resposta
+do humano (`--resposta-humana`); sem isso, toda rodada do Relator compararia os critérios novos com a
+âncora velha e pararia de novo. Card de fase de um épico usa a âncora do pai, dono do `gm:spec`.
 
 ### A política do workspace
 
@@ -238,6 +247,71 @@ ganhar depois não chega a ele sozinho. O exemplo completo está em [`pack.pt-BR
 `exige_pack` é regra de escopo e de opt-in, não controle de acesso: quem controla a config do workspace
 controla o pack; não use para decidir permissão ou envio de dado.
 
+## O Relator e a ata
+
+**O Relator fecha toda rodada que um passo roda.** Depois de cada `painel.mjs` de um passo
+(`spec-feature`, `spec-correcao`, `plano`, `codigo`, `sob-demanda`), o passo roda
+`plugins/gm/skills/_esteira/relator.mjs` sobre a rodada. O Relator é uma sessão `claude -p`
+independente, só leitura, sem o cérebro e com contexto novo — nunca a sessão que escreveu o artefato
+—, e o mandato dele é `plugins/gm/skills/_esteira/relator.md`, fora de `_papeis/`: não é revisor e não
+entra em `painel.por_etapa`. Ele agrupa os achados em decisões:
+
+- o que ninguém contesta fecha por **consenso**;
+- o que é divergência (a do painel, mesmo lugar com severidades diferentes, ou a que ele enxerga no
+  conteúdo) vira um **ponto**, e o script chama uma **2ª rodada só com os papéis do ponto**, que votam
+  `aplicar` ou `nao-aplicar` com argumento. Não há 3ª rodada;
+- ponto unânime na 2ª rodada fecha como `segunda-rodada`; ponto dividido, o Relator decide e o voto
+  vencido fica registrado (`fechamento: relator`).
+
+Os votos de cada papel e o veredito sobre o artefato da rodada (spec, plano, emenda, tratamento do G4)
+são calculados pelo script a partir dos pareceres e da 2ª rodada, nunca escritos pelo modelo. Rodada
+sem divergência e sem achado `alta` fecha pelo script, sem chamar o Relator (`atalho: true`). O
+resultado é um **relato** imutável em `<git-common-dir>/esteira/relatos/<rodada>.json` — fora da pasta
+da rodada, onde viraria parecer. O pedido do humano o script monta sozinho, do corpo do card e do pai
+(de autor permitido) e do texto do humano no argumento do despacho, que a sessão grava em
+`<git-common-dir>/esteira/pedidos/`, nunca na árvore de trabalho.
+
+Pelo código de saída: `0` relato válido, o passo aplica as decisões e segue; `3` alguma decisão
+**contradiz o pedido do humano** — o Relator a marca citando o trecho literal do pedido, ou o script
+vê os `### Critérios de aceite` da spec deixarem de bater com a âncora — e vira `PARADA caso=b`; `4`
+emenda recusada pela equipe; `1` o executor falhou duas vezes (uma nova tentativa, depois `caso=c`);
+`2` uso ou ambiente.
+
+**A ata.** Cada card tem **um** comentário `<!-- gm:ata -->`, de autor permitido, criado uma vez,
+fixado no card (melhor-esforço) e editado no lugar por `plugins/gm/skills/_esteira/lib/ata.mjs`. Cada
+item traz a decisão, os votos por papel (quem levantou ou votou, nominalmente, e os demais como `demais:
+não levantaram (<N>)`), o porquê, o descartado, como fechou e as referências (rodada, decisão do
+cofre). `ata.mjs --relato` gera os itens de um relato: o do artefato e um por decisão que não é
+consenso-aplicar, mais toda escolha de produto; `ata.mjs --item` grava a decisão que a sessão tomou
+sozinha pela regra da skill (rota, profundidade, recorte), com `fechamento: sessao`. Item validado
+entra num diário local antes do `POST`/`PATCH`, então uma falha de rede não o perde: a chamada seguinte
+publica. A ata não substitui o `lembrar`: os dois são feitos. O `gm:resumo` do condutor aponta para ela
+(`Decisões desta frente: <url>`). Quem revisa o card lê ali o que a equipe decidiu, quem concordou, por
+que aquela e o que ficou de fora; o relatório final de cada passo lista à parte toda decisão com voto
+vencido e toda escolha de produto.
+
+**Emenda pela equipe.** Quando um passo (`planejar`, `implementar` ou `entregar`) acha que uma
+decisão da spec está errada — desvio, decisão que caiu, premissa que falhou —, ele não para: escreve a
+proposta em `## Emendas` do `spec.md` (o que a spec decidia, o que o código mostrou, a mudança, as
+seções afetadas), roda o painel da spec sobre ela e fecha a rodada com o Relator. Aprovada (`0`), a
+emenda entra no `gm:spec` com nota datada, vai para a ata e para o `lembrar`, ganha a task que pedir, e
+a frente segue. Recusada (`4`), a proposta volta **uma** vez refeita, com id novo; a segunda recusa é
+`PARADA caso=b`. A que muda os critérios de aceite sai `3` sempre: muda o que o humano pediu.
+
+Em modo task a sessão não emenda: grava a proposta em `<git-common-dir>/esteira/emendas/`, desfaz só
+o que ela mesma escreveu e fecha `PROXIMO: passo:implementar <pasta> --card <n> --emenda <arquivo>`.
+O condutor, depois da onda, confere o caminho da proposta, remove a worktree e a branch daquela task
+(recusa e para em `caso=c` se ficaram sujas ou com commit) e abre **uma** sessão sequencial
+`implementar … --emenda <arquivos> --juntadas <ids>` na worktree da unidade, que emenda com todas as
+propostas numa rodada só e avalia as tasks irmãs que a onda juntou. A task nova entra na próxima onda.
+Teto de três sessões de emenda por unidade (`caso=d`). Antes do QA, e depois de cada sessão de
+emenda, `relator.mjs --conferir-emendas` exige um relato aprovado para cada `### Emenda` da spec:
+faltou → `caso=c`; critérios mudados → `caso=b`. Os textos do humano e as propostas da unidade são
+apagados quando ela conclui, e os de mais de 30 dias de unidade que não está ativa, ao iniciar.
+
+**O que já existe não muda.** Comentários `gm:decisao`, `gm:resumo`, `gm:parecer`, `gm:g4` e o parecer
+v1 ficam como estão; card em voo ganha a ata na primeira decisão depois do deploy.
+
 ## O portão de achados
 
 Nenhuma PR abre nem é mergeada com achado sem tratamento. Todo achado do painel sai de uma de quatro
@@ -310,7 +384,7 @@ O humano é chamado em cinco casos, e a lista não cresce por conveniência:
 | Caso | Quando |
 |---|---|
 | **a** | release ou hotfix: produção é do humano |
-| **b** | escolha de produto que card, spec, argumento e decisões registradas não respondem, ou desvio da spec |
+| **b** | decisão da equipe que contradiz o pedido do humano (`relator.mjs` sai `3`), emenda que a equipe recusa duas vezes, ou alvo que o argumento não nomeia |
 | **c** | teste ou QA que não dá para rodar ou que está vermelho, ambiente quebrado, `CLAUDE.md` que não declara o que o passo exige, merge que espera o humano |
 | **d** | orçamento da frente estourado |
 | **e** | ação irreversível: apagar, credencial, custo de nuvem, dado privado saindo da máquina, mudança de permissão |
@@ -453,16 +527,19 @@ A tabela do bloco tem três colunas por ponto de decisão. *Decide*: aprovar art
 (depois da crítica que o passo exige), escolher entre os caminhos que a skill oferece, commit e push na
 branch do card com a verificação verde, o **merge na `dev` da PR do próprio card** (só quando o
 `merge-dev.mjs` devolve `pode: true`: G4 de autor com escrita no repo, QA e painel verdes), a base `dev`
-da PR (outra só com `Motivo da base:` na spec) e remover, sem `--force`, a worktree e a branch de task
-que a frente criou depois de juntá-la. *Para*: o segundo revisor de spec sensível (a única parada que o
-argumento pode abrir, nomeando-a), alvo ambíguo, escolha de produto que nada registrado responde, desvio
-da spec, teste vermelho ou ambiente quebrado, e tudo que leva a produção — merge **na `main`**, tag,
+da PR (outra só com `Motivo da base:` na spec), remover, sem `--force`, a worktree e a branch de task
+que a frente criou depois de juntá-la, e — **pela equipe**, painel e Relator — a escolha de produto que
+nada registrado responde e o desvio da spec, a decisão que caiu e a emenda (`## O Relator e a ata`).
+*Para*: o segundo revisor de spec sensível (a única parada que o argumento pode abrir, nomeando-a), alvo
+ambíguo, decisão da equipe que contradiz o pedido do humano ou emenda que a equipe recusa duas vezes,
+teste vermelho ou ambiente quebrado, e tudo que leva a produção — merge **na `main`**, tag,
 release, deploy, instalação viva, apagar. *Não faz*: esperar CI, agendar retorno, rodar em segundo
 plano, devolver comando `/gm-*` para alguém digitar e perguntar o que o card, a spec ou o cofre já
 respondem.
 
 **Todo decide é registrado na hora**: a ferramenta de decisão do workspace (`lembrar`, onde o MCP
-`brain` roda), com o quê, o porquê e o descartado, e um comentário no card por etapa. O argumento ainda
+`brain` roda), com o quê, o porquê e o descartado, um comentário no card por etapa e, quando é decisão
+da frente (do Relator, uma emenda, um caminho que a skill oferece), um item do `gm:ata`. O argumento ainda
 carrega o que é do card: repo e número, onde trabalhar, as decisões que o obrigam, paradas além da
 tabela e fatos de ambiente que o `CLAUDE.md` não declara.
 
@@ -483,7 +560,7 @@ escreve uma linha JSON com cinco campos:
 - `porque`.
 
 `escala: true` é escalada obrigatória. Acontece em parada reservada ao humano (`producao`,
-`escolha-de-produto`), em `outro`, em confiança abaixo do limiar, em erro ou tempo esgotado do Jev, em
+`contradiz-pedido`), em `outro`, em confiança abaixo do limiar, em erro ou tempo esgotado do Jev, em
 resposta inválida, quando aquela tabela diverge da lista do script e quando quem respondeu foi o
 cliente falso (`BRAIN_JEV_FALSO` definida, mesmo vazia: `porque: "falso"`). `escala: false` deixa a
 categoria para a política de quem despacha. `desligado` (sem a flag ou sem a chave do cliente do Jev) e
@@ -492,7 +569,7 @@ já terminado, e não a sessão ao vivo: se ela não fechar em 5 s, o script sai
 é inferida, e a sessão nunca a declara.
 
 **Não ligue o uso `parada` em `BRAIN_JEV` antes de medir a confusão.** A categoria `gate-aberto`
-descreve, ao pé da letra, toda parada, e pode absorver uma reservada (`producao`, `escolha-de-produto`)
+descreve, ao pé da letra, toda parada, e pode absorver uma reservada (`producao`, `contradiz-pedido`)
 com confiança alta, que então sai `escala: false`. Até a medição com as paradas reais, com o aval do
 mantenedor para mandar os motivos ao Jev, o classificador fica desligado.
 
