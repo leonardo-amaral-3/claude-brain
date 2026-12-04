@@ -66,13 +66,16 @@ function tituloECorpo(aviso) {
   };
 }
 
+const semMarkup = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 export function notificar(aviso, { env = process.env, plataforma = process.platform } = {}) {
   const { titulo, corpo } = tituloECorpo(aviso);
   let cmd, args, via;
   if (env.GM_ESTEIRA_NOTIFICADOR) {
     [cmd, args, via] = [env.GM_ESTEIRA_NOTIFICADOR, [titulo, corpo], "GM_ESTEIRA_NOTIFICADOR"];
   } else if (plataforma === "linux") {
-    [cmd, args, via] = ["notify-send", ["-a", "esteira", "--", titulo, corpo], "notify-send"];
+    // Os daemons do Linux leem um pedaço de HTML no corpo (<a href>, <img>): o motivo vai escapado, como texto.
+    [cmd, args, via] = ["notify-send", ["-a", "esteira", "--", semMarkup(titulo), semMarkup(corpo)], "notify-send"];
   } else if (plataforma === "darwin") {
     args = ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", titulo, corpo];
     [cmd, via] = ["osascript", "osascript"];

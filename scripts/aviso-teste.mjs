@@ -101,6 +101,11 @@ chmodSync(falso, 0o755);
     const recebidos = existsSync(registro) ? JSON.parse(readFileSync(registro, "utf8")) : [];
     afirmar(n.ok === true && n.via === "notify-send", `notify-send falso chamado (${JSON.stringify(n)})`);
     afirmar(recebidos[0] === "-a" && recebidos[1] === "esteira" && recebidos[2] === "--" && recebidos[4].startsWith("--icon"), `notify-send recebe \`--\` antes do título e do corpo (${JSON.stringify(recebidos)})`);
+    rmSync(registro, { force: true });
+    const markup = gravarAviso(dir, { card: "dono/repo#175", unidade: 175, estacao: "qa", caso: "b", motivo: '<a href="x">a & b</a>', agora: 7 });
+    notificar(markup, { env: { ...env, PATH: `${bin}:${env.PATH}` }, plataforma: "linux" });
+    const comMarkup = existsSync(registro) ? JSON.parse(readFileSync(registro, "utf8")) : [];
+    afirmar(String(comMarkup[4]).startsWith("&lt;a href=\"x\"&gt;a &amp; b&lt;/a&gt;"), `notify-send recebe o corpo sem markup (${JSON.stringify(comMarkup[4])})`);
   }
 }
 
