@@ -124,6 +124,13 @@ console.log("segundo-humano.mjs: a linha vem só do CLAUDE.md do repo em origin/
     head = g(repo, "rev-parse", "HEAD").stdout.trim();
     afirmar(mexeNaLinha({ base: "dev", head, git }) === true, "PR que acrescenta a linha num CLAUDE.md de subpasta → true");
     afirmar(mexeNaLinha({ base: "dev", head: "0".repeat(40), git }) === true, "head que não existe → true (fail-closed)");
+    // `.gitattributes` com `CLAUDE.md -diff` (ou `binary`) não esconde a linha: o diff sai com `--text`.
+    g(repo, "checkout", "-q", "-B", "feat/3-z", "dev");
+    writeFileSync(join(repo, ".gitattributes"), "CLAUDE.md -diff\n*.md binary\n");
+    g(repo, "add", "-A");
+    g(repo, "commit", "-q", "-m", "attr");
+    head = commitar(md("- **Segundo humano**: sim"));
+    afirmar(mexeNaLinha({ base: "dev", head, git }) === true, "PR que marca CLAUDE.md como -diff/binary e muda a linha → true");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

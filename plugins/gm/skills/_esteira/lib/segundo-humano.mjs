@@ -30,11 +30,14 @@ export function segundoHumano({ base, git }) {
   return { valor: valor === "nao" ? "nao" : "sim", fonte: "repo" };
 }
 
-/** O diff `origin/<base>...<head>` muda uma linha `Segundo humano` de um `CLAUDE.md`? Erro de leitura → `true` (fail-closed). */
+/**
+ * O diff `origin/<base>...<head>` muda uma linha `Segundo humano` de um `CLAUDE.md`? Erro de leitura → `true`
+ * (fail-closed). `--text` e `--no-textconv`: um `.gitattributes` da PR (`-diff`, `binary`, driver) não esconde a linha.
+ */
 export function mexeNaLinha({ base, head, git }) {
   let r;
   try {
-    r = git(["diff", "--no-color", "--no-ext-diff", "-U0", `origin/${base}...${head}`, "--", "*CLAUDE.md"]);
+    r = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-U0", `origin/${base}...${head}`, "--", "*CLAUDE.md"]);
   } catch {
     return true;
   }
