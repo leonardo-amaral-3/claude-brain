@@ -43,6 +43,7 @@ import { escolherRodada, gitPadrao, herdaRevisao, lerPareceresDeComentarios, ler
 import { autoresDaConfig, consultarSensivel, lerConfig, papeisDaEtapa, qaDaConfig } from "./lib/portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, caminhoDoRegistro, criteriosDoPortao, lerFalas, lerRegistro } from "./lib/qa-evidencia.mjs";
 import { autoresPermitidos, cardDaIssue, cardDaPrConferido, caminhoDaRodada, comentarioPermitido, lerRodadaArquivada, lerTratamento, refutacaoAnteriorValida } from "./lib/tratamento.mjs";
+import { caminhosDeMaquina, parecerPublicavel } from "./lib/sem-caminho.mjs";
 
 const MODOS = ["--local", "--publicar", "--so-comentarios"];
 const COM_VALOR = ["--repo", "--pr", "--base", "--spec", "--tratamento", "--criterios", "--config", "--autores", "--papeis", "--head", "--card", "--cwd"];
@@ -655,25 +656,55 @@ function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, todos
       corposExtras.push({ rodada: x.rodada, corpo: corpoDoTratamento(texto, x.rodada) });
     }
   }
+
+  // #193: o repo pode ser público e um caminho de máquina num corpo entrega o usuário e a árvore de pastas. O
+  // parecer sai na cópia publicável (o caminho do artefato e as raízes das worktrees trocados pelo que se sabe, o
+  // resto pelo rótulo); o tratamento, escrito pela sessão, é recusado com o remédio. Todo corpo que esta execução
+  // vai escrever é conferido aqui, antes de qualquer escrita, e os bytes conferidos são os enviados.
+  const jaPublicados = new Set(lerPareceresDeComentarios({ comentarios, autores }).lidos.map((l) => l.parecer?.id_parecer).filter(Boolean));
+  const raizes = raizesDasWorktrees(a.cwd);
+  const corposPareceres = [];
+  // Os de cada rodada extra (deduplicados) e, por último, os da escolhida; os já na PR ficam de fora.
+  const aPublicar = [...extras.flatMap((x) => todosLocais.filter((p) => p.rodada === x.rodada)), ...pareceres.filter((p) => p.rodada === rodada.rodada)];
+  const vistos = new Set(jaPublicados);
+  for (const p of aPublicar) {
+    if (vistos.has(p.id_parecer)) continue;
+    vistos.add(p.id_parecer);
+    corposPareceres.push({ id: p.id_parecer, rodada: p.rodada, papel: p.papel, corpo: corpoDoParecer(parecerPublicavel(p, { raizes })) });
+  }
+  for (const c of corposPareceres) {
+    const nomes = caminhosDeMaquina(c.corpo);
+    if (nomes.length > 0) falhas.push(`caminho de máquina no corpo de ${c.id} (${nomes.join(", ")}): nada publicado`);
+  }
+  // Tratamento já na PR, igual, de autor permitido: o --publicar não o reescreve (`igual`), então não é conferido.
+  const jaNaPr = (corpo, r) => ultimoG4(comentarios, r, autores)?.body.trim() === corpo.trim();
+  if (corpoTratamento !== null && rodada.rodada && !jaNaPr(corpoTratamento, rodada.rodada)) {
+    const nomes = caminhosDeMaquina(corpoTratamento);
+    if (nomes.length > 0) falhas.push(`caminho de máquina no corpo de tratamento ${rodada.rodada} (${nomes.join(", ")}): nada publicado; reescreva o arquivo de --tratamento sem o caminho e rode --local de novo`);
+  }
+  for (const c of corposExtras) {
+    if (jaNaPr(c.corpo, c.rodada)) continue;
+    const nomes = caminhosDeMaquina(c.corpo);
+    if (nomes.length > 0) falhas.push(`caminho de máquina no tratamento arquivado da rodada ${c.rodada} (${nomes.join(", ")}): nada publicado; reescreva o arquivo dessa rodada em rodadas/ do card e rode --local de novo`);
+  }
   if (falhas.length > 0 || !ok) return { ...saida, ok: false, falhas, notas, publicados: [], tratamento: null, check: null };
 
-  const jaPublicados = new Set(lerPareceresDeComentarios({ comentarios, autores }).lidos.map((l) => l.parecer?.id_parecer).filter(Boolean));
   const publicados = [];
   // Uma pasta por execução: duas publicações ao mesmo tempo não dividem o arquivo do corpo.
   const raizPublicacao = join(dirname(git.dirDePareceres()), "publicacao");
   mkdirSync(raizPublicacao, { recursive: true });
   const dir = mkdtempSync(join(raizPublicacao, "pub-"));
-  const publicarPareceres = (lista) => {
-    for (const p of lista) {
-      if (jaPublicados.has(p.id_parecer)) continue;
-      const corpo = corpoDoParecer(p);
-      if (corpo.length > LIMITE_COMENTARIO) throw new ErroDeUso(`parecer ${p.id_parecer} grande demais para um comentário (${corpo.length} caracteres)`);
-      const arquivo = join(dir, `${p.rodada}-${p.papel}.md`);
-      writeFileSync(arquivo, corpo);
-      const r = gh(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", arquivo]);
-      if (r.status !== 0) throw new ErroDeUso(`gh pr comment falhou em ${p.id_parecer}: ${r.stderr.trim()} (já publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
-      jaPublicados.add(p.id_parecer);
-      publicados.push(p.id_parecer);
+  // Publica os corpos conferidos acima (`corposPareceres`) da rodada pedida.
+  const publicarPareceres = (r) => {
+    for (const c of corposPareceres) {
+      if (c.rodada !== r || jaPublicados.has(c.id)) continue;
+      if (c.corpo.length > LIMITE_COMENTARIO) throw new ErroDeUso(`parecer ${c.id} grande demais para um comentário (${c.corpo.length} caracteres)`);
+      const arquivo = join(dir, `${c.rodada}-${c.papel}.md`);
+      writeFileSync(arquivo, c.corpo);
+      const res = gh(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", arquivo]);
+      if (res.status !== 0) throw new ErroDeUso(`gh pr comment falhou em ${c.id}: ${res.stderr.trim()} (já publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
+      jaPublicados.add(c.id);
+      publicados.push(c.id);
     }
   };
 
@@ -687,9 +718,7 @@ function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, todos
     if (Number.isFinite(pubT?.editadoEm) && (editadoEm === null || pubT.editadoEm > editadoEm)) editadoEm = pubT.editadoEm;
   };
   for (const x of extras) {
-    const unicos = new Map();
-    for (const p of todosLocais) if (p.rodada === x.rodada && !unicos.has(p.id_parecer)) unicos.set(p.id_parecer, p);
-    publicarPareceres([...unicos.values()]);
+    publicarPareceres(x.rodada);
     const c = corposExtras.find((y) => y.rodada === x.rodada);
     if (c) {
       const pubT = publicarTratamento({ a, gh, dir, corpo: c.corpo, rodada: x.rodada, comentarios, autores, publicados });
@@ -697,7 +726,7 @@ function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, todos
       marcarEdicao(pubT);
     }
   }
-  publicarPareceres(pareceres.filter((x) => x.rodada === rodada.rodada));
+  publicarPareceres(rodada.rodada);
 
   const pubT = corpoTratamento === null ? null : publicarTratamento({ a, gh, dir, corpo: corpoTratamento, rodada: rodada.rodada, comentarios, autores, publicados });
   const tratamento = pubT?.estado ?? null;
@@ -843,8 +872,7 @@ function publicarTratamento({ a, gh, dir, corpo, rodada, comentarios, autores, p
   const falhou = (o, r) => new ErroDeUso(`${o} falhou no tratamento: ${r.stderr.trim()} (gm:parecer publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
   const arquivo = join(dir, `tratamento-${rodada}.md`);
   writeFileSync(arquivo, corpo);
-  const marcador = new RegExp(`<!--\\s*gm:g4\\s+rodada=${rodada.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*-->`);
-  const ultimo = comentarios.filter((c) => typeof c?.body === "string" && marcador.test(c.body) && comentarioPermitido(c, autores)).at(-1);
+  const ultimo = ultimoG4(comentarios, rodada, autores);
   const criar = () => {
     const r = gh(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", arquivo]);
     if (r.status !== 0) throw falhou("gh pr comment", r);
@@ -869,6 +897,23 @@ function publicarTratamento({ a, gh, dir, corpo, rodada, comentarios, autores, p
     /* resposta sem JSON: fica o marco conservador */
   }
   return { estado: "atualizado", comentario: id, editadoEm };
+}
+
+/** O último comentário `gm:g4 rodada=<rodada>` de autor permitido (o que vale; `undefined` sem nenhum). */
+function ultimoG4(comentarios, rodada, autores) {
+  const marcador = new RegExp(`<!--\\s*gm:g4\\s+rodada=${rodada.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*-->`);
+  return comentarios.filter((c) => typeof c?.body === "string" && marcador.test(c.body) && comentarioPermitido(c, autores)).at(-1);
+}
+
+/** As raízes de todas as worktrees do repo (`git worktree list --porcelain`); falhou → `[]`, sem erro (#193). */
+function raizesDasWorktrees(cwd) {
+  try {
+    const r = spawnSync("git", ["worktree", "list", "--porcelain"], { encoding: "utf8", timeout: 120000, cwd });
+    if (r.error || r.status !== 0) return [];
+    return r.stdout.split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length)).filter(Boolean);
+  } catch {
+    return [];
+  }
 }
 
 function ehPontoDeEntrada() {
