@@ -6,6 +6,7 @@
 // Sai 0 se tudo passa, 1 se algum caso falha (vermelho: a PR não abre), 2 se o ambiente não deixa medir.
 // (Não confundir com brain-mcp/scripts/painel-teste.mjs, que é da telemetria do #66.)
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, readlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -162,6 +163,22 @@ console.log("spec-feature: um parecer por papel, no contrato, gravado fora da á
   afirmar(igual(Object.keys(p).sort(), [...campos, ...acrescimos].sort()), "os campos do parecer são os do contrato mais os acréscimos da emenda");
   afirmar(p.card === "dono/repo#7" && p.repo === "dono/repo" && p.range === null && p.artefato.sha256.length === 64, "o parecer diz de que card, repo e artefato é");
   afirmar(igual(P.validarParecer(p), []) && P.lerRodada(r.saida.dir).length === 3, "validarParecer aceita o gravado; lerRodada lê os três");
+  // `artefato.sha256_corpo` (#177): o sha256 sem a seção `## Pareceres do painel`; igual ao sha256 sem ela.
+  const shaDe = (t) => createHash("sha256").update(t).digest("hex");
+  const textoSpec = readFileSync(a.arqSpec, "utf8");
+  afirmar(!textoSpec.includes("## Pareceres do painel") && p.artefato.sha256_corpo === p.artefato.sha256 && p.artefato.sha256 === shaDe(textoSpec), "sem a seção de pareceres, sha256_corpo é o sha256 do artefato");
+  afirmar(!a.chamadas()[0].stdin.includes("sha256_corpo"), "o sha256_corpo fica no parecer: o envelope do papel não muda");
+  {
+    const corpo = "# Spec\n\n## Contexto\nx\n\n";
+    gravar(a.arqSpec, `${corpo}## Pareceres do painel\n\nrodada 1: ok\n`);
+    const r2 = a.rodar("spec-feature", ["--sensivel", "nao"]);
+    const p2 = a.parecer(r2.saida, "seguranca");
+    afirmar(p2.artefato.sha256_corpo === shaDe(corpo) && p2.artefato.sha256 !== p2.artefato.sha256_corpo, "com a seção no fim, sha256_corpo é o do texto sem ela");
+    gravar(a.arqSpec, `${corpo}## Pareceres do painel\n\nrodada 2: ok\n\n## Depois\ny\n`);
+    const r3 = a.rodar("spec-feature", ["--sensivel", "nao"]);
+    afirmar(a.parecer(r3.saida, "seguranca").artefato.sha256_corpo === shaDe(`${corpo}## Depois\ny\n`), "a seção sai do heading até o próximo `## `");
+    gravar(a.arqSpec, textoSpec);
+  }
   afirmar(!readdirSync(r.saida.dir).some((f) => f.endsWith(".tmp")), "nenhum temporário de gravação fica na rodada");
   afirmar(p.versao === 1 && p.id_parecer === `${r.saida.rodada}/arquiteto` && p.estado === "ok", "versao 1, id_parecer e estado ok");
   afirmar(p.executor === "claude" && p.executor_pedido === "claude" && p.modelo === "modelo-falso-1", "executor, executor_pedido e modelo gravados");

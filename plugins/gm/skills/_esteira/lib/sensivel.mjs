@@ -19,7 +19,8 @@
 //   node sensivel.mjs --categorias --spec <caminho do spec.md>
 // O segundo só lê: responde se a spec, como está agora, já foi classificada e saiu limpa (card #81, F3
 // do #78 — é a condição `sensivel` do merge na dev do passo `entregar`). Não chama o Jev, não escreve nada e não
-// lê a política: só o registro. O terceiro imprime as categorias efetivas do workspace da spec.
+// lê a política: só o registro. Diz também `soFailClosed` (#177): sensível só por motivos de `FAIL_CLOSED`,
+// com o `jev` (motivo do Jev da última rodada) nesse caso. O terceiro imprime as categorias efetivas do workspace da spec.
 // Saída: uma linha JSON no stdout, código 0 com qualquer veredito; código 2 é erro de uso ou de
 // ambiente (a mensagem em pt-BR vai ao stderr); qualquer outro código é falha do script.
 import { createHash } from "node:crypto";
@@ -533,6 +534,24 @@ async function executar(argv) {
   };
 }
 
+// Os motivos que vêm só da regra fail-closed (o Jev fora do ar, sem opt-in ou sem certeza), e não de um
+// "sim" de alguém: `autor` e `jev-sim` nunca entram (#177, decisão 2 da spec).
+export const FAIL_CLOSED = ["jev-indisponivel", "confianca-baixa"];
+
+// O motivo do Jev na rodada (o que a nota do merge mostra, para quem ler saber que o classificador não
+// rodou): os motivos de indisponibilidade distintos, e "confiança baixa" quando ele respondeu "não" sem
+// certeza. Rodada sem o campo (registro antigo) → "desconhecido". Nunca lança.
+export function motivoDoJev(rodada) {
+  const motivos = new Set();
+  const categorias = rodada?.categorias !== null && typeof rodada?.categorias === "object" ? Object.values(rodada.categorias) : [];
+  for (const c of categorias) {
+    const jev = c?.jev;
+    if (jev?.estado === "indisponivel" && typeof jev.motivo === "string" && jev.motivo !== "") motivos.add(jev.motivo);
+    else if (jev?.estado === "ok" && jev.resposta === "nao" && !(jev.confianca >= LIMIAR)) motivos.add("confiança baixa");
+  }
+  return motivos.size > 0 ? [...motivos].join(", ") : "desconhecido";
+}
+
 // `--consultar --spec <caminho>`: só esses dois, em qualquer ordem, sem repetição.
 function lerArgumentosConsulta(argv) {
   let spec;
@@ -571,7 +590,9 @@ function consultar(argv) {
   }
   const sha256 = createHash("sha256").update(bytesDoSpec).digest("hex");
 
-  const sensivel = (motivo, linha = `Spec sensível: sim — ${motivo}`) => ({ sensivel: true, motivo, linha });
+  // `soFailClosed` (#177) só é `true` no ramo "união não vazia" com todo motivo de toda categoria afetada em
+  // FAIL_CLOSED; em todo o resto é `false`, e o `merge-dev` não dispensa nada.
+  const sensivel = (motivo, linha = `Spec sensível: sim — ${motivo}`) => ({ sensivel: true, motivo, linha, soFailClosed: false });
   let registro;
   try {
     registro = lerRegistro(join(dirname(caminhoSpec), REGISTRO));
@@ -584,8 +605,15 @@ function consultar(argv) {
   if (ultima?.sha256 !== sha256) return sensivel("spec mudou depois da classificação");
   const doRegistro = categoriasDoRegistro(registro);
   const afetadas = doRegistro.filter((c) => registro.uniao[c].length > 0);
-  if (afetadas.length > 0) return sensivel(`união não vazia: ${afetadas.join(", ")}`, montarLinha(registro.uniao, doRegistro));
-  return { sensivel: false, motivo: "classificada sem motivo", linha: montarLinha(registro.uniao, doRegistro) };
+  if (afetadas.length > 0) {
+    const saida = sensivel(`união não vazia: ${afetadas.join(", ")}`, montarLinha(registro.uniao, doRegistro));
+    if (afetadas.every((c) => registro.uniao[c].every((m) => FAIL_CLOSED.includes(m)))) {
+      saida.soFailClosed = true;
+      saida.jev = motivoDoJev(ultima);
+    }
+    return saida;
+  }
+  return { sensivel: false, motivo: "classificada sem motivo", linha: montarLinha(registro.uniao, doRegistro), soFailClosed: false };
 }
 
 // `--categorias --spec <caminho>`: só esses dois, em qualquer ordem, sem repetição. Imprime as categorias

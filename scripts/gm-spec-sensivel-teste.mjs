@@ -684,6 +684,28 @@ console.log("CLI --consultar: só lê o registro, sem Jev e sem escrever (R3.1, 
     s = linhaJson(consultar());
     afirmar(s?.sensivel === true && s.motivo === "união não vazia: dado, migration", "união não vazia → true, motivo lista as categorias");
     afirmar(s?.linha === "Spec sensível: sim — autor (dado); Jev indisponível (migration)", "a linha de união é a de montarLinha");
+    afirmar(s?.soFailClosed === false && !("jev" in s), "`autor` na união → soFailClosed false (#177)");
+
+    // soFailClosed (#177): true só na união não vazia com todo motivo em jev-indisponivel/confianca-baixa.
+    const jevFora = { estado: "indisponivel", motivo: "desligado" };
+    const rodadaJev = { sha256: sha, categorias: { dado: { motivos: ["jev-indisponivel"], jev: jevFora }, migration: { motivos: ["confianca-baixa"], jev: { estado: "ok", resposta: "nao", confianca: 0.7 } } } };
+    writeFileSync(registroPath, registroCom([rodadaJev], { ...vazia, dado: ["jev-indisponivel"], migration: ["confianca-baixa", "jev-indisponivel"] }));
+    s = linhaJson(consultar());
+    afirmar(s?.sensivel === true && s.soFailClosed === true && s.jev === "desligado, confiança baixa", "só jev-indisponivel e confianca-baixa → soFailClosed true, com o motivo do Jev da última rodada");
+    writeFileSync(registroPath, registroCom([{ sha256: sha }], { ...vazia, dado: ["jev-indisponivel"] }));
+    s = linhaJson(consultar());
+    afirmar(s?.soFailClosed === true && s.jev === "desconhecido", "rodada sem o Jev gravado (registro antigo) → jev desconhecido");
+    writeFileSync(registroPath, registroCom([{ sha256: sha }], { ...vazia, dado: ["jev-indisponivel"], deploy: ["jev-sim"] }));
+    afirmar(linhaJson(consultar())?.soFailClosed === false, "`jev-sim` numa categoria → soFailClosed false");
+    writeFileSync(registroPath, registroCom([{ sha256: "0".repeat(64) }], { ...vazia, dado: ["jev-indisponivel"] }));
+    afirmar(linhaJson(consultar())?.soFailClosed === false, "spec mudou depois da classificação → soFailClosed false");
+    writeFileSync(registroPath, "{ nao e json");
+    afirmar(linhaJson(consultar())?.soFailClosed === false, "registro ilegível → soFailClosed false");
+    writeFileSync(registroPath, limpo);
+    afirmar(linhaJson(consultar())?.soFailClosed === false, "não sensível → soFailClosed false");
+    rmSync(registroPath);
+    afirmar(linhaJson(consultar())?.soFailClosed === false, "sem registro → soFailClosed false");
+    writeFileSync(registroPath, limpo);
 
     // Nunca chamou o Jev nem escreveu: sem marcador, e a pasta só tem os dois arquivos.
     afirmar(!existsSync(marcador), "o cliente do Jev nunca foi carregado, com o opt-in ligado");
@@ -893,7 +915,9 @@ console.log("política: categorias efetivas, registro versionado e linha de regi
           const r = spawnSync(process.execPath, [caminhoModulo, "--consultar", "--spec", join(raizRepo, caminho)], { env, encoding: "utf8", timeout: 30000 });
           let obtido = null;
           try { obtido = JSON.parse(r.stdout); } catch { /* falha abaixo */ }
-          afirmar(r.status === 0 && igual(obtido, saida), `${caminho}: mesmo sensivel, motivo e linha (${rotulo})`);
+          // Só os três campos do contrato: os aditivos (`soFailClosed`, `jev`, do #177) não mudam a referência.
+          const tres = (o) => (o ? { sensivel: o.sensivel, motivo: o.motivo, linha: o.linha } : o);
+          afirmar(r.status === 0 && igual(tres(obtido), tres(saida)), `${caminho}: mesmo sensivel, motivo e linha (${rotulo})`);
         }
       }
     } finally {
