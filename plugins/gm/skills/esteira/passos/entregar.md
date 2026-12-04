@@ -187,6 +187,14 @@ With `--rodada <id>` in the argument and that round's head equal to `HEAD`, skip
 one. Otherwise it runs after the gate is green, over the whole range of the branch. The reviewers are not the session that wrote the
 code: the panel runs each role in its own executor.
 
+**Delta rounds.** From the unit's second `codigo` round on, the conductor reviews only what is new: stage
+`codigo-delta`, `--range <head of the previous ok round>..HEAD` and `--base-ref origin/<base>`. A delta round is valid
+only as a link of a **chain** that ends in a whole `codigo` round, every link with every role `ok` and a valid
+handling; the gate (`escolherRodada`) refuses a delta round without that chain, and `--publicar` posts every link.
+Each role's prompt also carries `refutados_anteriores` (the findings refuted in earlier rounds of the same card: id,
+role, severity, title, file and line, never the refutation text) and, when the spec has a `## Emendas` (or
+`## Emenda …`) section, the note that the amendment prevails over the body.
+
 1. Write the range file if needed and run, from the worktree:
    `node "<skills>/_esteira/painel.mjs" codigo --card <repo>#<n> --artefato <spec.md> --range origin/<base>..HEAD`
    (`--artefato` is the spec, or the `gm:spec-ref` text saved to a scratch file for an epic phase). Exit `0` = every
@@ -220,6 +228,28 @@ Extra scope is what the review exists to catch: never reintroduce it by "fixing"
 not a bug becomes a commit only when it closes an acceptance criterion; otherwise it is `aceito` (if `baixa`) or
 `refutado` with the reason.
 
+**From the unit's second `codigo` round on, only `alta` reopens the cycle.** A commit moves the head and costs a new
+QA and a new round, so:
+
+- `alta` → `corrigido` (or `refutado`, with its `concorda:`), as above.
+- `media` and `baixa` → `card #<f>`, where `<f>` is **one** follow-up card for the unit, or `aceito:` (only `baixa`).
+  Never a commit. The follow-up card is opened through `gm-triage` the first time, titled
+  `Follow-up da entrega do #<n>`, origem = "achados média/baixa da entrega do card #<n>"; its number is written to
+  `<git-common-dir>/esteira/card/<n>/follow-up` and read from there **before** creating one, so later rounds edit the
+  same card's body with the new findings instead of opening another. The body carries only title, role, severity and
+  `arquivo:linha` of each finding (the evidence stays in the local `rodadas/` history) and goes through the repo's
+  `node scripts/sem-dominio.mjs` (when the repo has it: a public one) before it is published. It must cite the PR (the gate refuses a `card #<f>` that does
+  not): right after `gh pr create`, or at creation when the PR already exists, the card gets the line `PR: #<pr>`.
+- A finding of the **`seguranca`** role never goes to the follow-up card, in any round (the repo may be public):
+  `corrigido` or `refutado`.
+- A finding that repeats one of `refutados_anteriores` (same role, same file, line within 10, same title after
+  normalizing) and whose title does not start with `[retoma ` → `refutado: já refutado em <id anterior>`. It holds
+  only when that earlier refutation was valid; on an `alta` it still needs `concorda:` from **this** round. A title
+  starting with `[retoma <id>]` brings new evidence: handle it on its own.
+
+The conductor does not block a commit after a round with no `alta`; it records the warning in `u.avisos`, which the
+card summary shows.
+
 **The handling file** (a scratch file outside the tree, **one per card**: `<git-common-dir>/esteira/card/<n>/tratamento.md`, rewritten each round with one line per finding the gate evaluates; the `portao-pr.js` hook reads it from there, so parallel fronts of the same repo never share it):
 
 ```markdown
@@ -229,7 +259,17 @@ Portão local: verde em <sha do head> (<comandos> → <resultado>)
 <id do achado>: refutado: <evidência> concorda: <rodada>/<papel>
 <id do achado>: card #<n>
 <id>, <id>: aceito: <motivo>
+<id do achado>: refutado: já refutado em <id anterior>
 ```
+
+When `--local` judges a handling file valid, it copies the same bytes to
+`<git-common-dir>/esteira/card/<n>/rodadas/<rodada>.md`: that is the history the panel reads for
+`refutados_anteriores` and the chain is validated against before the PR exists.
+
+A round whose findings were fixed by commits is never archived on its own head (the fix commit is not there yet).
+On the next pass (a `codigo-delta` round over the fix), the handling file carries, after the block of the new round,
+one more block `<!-- gm:g4 rodada=<rodada anterior> -->` with the lines of that earlier round; `--local` judges it on
+the current head, archives it in `rodadas/`, and `--publicar` posts it as that round's own `gm:g4` comment.
 
 Write the whole file on each pass (never append), and delete `<git-common-dir>/esteira/card/<n>/criterios.json` when this
 pass has no `pulado`: a file left by an earlier pass or phase of the same card must not count in this one.
@@ -238,10 +278,12 @@ One line per finding `id` (`<rodada>/<papel>-<n>`). The `Portão local:` line na
 green; `merge-dev.mjs` reads it when the workspace declares no CI (`--ci nao`), and a head different from the PR's
 makes it stop. After the PR exists, `--publicar` posts **the same bytes** the local gate judged as one comment on
 the PR (create-or-update by the marker, step 5 of `## Abrir a PR`); the gate reads only comments of an allowed author. A push after a fix
-makes the earlier verdict stale: run `## Painel codigo` again over the new head (a new round) and handle what it adds.
+makes the earlier verdict stale: run `## Painel codigo` again over the new head (a new round, a delta one under the
+conductor) and handle what it adds.
 
 Record every refuted finding and every deviation on the spot with `mcp__brain__lembrar`: why it did not hold, or what
-the spec now says. A refuted finding with no record comes back in the next review.
+the spec now says. The panel gets the refuted findings back through `refutados_anteriores` (from the `rodadas/`
+history), so a refutation that never reached a judged handling file comes back in the next review.
 
 ## QA — a validação local
 
@@ -254,8 +296,10 @@ record:** run the command of `## O portão local` below (it carries `--exigir-qa
 1. A failure that starts with `qa:` and says there is no record for the head, or a criterion `aberto` → close this
    pass with `PROXIMO: passo:qa <repo>#<n> --fase <k>`; the conductor dispatches the `qa` step (`passo:qa`) and comes
    back to `passo:entregar` after it.
-2. A criterion `reprovado` or `inconclusivo` in the record → it is not green: `PROXIMO: passo:implementar <pasta> --card <n>`
-   with the criterion in the argument, the conductor decides the routing.
+2. A criterion `reprovado` or `inconclusivo` in the record → it is not green:
+   `PROXIMO: passo:implementar <pasta> --card <n> --criterio <k>` (`<k>` is the criterion's number in the record). The
+   conductor dispatches a correction session of `implementar` in the unit's worktree and comes back through QA, panel
+   and `entregar`, at most two times per unit; the third is a stop.
 3. **After committing a fix for a finding** the head moved, and the new head has no record: the gate fails with `qa:`
    and this pass closes in `PROXIMO: passo:qa <repo>#<n> --fase <k>` (rule 1). The conductor runs the QA and the
    `codigo` panel again on that head and dispatches `entregar` once more. This step **never runs `qa.mjs` itself**:
@@ -346,7 +390,9 @@ or a second refused amendment.
 3. The body is an artifact of the session's own card: with the front handed over (`## Modo despachado`) the session
    approves it after re-reading it against the criteria; it does not ask. Title: short, imperative, close to the card
    title.
-4. `gh pr create --repo <owner>/<repo> --base <base> --title "..." --body-file <file>`.
+4. `gh pr create --repo <owner>/<repo> --base <base> --title "..." --body-file <file>`. Right after it, the unit's
+   follow-up card (`<git-common-dir>/esteira/card/<n>/follow-up`, when it exists) gets the line `PR: #<pr>` in its
+   body: the gate accepts a `card #<f>` only when that card cites the PR.
 5. **Publish the opinions and the handling:** `node "<skills>/_esteira/portao-pr.mjs" --publicar --repo <owner>/<repo> --pr <n> --base <dev> --card <n> --tratamento <git-common-dir>/esteira/card/<n>/tratamento.md`
    (the same file the local gate judged). It requires the green local verdict of the PR head, posts the stored
    opinions as `gm:parecer` comments and the handling file as the `<!-- gm:g4 rodada=<rodada> -->` comment
@@ -405,23 +451,30 @@ goes to production — `main` only moves through `gm-release`. The row `Merge na
    Code `2` → stop with its message. Any other non-zero code, or no JSON line on stdout (a crash, `MODULE_NOT_FOUND`) →
    `PARADA caso=c: merge-dev.mjs falhou — <stderr>`; never improvise around it and never merge without its `merge`.
    Otherwise (code `0`) act on `acao`:
-   - `atualizar` → `git merge origin/<base>` in the worktree (a conflict stops here, naming the files), the local gate
-     again, `git push`, then **always** a new panel round, as in `## PR já aberta` step 4 (the push of the join is a push to
-     an open PR): `--range <head_revisado of the previous round>..HEAD`, its findings handled, its handling file
-     with `Portão local: verde em <novo head>`, the local verdict again, and step 5 of `## Abrir a PR` (the
-     `--publicar` with `--tratamento`, which posts its `gm:g4 rodada=<nova>` comment). The gate only
-     accepts a round whose `head_revisado` is the head or an ancestor with an empty diff since
-     (`escolherRodada`), and a join brings the `dev` diff, so the old round never covers it. Then `merge-dev.mjs` again. At most **two** updates; after that,
-     `PARADA caso=c: a PR não acompanha a dev depois de duas atualizações`.
+   - `atualizar` → `git merge origin/<base>` in the worktree (a conflict stops here, naming the files), then the
+     local test gate (the suite of precondition 6) on the new head H, rewrite the handling file of the **current**
+     round with `Portão local: verde em <H>`, `## O portão local` again, `git push`, and step 5 of `## Abrir a PR`
+     (the `--publicar` with `--tratamento`). **No new panel round and no new QA:** a head that only adds merges of
+     the base that do not touch the card's files (and bring nothing outside them different from the base) inherits
+     the round and the QA record of the reviewed head (`herdaRevisao`); the suite never inherits, it runs again on H.
+     A new round (as in `## PR já aberta` step 4) only when `merge-dev.mjs` then fails on `pareceres:` or `qa:` (the
+     join touched the card's files, or brought something of its own). Then `merge-dev.mjs` again. At most **two**
+     updates; after that, `PARADA caso=c: a PR não acompanha a dev depois de duas atualizações`.
    - `esperar-ci` → the session does not wait. Close with `PROXIMO: passo:entregar <pasta> --card <n> --merge`; the
      conductor waits for CI and dispatches again.
-   - `parar` → `PARADA` with the failing condition and the script's output. When the condition is `sensivel`:
-     `PARADA caso=c: spec sensível; o merge da PR #<pr> na dev espera o humano`.
+   - `parar` → `PARADA` with the failing condition and the script's output. When the condition is `sensivel` (only
+     when `merge-dev.mjs` refused it; its failure says why the waiver was denied):
+     `PARADA caso=c: spec sensível; o merge da PR #<pr> na dev espera o humano`. A spec sensitive **only by the
+     fail-closed** rule, in a repo whose `CLAUDE.md` on `origin/<base>` declares no second human, does not reach
+     here: `merge-dev.mjs` waives the condition and says so in `notas`. The condition `segundo-humano` (the PR changes
+     a `Segundo humano` line of some `CLAUDE.md`) always stops: `PARADA caso=c: a PR muda a linha Segundo humano;
+     passa por humano`.
    - `merge` (`pode: true`) → the session decides and merges:
      `gh pr merge <pr> --repo <owner>/<repo> --merge --match-head-commit <head>` (`<head>` is the one the script read,
      so a push after the check makes the merge refuse instead of landing unreviewed code). Then the card to
-     🧪 Validação em Dev (same board mutation), one comment on the card saying the PR landed in `dev`, and
-     `## Fechar a worktree`.
+     🧪 Validação em Dev (same board mutation), one comment on the card saying the PR landed in `dev` — with every
+     line of the script's `notas` copied into it and into the `mcp__brain__lembrar` of the merge (a waived
+     sensitivity is recorded, never silent) — and `## Fechar a worktree`.
 
 ## Fechar a worktree
 
@@ -450,8 +503,8 @@ The step closes with the protocol line of `## Convenções de saída` below. The
 
 - `PROXIMO: passo:qa <repo>#<n> --fase <k>` — the local gate failed with `qa:`: no green head record (also after a fix commit moved the head).
 - `PROXIMO: passo:implementar <arquivo da task pendente> --card <n>` — a task is pending.
-- `PROXIMO: passo:implementar <pasta> --card <n>` with the criterion — a criterion came back `reprovado` (the conductor routes it);
-  the same line, without a criterion, after an amendment the team approved (a `desvio`, a decision that fell): the new task comes first.
+- `PROXIMO: passo:implementar <pasta> --card <n> --criterio <k>` — a criterion came back `reprovado` or `inconclusivo` (the conductor dispatches the correction);
+  the same line, without `--criterio`, after an amendment the team approved (a `desvio`, a decision that fell): the new task comes first.
 - `PROXIMO: passo:entregar <pasta> --card <n> --merge` — the PR is open and waits for CI.
 - `FIM: <resumo em pt-BR: PR #<pr> na dev, achados tratados, card em Validação em Dev>` — the PR landed in `dev`.
 - `PARADA caso=<a-e>: <motivo>` — with the question carrying `<!-- gm:parada caso=<a-e> -->`. Only the cases listed in
@@ -526,7 +579,7 @@ the rest of the step runs as written. The argument may add stops; it never turns
 | Desvio da spec, decisão que caiu, emenda | passos `planejar`, `implementar` e `entregar` | **decide** pela equipe: proposta de emenda, painel da spec e Relator; aprovada, entra no `spec.md` e no `gm:spec` com nota datada, vai para a ata e a frente segue (`## Relator e ata`) |
 | Decisão da equipe que contradiz o pedido do humano, ou emenda que a equipe recusa duas vezes | `relator.mjs` sai `3`; `## Relator e ata` · `Emenda` | **para** — `caso=b`, com o trecho do pedido (ou as duas propostas recusadas) e as saídas |
 | Teste vermelho, ambiente quebrado, `CLAUDE.md` que não declara o que a skill exige | qualquer | **para**, com a saída que prova |
-| Merge na dev da PR do próprio card | passo `entregar` · `Merge dev` | **decide** quando o `merge-dev.mjs` devolve `pode: true` (G4 de autor com escrita no repo, QA e painel verdes); spec sensível ou condição falhando: **para** com `caso=c`, dizendo qual |
+| Merge na dev da PR do próprio card | passo `entregar` · `Merge dev` | **decide** quando o `merge-dev.mjs` devolve `pode: true` (G4 de autor com escrita no repo, QA e painel verdes) — inclusive com spec sensível **só pelo fail-closed** (o autor disse "não" nas quatro categorias; o classificador não rodou ou não teve certeza) num repo cujo `CLAUDE.md` em `origin/<base>` declara `Segundo humano: não`: o `merge-dev` dispensa a condição `sensivel` quando o `seguranca` não deixou `alta` no painel da spec nem em rodada nenhuma do código, e diz isso em `notas`, que vão ao comentário do merge e ao registro da decisão; spec sensível sem essa dispensa ou condição falhando: **para** com `caso=c`, dizendo qual |
 | Base da PR em branch de outro card | passos `implementar` e `entregar` | **decide**: base `dev`; outra só com `Motivo da base:` na spec |
 | Remover worktree e branch de task que a frente criou, depois de juntá-la | o condutor | **decide**: `git worktree remove` sem `--force`, `git branch -d`; e os arquivos da unidade em `esteira/pedidos/` e `esteira/emendas/`, quando ela conclui |
 | Merge na `main`, tag, release, deploy, produção, instalação viva, apagar | `gm-release` inteira (e o hotfix, que é o modo S1 dela); qualquer | **para**, sempre |

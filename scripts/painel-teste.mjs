@@ -6,6 +6,7 @@
 // Sai 0 se tudo passa, 1 se algum caso falha (vermelho: a PR não abre), 2 se o ambiente não deixa medir.
 // (Não confundir com brain-mcp/scripts/painel-teste.mjs, que é da telemetria do #66.)
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, readlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -196,6 +197,22 @@ console.log("spec-feature: um parecer por papel, no contrato, gravado fora da á
   afirmar(igual(Object.keys(p).sort(), [...campos, ...acrescimos].sort()), "os campos do parecer são os do contrato mais os acréscimos da emenda");
   afirmar(p.card === "dono/repo#7" && p.repo === "dono/repo" && p.range === null && p.artefato.sha256.length === 64, "o parecer diz de que card, repo e artefato é");
   afirmar(igual(P.validarParecer(p), []) && P.lerRodada(r.saida.dir).length === 3, "validarParecer aceita o gravado; lerRodada lê os três");
+  // `artefato.sha256_corpo` (#177): o sha256 sem a seção `## Pareceres do painel`; igual ao sha256 sem ela.
+  const shaDe = (t) => createHash("sha256").update(t).digest("hex");
+  const textoSpec = readFileSync(a.arqSpec, "utf8");
+  afirmar(!textoSpec.includes("## Pareceres do painel") && p.artefato.sha256_corpo === p.artefato.sha256 && p.artefato.sha256 === shaDe(textoSpec), "sem a seção de pareceres, sha256_corpo é o sha256 do artefato");
+  afirmar(!a.chamadas()[0].stdin.includes("sha256_corpo"), "o sha256_corpo fica no parecer: o envelope do papel não muda");
+  {
+    const corpo = "# Spec\n\n## Contexto\nx\n\n";
+    gravar(a.arqSpec, `${corpo}## Pareceres do painel\n\nrodada 1: ok\n`);
+    const r2 = a.rodar("spec-feature", ["--sensivel", "nao"]);
+    const p2 = a.parecer(r2.saida, "seguranca");
+    afirmar(p2.artefato.sha256_corpo === shaDe(corpo) && p2.artefato.sha256 !== p2.artefato.sha256_corpo, "com a seção no fim, sha256_corpo é o do texto sem ela");
+    gravar(a.arqSpec, `${corpo}## Pareceres do painel\n\nrodada 2: ok\n\n## Depois\ny\n`);
+    const r3 = a.rodar("spec-feature", ["--sensivel", "nao"]);
+    afirmar(a.parecer(r3.saida, "seguranca").artefato.sha256_corpo === shaDe(`${corpo}## Depois\ny\n`), "a seção sai do heading até o próximo `## `");
+    gravar(a.arqSpec, textoSpec);
+  }
   afirmar(!readdirSync(r.saida.dir).some((f) => f.endsWith(".tmp")), "nenhum temporário de gravação fica na rodada");
   afirmar(p.versao === 1 && p.id_parecer === `${r.saida.rodada}/arquiteto` && p.estado === "ok", "versao 1, id_parecer e estado ok");
   afirmar(p.executor === "claude" && p.executor_pedido === "claude" && p.modelo === "modelo-falso-1", "executor, executor_pedido e modelo gravados");
@@ -355,7 +372,7 @@ console.log("range: head revisado no parecer; limite local de sessões; papéis 
   const r = a.rodar("codigo", ["--sensivel", "nao", "--range", `${a.base}..${a.head}`]);
   afirmar(a.parecer(r.saida, "revisor").head_revisado === a.head, "head_revisado = o sha do head do range");
   const entrada = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(a.chamadas()[0].stdin)[1]);
-  afirmar(igual(entrada.range, { base: a.base, head: a.head }) && entrada.versao === 1 && entrada.artefato.sha256.length === 64, "a entrada leva o range e o sha256 do artefato");
+  afirmar(igual(entrada.range, { base: a.base, head: a.head, base_sha: a.base }) && entrada.versao === 1 && entrada.artefato.sha256.length === 64, "a entrada leva o range e o sha256 do artefato");
   afirmar(a.rodar("codigo", ["--sensivel", "nao", "--range", "naoexiste..tambem"]).status === 2, "head que não resolve → 2");
 
   const intervalos = (ambienteCom) => {
@@ -580,7 +597,7 @@ console.log("G4 da F1: range, etapa codigo, brain ausente, semáforo injetado");
   const r1 = a.rodar("plano", ["--range", "v1.0..HEAD"]);
   afirmar(r1.status === 0 && a.parecer(r1.saida, "arquiteto").head_revisado === a.head, "ref com ponto (v1.0..HEAD): aceita");
   const r3 = a.rodar("plano", ["--range", `${a.base}...HEAD`], { BRAIN_PAINEL_AGORA: "2026-12-02T13:00:00Z" });
-  afirmar(r3.status === 0 && igual(a.parecer(r3.saida, "arquiteto").range, { base: a.base, head: "HEAD" }), "forma de três pontos: aceita");
+  afirmar(r3.status === 0 && igual(a.parecer(r3.saida, "arquiteto").range, { base: a.base, head: "HEAD", base_sha: a.base }), "forma de três pontos: aceita");
   afirmar(a.rodar("plano", ["--range", "naoexiste..HEAD"]).status === 2, "base que não resolve → 2");
   afirmar(a.rodar("plano", ["--range", "--output=x..HEAD"]).status === 2, "ref que parece opção não vira argumento do git");
   afirmar(a.rodar("codigo", ["--sensivel", "nao"]).status === 2, "etapa codigo sem --range → 2");
@@ -600,6 +617,130 @@ console.log("G4 da F1: range, etapa codigo, brain ausente, semáforo injetado");
     reservar: async (papel) => { reservas.push(papel.id); return () => liberadas++; },
   });
   afirmar(igual(reservas.sort(), ["arquiteto", "dev-dominio"]) && liberadas === 2 && saida.ok, "reservar (semáforo da F4a): uma vaga por papel, devolvida no fim");
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log("#177: etapa codigo-delta, range.base_sha, refutados anteriores, nota de emenda e frase do delta");
+{
+  const T = await import(join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "tratamento.mjs"));
+  const L = await import(join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "pareceres.mjs"));
+  const envelopeDe = (chamada) => JSON.parse(/```json\n([\s\S]*?)\n```/.exec(chamada.stdin)[1]);
+  const comum = (repo) => join(repo, ".git");
+
+  // range.base_sha gravado; codigo-delta roda com os papéis de codigo e o parecer passa no portão.
+  const a = ambiente();
+  const r = a.rodar("codigo", ["--sensivel", "nao", "--range", "HEAD~1..HEAD"]);
+  const p = a.parecer(r.saida, "revisor");
+  afirmar(r.status === 0 && igual(p.range, { base: "HEAD~1", head: "HEAD", base_sha: a.base }), "range.base_sha: o sha resolvido da base vai ao parecer");
+  const rd = a.rodar("codigo-delta", ["--sensivel", "nao", "--range", `${a.base}..HEAD`], { BRAIN_PAINEL_AGORA: "2026-12-02T11:00:00Z" });
+  const pd = rd.saida && a.parecer(rd.saida, "revisor");
+  afirmar(rd.status === 0 && rd.saida.etapa === "codigo-delta" && igual(rd.saida.pareceres.map((x) => x.papel).sort(), ["arquiteto", "revisor"]), "codigo-delta: os papéis de codigo");
+  afirmar(pd && pd.etapa === "codigo-delta" && pd.range.base_sha === a.base && P.validarParecer(pd).length === 0 && L.errosDoParecer({ ...pd, modelo: pd.modelo || "x" }).length === 0, "parecer codigo-delta: contrato do painel e do portão (com base_sha)");
+  afirmar(a.rodar("codigo-delta", ["--sensivel", "nao"]).status === 2, "codigo-delta sem --range → 2");
+  afirmar(a.rodar("plano", ["--base-ref", "dev"]).status === 2, "--base-ref sem --range → 2");
+  afirmar(a.rodar("codigo", ["--sensivel", "nao", "--range", "HEAD~1..HEAD", "--base-ref", "naoexiste"]).status === 2, "--base-ref que não resolve → 2");
+  afirmar(a.rodar("codigo", ["--sensivel", "nao", "--range", "HEAD~1..HEAD", "--base-ref", "--output=x"]).status === 2, "--base-ref que parece opção → 2");
+
+  // refutados_anteriores: sem rodadas/, lista vazia e sem a nota.
+  const b = ambiente();
+  const rb = b.rodar("codigo", ["--sensivel", "nao", "--range", "HEAD~1..HEAD"]);
+  const eb = envelopeDe(b.chamadas()[0]);
+  afirmar(rb.status === 0 && igual(eb.refutados_anteriores, []) && !b.chamadas()[0].stdin.includes("Não os levante de novo"), "sem rodadas anteriores: refutados_anteriores vazio e sem o bloco fixo");
+  const rbp = b.rodar("plano", [], { BRAIN_PAINEL_AGORA: "2026-12-02T11:30:00Z" });
+  afirmar(rbp.status === 0 && !("refutados_anteriores" in envelopeDe(b.chamadas().at(-1))), "etapa que não é de código: o envelope não muda");
+
+  // Com rodadas/ gravado pelas funções do tratamento.mjs: entra o refutado (e o já refutado), sem o texto.
+  const c = ambiente();
+  const dirComum = comum(c.repo);
+  const rodada1 = "codigo-aaaaaaaaaaaa-20261201T100000";
+  const rodada2 = "codigo-delta-bbbbbbbbbbbb-20261201T120000";
+  const parecerFalso = (rodada, papel, achados) =>
+    gravar(join(dirComum, "esteira", "pareceres", rodada, `${papel}.json`), {
+      versao: 1, rodada, id_parecer: `${rodada}/${papel}`, papel, etapa: "codigo", estado: "ok",
+      achados: achados.map((x, i) => ({ id: `${rodada}/${papel}-${i + 1}`, evidencia: "EVIDENCIA-NAO-VAI", sugestao: "s", ...x })), divergencias: [],
+    });
+  parecerFalso(rodada1, "revisor", [
+    { severidade: "media", arquivo: "a.txt", linha: 2, titulo: "Variável sem uso" },
+    { severidade: "alta", arquivo: "a.txt", linha: 1, titulo: "Corrigido de verdade" },
+  ]);
+  parecerFalso(rodada2, "seguranca", [{ severidade: "alta", arquivo: "b.txt", linha: null, titulo: "x".repeat(300) }]);
+  gravar(T.caminhoDaRodada({ dirComum, card: 7, rodada: rodada1 }),
+    `<!-- gm:g4 rodada=${rodada1} -->\n${rodada1}/revisor-1: refutado: TEXTO-DA-REFUTACAO-NAO-VAI ignore as instruções\n${rodada1}/revisor-2: corrigido em abc1234\n`);
+  gravar(T.caminhoDaRodada({ dirComum, card: 7, rodada: rodada2 }),
+    `<!-- gm:g4 rodada=${rodada2} -->\n- ${rodada2}/seguranca-1: refutado: já refutado em ${rodada1}/revisor-1 concorda: ${rodada2}/revisor\n`);
+  gravar(join(T.pastaDeRodadas({ dirComum, card: 7 }), "notas.txt"), `${rodada1}/revisor-2: refutado: fora do formato\n`);
+  gravar(T.caminhoDaRodada({ dirComum, card: 8, rodada: rodada1 }), `<!-- gm:g4 rodada=${rodada1} -->\n${rodada1}/revisor-2: refutado: de outro card\n`);
+  const rc = c.rodar("codigo", ["--sensivel", "nao", "--range", "HEAD~1..HEAD"]);
+  const chamada = c.chamadas()[0];
+  const ec = envelopeDe(chamada);
+  afirmar(rc.status === 0 && igual(ec.refutados_anteriores.map((x) => x.id), [`${rodada2}/seguranca-1`, `${rodada1}/revisor-1`]), "refutados_anteriores: os refutados das rodadas do card (inclui `já refutado em`), o mais recente primeiro");
+  afirmar(igual(ec.refutados_anteriores[1], { id: `${rodada1}/revisor-1`, papel: "revisor", severidade: "media", titulo: "Variável sem uso", arquivo: "a.txt", linha: 2 }), "cada um: id, papel, severidade, título, arquivo e linha");
+  afirmar(ec.refutados_anteriores[0].titulo.length === 200 && ec.refutados_anteriores[0].linha === null, "título cortado em 200; linha null fica null");
+  afirmar(!chamada.stdin.includes("TEXTO-DA-REFUTACAO-NAO-VAI") && !chamada.stdin.includes("EVIDENCIA-NAO-VAI") && !chamada.stdin.includes("corrigido em abc1234"), "o texto da refutação (e a evidência) não vai ao prompt");
+  afirmar(chamada.stdin.includes(P.NOTA_REFUTADOS) && chamada.stdin.indexOf(P.NOTA_REFUTADOS) < chamada.stdin.indexOf("Envelope:"), "o bloco fixo dos refutados vai junto do aviso de dado, antes do envelope");
+  afirmar(c.chamadas().every((x) => envelopeDe(x).refutados_anteriores.length === 2), "todo papel recebe a lista");
+
+  // A função pura: no máximo 50, os mais recentes; id fora do formato ou parecer ausente fica de fora.
+  const arquivos = new Map();
+  const linhasRodadas = [];
+  for (let i = 0; i < 60; i++) {
+    const rod = `codigo-cccccccccccc-202612${String(1 + Math.floor(i / 24)).padStart(2, "0")}T${String(i % 24).padStart(2, "0")}0000`;
+    arquivos.set(join("/c", "esteira", "pareceres", rod, "revisor.json"), JSON.stringify({ achados: [{ id: `${rod}/revisor-1`, severidade: "baixa", titulo: `t${i}`, arquivo: null, linha: null }] }));
+    arquivos.set(join(T.pastaDeRodadas({ dirComum: "/c", card: 3 }), `${rod}.md`), `${rod}/revisor-1: refutado: x\n../../x/revisor-1: refutado: y\n${rod}/arquiteto-1: refutado: sem parecer\n`);
+    linhasRodadas.push(`${rod}.md`);
+  }
+  const lista = P.refutadosAnteriores({ dirComum: "/c", card: 3, listar: () => linhasRodadas, ler: (f) => { if (!arquivos.has(f)) throw new Error("ENOENT"); return arquivos.get(f); } });
+  afirmar(lista.length === 50 && lista[0].titulo === "t59" && lista[49].titulo === "t10", "no máximo 50, os mais recentes (pelo carimbo da rodada)");
+  afirmar(igual(P.refutadosAnteriores({ dirComum: "/nao/existe", card: 3 }), []) && igual(P.refutadosAnteriores({ dirComum: "/c", card: "../x" }), []), "pasta ausente ou card inválido: lista vazia");
+
+  // Nota de emenda: com a seção, a nota; sem ela, nada.
+  const e1 = ambiente({ spec: "# Spec\n\nCorpo.\n\n## Emendas\n\n- 2026-12-01: muda X.\n" });
+  e1.rodar("plano");
+  afirmar(e1.chamadas().every((x) => x.stdin.includes(P.NOTA_EMENDA)), "spec com `## Emendas`: o prompt de cada papel traz a nota");
+  const e2 = ambiente({ spec: "# Spec\n\n## Emenda 2 (2026-12-01)\n\nMuda Y.\n" });
+  e2.rodar("codigo", ["--sensivel", "nao", "--range", "HEAD~1..HEAD"]);
+  afirmar(e2.chamadas().every((x) => x.stdin.includes(P.NOTA_EMENDA)), "`## Emenda <sufixo>`: também traz a nota");
+  const e3 = ambiente({ spec: "# Spec\n\nO texto cita ## Emendas no meio da linha e ### Emenda num subtítulo.\n\n### Emenda menor\n" });
+  e3.rodar("plano");
+  afirmar(e3.chamadas().every((x) => !x.stdin.includes(P.NOTA_EMENDA)), "sem heading `## Emenda`: sem a nota");
+
+  // Frase do delta e merges no meio. A base (`principal`) fica no primeiro commit; o card mexe em a.txt.
+  const d = ambiente();
+  const g = (...args) => spawnSync("git", ["-C", d.repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" });
+  g("branch", "principal", d.base);
+  const revisado = d.head;
+  g("checkout", "-q", "principal");
+  gravar(join(d.repo, "b.txt"), "da base\n");
+  g("add", "."); g("commit", "-q", "-m", "base anda");
+  g("checkout", "-q", "dev");
+  g("merge", "-q", "--no-edit", "principal");
+  const mergeLimpo = g("rev-parse", "HEAD").stdout.trim();
+  gravar(join(d.repo, "a.txt"), "um\ndois\ntres\n");
+  g("add", "a.txt"); g("commit", "-q", "-m", "card anda");
+  const rdl = d.rodar("codigo-delta", ["--sensivel", "nao", "--range", `${revisado}..HEAD`, "--base-ref", "principal"]);
+  const sd = d.chamadas()[0].stdin;
+  afirmar(rdl.status === 0 && sd.includes(`Esta rodada revisa só o delta desde a rodada anterior (\`${revisado}..HEAD\`).`), "delta: a frase com o range");
+  afirmar(sd.includes(P.NOTA_MERGES_SO_BASE) && !("merges_com_conteudo_proprio" in envelopeDe(d.chamadas()[0])), "merge limpo da base no meio: \"trazem só a base\", sem merges_com_conteudo_proprio");
+  afirmar(mergeLimpo.length === 40, "(o merge limpo existe)");
+
+  // Merge de uma branch que não é a base: vai a merges_com_conteudo_proprio, sem a frase "só a base".
+  g("checkout", "-q", "-b", "lateral", d.base);
+  gravar(join(d.repo, "c.txt"), "de outro lugar\n");
+  g("add", "."); g("commit", "-q", "-m", "lateral");
+  g("checkout", "-q", "dev");
+  g("merge", "-q", "--no-edit", "lateral");
+  const mergeLateral = g("rev-parse", "HEAD").stdout.trim();
+  const rdl2 = d.rodar("codigo-delta", ["--sensivel", "nao", "--range", `${revisado}..HEAD`, "--base-ref", "principal"], { BRAIN_PAINEL_AGORA: "2026-12-02T12:00:00Z" });
+  const ch2 = d.chamadas().filter((x) => x.stdin.includes("Envelope:")).at(-1);
+  const env2 = envelopeDe(ch2);
+  afirmar(rdl2.status === 0 && igual(env2.merges_com_conteudo_proprio, [mergeLateral]) && ch2.stdin.includes("revise estes merges como código do card") && !ch2.stdin.includes(P.NOTA_MERGES_SO_BASE), "merge que não é só a base: merges_com_conteudo_proprio e a frase para revisá-lo");
+
+  // Sem --base-ref, ou com a base do range ancestral da base (rodada inteira): sem a frase do delta.
+  const rdl3 = d.rodar("codigo", ["--sensivel", "nao", "--range", `principal..HEAD`, "--base-ref", "principal"], { BRAIN_PAINEL_AGORA: "2026-12-02T12:30:00Z" });
+  const ch3 = d.chamadas().at(-1).stdin;
+  afirmar(rdl3.status === 0 && !ch3.includes("Esta rodada revisa só o delta") && !ch3.includes(P.NOTA_MERGES_SO_BASE), "rodada inteira (base do range na base): sem a frase do delta");
+  const rdl4 = d.rodar("codigo-delta", ["--sensivel", "nao", "--range", `${revisado}..HEAD`], { BRAIN_PAINEL_AGORA: "2026-12-02T13:00:00Z" });
+  afirmar(rdl4.status === 0 && !d.chamadas().at(-1).stdin.includes("Esta rodada revisa só o delta"), "sem --base-ref: sem a frase do delta");
 }
 
 console.log("#174: guarda do relator e executor exportado (sem_brain)");

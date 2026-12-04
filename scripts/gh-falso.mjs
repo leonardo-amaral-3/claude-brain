@@ -32,8 +32,12 @@
 //   project item-edit --id <item> --single-select-option-id <opt> …   (acrescenta {item, opcao} a status.json)
 //   pr list --repo R --head B --state all --json …
 //   pr checks <pr> --repo R --json bucket
+// e a do `entregar` do ensaio (scripts/esteira-ensaio.mjs, cenário 5), que roda o `merge-dev.mjs` de verdade:
+//   pr view <pr> --repo R --json …   (headRefOid lido da origin; corpo `Card: #n` da branch; comentários da PR)
+//   pr update-branch <pr> --repo R   (merge da base na branch da PR, direto na origin, como o botão do GitHub)
+//   issue create --repo R --title T --body-file F   (o card de follow-up; entra em issues.json)
 // A listagem de comentários devolve também `author_association`, `node_id` e `html_url`, como o REST de verdade.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { arquivosDoFalso } from "./falso-arquivo.mjs";
@@ -99,10 +103,54 @@ if (cmd === "issue" && sub === "view") {
     state: i.state,
     body: i.body || "",
     labels: (i.labels || []).map((name) => ({ name })),
-    author: { login: i.author || dono },
+    author: { login: i.author || i.autor || dono },
     authorAssociation: i.authorAssociation || "OWNER",
     parent: pai ? { number: pai.number, url: `https://github.com/${pai.repo}/issues/${pai.number}` } : null,
+    comments: [],
   });
+}
+
+if (cmd === "issue" && sub === "create") {
+  const arq = valorDe("--body-file");
+  const numero = Math.max(0, ...Object.keys(issues).map(Number)) + 1;
+  issues[numero] = { number: numero, state: "OPEN", labels: [], parent: null, subs: [], title: valorDe("--title") || `card ${numero}`, body: arq ? readFileSync(arq, "utf8") : valorDe("--body") || "" };
+  gravarAtomico(join(dir, "issues.json"), JSON.stringify(issues, null, 2));
+  process.stdout.write(`https://github.com/${config.owner}/${config.repo}/issues/${numero}\n`);
+  process.exit(0);
+}
+
+const gitOrigem = (...a) => spawnSync("git", ["--git-dir", config.origin, ...a], { encoding: "utf8" });
+const pr = (n) => prs().find((p) => String(p.number) === String(n)) || falha(`gh-falso: PR ${n} não existe (HTTP 404)`);
+
+if (cmd === "pr" && sub === "view") {
+  const p = pr(args[2]);
+  const head = gitOrigem("rev-parse", `refs/heads/${p.headRefName}`);
+  if (head.status !== 0) falha(`gh-falso: a branch ${p.headRefName} da PR ${p.number} não está na origin`);
+  const card = /^(?:feat|fix)\/(\d+)-/.exec(p.headRefName)?.[1];
+  saida({
+    number: p.number, state: p.state, url: p.url, headRefName: p.headRefName, baseRefName: p.baseRefName || "dev",
+    mergeable: "MERGEABLE", headRefOid: head.stdout.trim(), mergedAt: p.mergedAt ?? null,
+    body: p.body ?? (card ? `Card: #${card}\n` : ""),
+    comments: comentarios(p.number).map((c) => ({ author: c.author ?? c.user, authorAssociation: c.authorAssociation ?? c.author_association, body: c.body, id: c.id })),
+  });
+}
+
+// O botão "Update branch" do GitHub: um commit de merge da base na branch da PR, feito na origin (numa
+// cópia temporária; nada fora de $FALSO_DIR). Conflito → falha, como o real.
+if (cmd === "pr" && sub === "update-branch") {
+  const p = pr(args[2]);
+  const base = p.baseRefName || "dev";
+  const tmp = join(dir, `update-branch-${p.number}-${process.pid}`);
+  const g = (...a) => spawnSync("git", ["-c", "user.name=gh-falso", "-c", "user.email=gh-falso@falso", "-c", "commit.gpgsign=false", ...a], { cwd: tmp, encoding: "utf8" });
+  const c = spawnSync("git", ["clone", "-q", "--branch", p.headRefName, config.origin, tmp], { encoding: "utf8" });
+  if (c.status !== 0) falha(`gh-falso: update-branch não clonou: ${c.stderr}`);
+  const m = g("merge", "-q", "--no-edit", "--no-ff", `origin/${base}`, "-m", `Merge branch '${base}' into ${p.headRefName}`);
+  const ps = m.status === 0 ? g("push", "-q", "origin", `HEAD:refs/heads/${p.headRefName}`) : null;
+  rmSync(tmp, { recursive: true, force: true });
+  if (m.status !== 0) falha(`gh-falso: update-branch com conflito: ${m.stderr || m.stdout}`);
+  if (ps.status !== 0) falha(`gh-falso: update-branch não publicou: ${ps.stderr}`);
+  process.stdout.write(`✓ PR branch updated\n`);
+  process.exit(0);
 }
 
 if (cmd === "pr" && sub === "list") {
@@ -205,13 +253,23 @@ if (cmd === "api") {
     const corpo = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
     mkdirSync(join(dir, "comentarios"), { recursive: true });
     const arq = join(dir, "comentarios", `${mPr[1]}.json`);
-    const id = comTrava(arq, () => {
+    // Duas travas, sempre nesta ordem: a dos ids (o id é único entre todos os arquivos) e a do arquivo.
+    const id = comTrava(join(dir, "comentarios-ids"), () => comTrava(arq, () => {
       const lista = comentarios(mPr[1]);
-      const novo = 90000 + lista.length + 1 + Object.keys(issues).length * 1000;
+      // Id único entre todos os comentários (de card e de PR): o PATCH acha o comentário só pelo id.
+      const pasta = join(dir, "comentarios");
+      const ids = (existsSync(pasta) ? readdirSync(pasta).filter((f) => f.endsWith(".json")) : []).flatMap((f) => {
+        try {
+          return JSON.parse(readFileSync(join(pasta, f), "utf8")).map((c) => Number(c.id) || 0);
+        } catch {
+          return [];
+        }
+      });
+      const novo = Math.max(90000 + Object.keys(issues).length * 1000, ...ids) + 1;
       lista.push({ id: novo, body: corpo, user: { login: config.owner || "own" }, author: { login: config.owner || "own" }, author_association: "OWNER", authorAssociation: "OWNER" });
       gravarAtomico(arq, JSON.stringify(lista));
       return novo;
-    });
+    }));
     saida({ id, node_id: `IC_${id}`, html_url: comoRest(mPr[1])({ id }).html_url });
   }
 
@@ -219,8 +277,11 @@ if (cmd === "api") {
   if (p && metodo === "PATCH") {
     const campo = valorDe("-F") || valorDe("-f") || "";
     const corpo = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
-    // Acha sem trava; depois relê, altera e grava sob a trava só do `comentarios/<n>.json` onde achou.
-    for (const n of Object.keys(issues)) {
+    // Acha sem trava; depois relê, altera e grava sob a trava só do `comentarios/<n>.json` onde achou. Comentários de
+    // card e de PR (o `--publicar` do ensaio edita o gm:g4 na PR).
+    const pasta = join(dir, "comentarios");
+    const numeros = new Set([...Object.keys(issues), ...(existsSync(pasta) ? readdirSync(pasta).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)) : [])]);
+    for (const n of numeros) {
       if (!comentarios(n).some((x) => String(x.id) === p[1])) continue;
       const arq = join(dir, "comentarios", `${n}.json`);
       const achado = comTrava(arq, () => {

@@ -671,6 +671,141 @@ try {
     afirmar(semAutores.r.status === 1 && semAutores.saida.falhas.some((f) => /autores: o\)/.test(f)), "workspace sem `autores`: vale o dono do repo, e a falha mostra isso");
   }
 
+  console.log("#177: cadeia de rodadas, rodadas/, já refutado em, QA herdado e veredito que não herda");
+  {
+    // Clone próprio: card 177, rodada 1 inteira em r1, rodada 2 delta em r2, depois um merge limpo da dev em H.
+    const c3 = join(raiz, "clone3");
+    git(raiz, "clone", "-q", "-b", "dev", origin, c3);
+    git(c3, "checkout", "-q", "-b", "feat/177-z");
+    const commitar3 = (arquivo, texto) => {
+      writeFileSync(join(c3, arquivo), texto);
+      git(c3, "add", "-A");
+      git(c3, "commit", "-q", "-m", arquivo);
+      return git(c3, "rev-parse", "HEAD");
+    };
+    const r1 = commitar3("card.txt", "um\ndois\ntres\n");
+    const dirGit3 = join(c3, ".git");
+    const R1 = "codigo-111111111111-20261204T100000";
+    const R2 = "codigo-222222222222-20261204T110000";
+    const p177 = (rodada, papel, h, { achados = [], delta = null } = {}) => ({
+      versao: 1, rodada, id_parecer: `${rodada}/${papel}`, papel, etapa: delta ? "codigo-delta" : "codigo", executor: "claude", executor_pedido: "claude",
+      modelo: "m", head_revisado: h, estado: "ok", motivo: null, envio_sha256: null, divergencias: [], resumo: "r", ms: 1,
+      ...(delta ? { range: { base: delta, head: h, base_sha: delta } } : {}),
+      achados: achados.map((a, i) => ({ id: `${rodada}/${papel}-${i + 1}`, severidade: "media", arquivo: "card.txt", linha: 1, titulo: "Título X", evidencia: "e", sugestao: "s", ...a })),
+    });
+    const gravar3 = (p) => {
+      mkdirSync(join(dirGit3, "esteira", "pareceres", p.rodada), { recursive: true });
+      writeFileSync(join(dirGit3, "esteira", "pareceres", p.rodada, `${p.papel}.json`), JSON.stringify(p));
+    };
+    gravar3(p177(R1, "revisor", r1, { achados: [{}] }));
+    gravar3(p177(R1, "arquiteto", r1));
+    const ws3 = join(raiz, "ws3");
+    mkdirSync(ws3, { recursive: true });
+    writeFileSync(join(ws3, "ev.txt"), "ok");
+    gravarRegistro(dirGit3, { card: 177, head: r1, base: ws3, criterios: [verificado(1, r1, "ev.txt", "ok")] });
+    const t3 = join(raiz, "tratamento-177.md");
+    const l3 = (extra = []) => rodar(["--local", ...base, "--cwd", c3, "--card", "177", "--tratamento", t3, ...extra]);
+    const arquivo = (r) => join(dirGit3, "esteira", "card", "177", "rodadas", `${r}.md`);
+
+    writeFileSync(t3, `${R1}/revisor-1: aceito: media não aceita\n`);
+    afirmar(l3().r.status === 1 && !existsSync(arquivo(R1)), "tratamento inválido não é arquivado em rodadas/");
+    writeFileSync(t3, `${R1}/revisor-1: refutado: card.txt:1 já trata o caso\n`);
+    const v1 = l3();
+    afirmar(v1.r.status === 0 && v1.saida.rodada === R1, "rodada 1 inteira com tratamento válido → 0");
+    afirmar(existsSync(arquivo(R1)) && readFileSync(arquivo(R1), "utf8") === `<!-- gm:g4 rodada=${R1} -->\n${R1}/revisor-1: refutado: card.txt:1 já trata o caso\n`, "o tratamento válido vai para <git-common-dir>/esteira/card/<n>/rodadas/<rodada>.md, os bytes julgados");
+
+    // Rodada 2, delta desde r1: o mesmo achado (linha a 2, título igual normalizado) é "já refutado em".
+    const r2 = commitar3("card.txt", "um\ndois\ntres\nquatro\n");
+    gravar3(p177(R2, "revisor", r2, { delta: r1, achados: [{ linha: 3, titulo: "título  x" }] }));
+    gravar3(p177(R2, "arquiteto", r2, { delta: r1 }));
+    gravarRegistro(dirGit3, { card: 177, head: r2, base: ws3, criterios: [verificado(1, r2, "ev.txt", "ok")] });
+    writeFileSync(t3, `${R2}/revisor-1: refutado: já refutado em ${R1}/revisor-1\n`);
+    const v2 = l3();
+    afirmar(v2.r.status === 0 && v2.saida.rodada === R2 && v2.saida.condicoes.tratamento === true, "rodada delta com a cadeia até a inteira e `já refutado em` conferido pelo arquivo rodadas/ → 0");
+    const ver2 = JSON.parse(readFileSync(join(dirGit3, "esteira", "vereditos", `${r2}.json`), "utf8"));
+    afirmar(Array.isArray(ver2.extras) && ver2.extras.length === 1 && ver2.extras[0].rodada === R1 && ver2.extras[0].tratamento_sha256 === sha(readFileSync(arquivo(R1), "utf8")), "o veredito prende a rodada anterior da cadeia (pareceres e tratamento arquivado)");
+    afirmar(existsSync(arquivo(R2)), "a rodada 2 também é arquivada");
+    const guardado = readFileSync(arquivo(R1), "utf8");
+    rmSync(arquivo(R1));
+    const semArquivo = l3();
+    afirmar(semArquivo.r.status === 1 && semArquivo.saida.falhas.some((f) => f.includes(`rodada ${R1} da cadeia não tem tratamento arquivado`)) && semArquivo.saida.falhas.some((f) => f.includes("não há refutação válida")), "sem o arquivo da rodada anterior: o elo fica sem tratamento e o `já refutado em` não se prova → 1");
+    writeFileSync(arquivo(R1), guardado);
+    gravar3(p177(R2, "revisor", r2, { delta: r1, achados: [{ linha: 3, titulo: `[retoma ${R1}/revisor-1] Título X` }] }));
+    afirmar(l3().r.status === 1, "achado com [retoma <id>] não aceita `já refutado em` → 1");
+    gravar3(p177(R2, "revisor", r2, { delta: r1, achados: [{ linha: 3, titulo: "título  x" }] }));
+    afirmar(l3().r.status === 0, "de volta ao achado igual → 0");
+
+    // --publicar: a cadeia inteira vai à PR, a escolhida por último.
+    const pub3 = (extra = []) => rodar(["--publicar", ...base, "--cwd", c3, "--pr", "7", "--card", "177", "--tratamento", t3, ...extra]);
+    const estado3 = (h) => novoEstado({ pr: { headRefOid: h, headRefName: "feat/177-z", body: "Card: #177\nx" } });
+    estado3(r2);
+    const pb = pub3();
+    const coms = () => lerEstado().pr.comments;
+    afirmar(pb.r.status === 0 && [`${R1}/revisor`, `${R1}/arquiteto`, `${R2}/revisor`, `${R2}/arquiteto`].every((id) => pb.saida.publicados.includes(id)), "--publicar publica os pareceres de cada rodada da cadeia");
+    afirmar(coms().some((c) => c.body.includes(`gm:g4 rodada=${R1}`)) && coms().at(-1).body.includes(`gm:g4 rodada=${R2}`) && pb.saida.tratamentos?.[R1] === "publicado", "publica o gm:g4 de cada rodada da cadeia; o da escolhida é o último comentário");
+    const pb2 = pub3();
+    afirmar(pb2.r.status === 0 && pb2.saida.publicados.length === 0 && pb2.saida.tratamentos?.[R1] === "igual" && pb2.saida.tratamento === "igual", "a publicação da cadeia é idempotente");
+    const ci3 = rodar(["--so-comentarios", "--repo", "o/r", "--base", "dev", "--autores", "dono", "--pr", "7", "--cwd", c3], { CLAUDE_CONFIG_DIR: join(raiz, "nao-existe") });
+    afirmar(ci3.r.status === 0 && ci3.saida.rodada === R2, "o check do CI fecha a cadeia e o `já refutado em` só pelos comentários publicados");
+    writeFileSync(arquivo(R1), `${guardado}mudou\n`);
+    estado3(r2);
+    const mudou = pub3();
+    afirmar(mudou.r.status === 1 && mudou.saida.falhas.some((f) => f.includes(`rodada ${R1} (cadeia ou citada) mudou depois do --local`)) && lerEstado().pr.comments.length === 0, "tratamento arquivado trocado depois do --local → 1, nada publicado");
+    writeFileSync(arquivo(R1), guardado);
+
+    // A dev avança e o card junta a dev (merge limpo, sem tocar card.txt): H herda a rodada e o QA de r2.
+    const outro3 = join(raiz, "outro3");
+    git(raiz, "clone", "-q", "-b", "dev", origin, outro3);
+    writeFileSync(join(outro3, "dev2.txt"), "dev2\n");
+    git(outro3, "add", "-A");
+    git(outro3, "commit", "-q", "-m", "dev2");
+    git(outro3, "push", "-q", "origin", "dev");
+    git(c3, "fetch", "-q", "origin");
+    git(c3, "merge", "-q", "--no-edit", "origin/dev");
+    const H = git(c3, "rev-parse", "HEAD");
+    estado3(H);
+    const semVer = pub3();
+    afirmar(semVer.r.status === 1 && semVer.saida.falhas.some((f) => f.includes(`nenhum veredito para o head ${H.slice(0, 9)}`)) && lerEstado().pr.comments.length === 0, "o veredito do head revisado R não vale para H: o --publicar em H pede o --local em H");
+    const emH = l3();
+    afirmar(emH.r.status === 0 && emH.saida.head === H && emH.saida.rodada === R2 && emH.saida.condicoes.qa === true, "--local em H (só merge da dev): a rodada e o QA de r2 valem, sem rodada nova");
+    afirmar(emH.saida.notas.includes(`qa: registro herdado do head ${r2.slice(0, 9)} (só merge da dev desde então)`), "a nota diz que o registro do QA foi herdado, e de qual head");
+    afirmar(existsSync(join(dirGit3, "esteira", "vereditos", `${H}.json`)), "o --local grava o veredito do próprio H (o Portão local roda de novo em H)");
+    // Um commit do card depois da revisão não herda: nem a rodada, nem o QA.
+    commitar3("card.txt", "um\ndois\ntres\nquatro\ncinco\n");
+    const novoCommit = l3();
+    afirmar(novoCommit.r.status === 1 && novoCommit.saida.falhas.some((f) => f.startsWith("pareceres:")) && novoCommit.saida.falhas.some((f) => f.startsWith("qa: nenhuma validação local")), "commit novo no card depois da revisão: nem a rodada nem o QA herdam → 1");
+
+    // O fluxo real do `entregar`: rodada inteira R3 em H3 com achado, a correção vira commit (H4), rodada delta R4
+    // desde H3. O `corrigido em H4` de R3 não se prova em H3; vai como bloco no arquivo de R4 e é julgado em H4.
+    const H3 = git(c3, "rev-parse", "HEAD");
+    const R3 = "codigo-333333333333-20261204T120000";
+    const R4 = "codigo-444444444444-20261204T130000";
+    gravar3(p177(R3, "revisor", H3, { achados: [{}] }));
+    gravar3(p177(R3, "arquiteto", H3));
+    const H4 = commitar3("card.txt", "um\ndois\ntres\nquatro\ncinco\nseis\n");
+    gravar3(p177(R4, "revisor", H4, { delta: H3 }));
+    gravar3(p177(R4, "arquiteto", H4, { delta: H3 }));
+    gravarRegistro(dirGit3, { card: 177, head: H4, base: ws3, criterios: [verificado(1, H4, "ev.txt", "ok")] });
+    writeFileSync(t3, `<!-- gm:g4 rodada=${R4} -->\nPortão local: verde em ${H4}\n`);
+    const soDelta = l3();
+    afirmar(soDelta.r.status === 1 && soDelta.saida.falhas.some((f) => f.includes(`rodada ${R3} da cadeia não tem tratamento arquivado`)), "delta sem o tratamento da rodada anterior (nunca arquivável em H3) → 1");
+    const blocoR3 = `<!-- gm:g4 rodada=${R3} -->\n${R3}/revisor-1: corrigido em ${H4}\n`;
+    writeFileSync(t3, `<!-- gm:g4 rodada=${R4} -->\nPortão local: verde em ${H4}\n${blocoR3}`);
+    const comBloco = l3();
+    afirmar(comBloco.r.status === 0 && comBloco.saida.rodada === R4, "o bloco `gm:g4 rodada=<anterior>` no arquivo é julgado no head atual: `corrigido em` da correção vale → 0");
+    afirmar(existsSync(arquivo(R3)) && readFileSync(arquivo(R3), "utf8") === blocoR3, "o bloco válido do elo anterior é arquivado em rodadas/");
+    afirmar(readFileSync(arquivo(R4), "utf8") === `<!-- gm:g4 rodada=${R4} -->\nPortão local: verde em ${H4}\n`, "o arquivo da escolhida guarda só o bloco dela");
+    const ver4 = JSON.parse(readFileSync(join(dirGit3, "esteira", "vereditos", `${H4}.json`), "utf8"));
+    afirmar(ver4.extras.some((x) => x.rodada === R3 && x.tratamento_sha256 === sha(blocoR3)), "o veredito prende o tratamento do elo anterior");
+    estado3(H4);
+    const pb4 = pub3();
+    afirmar(pb4.r.status === 0 && coms().some((c) => c.body === blocoR3) && coms().at(-1).body.includes(`gm:g4 rodada=${R4}`) && !coms().at(-1).body.includes(R3), "--publicar posta o gm:g4 do elo anterior e o da escolhida, cada um com o seu bloco");
+    writeFileSync(t3, `<!-- gm:g4 rodada=${R4} -->\n<!-- gm:g4 rodada=${R3} -->\n${R3}/revisor-1: corrigido em ${"f".repeat(40)}\n`);
+    rmSync(arquivo(R3));
+    const blocoRuim = l3();
+    afirmar(blocoRuim.r.status === 1 && !existsSync(arquivo(R3)) && blocoRuim.saida.falhas.some((f) => f.includes(`(rodada ${R3})`)), "bloco do elo anterior inválido → 1, e não é arquivado");
+  }
+
   console.log("uso");
   {
     afirmar(rodar([]).r.status === 2, "sem modo → código 2");

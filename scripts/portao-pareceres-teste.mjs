@@ -51,6 +51,14 @@ afirmar(errosDoParecer("texto").length > 0 && errosDoParecer(null).length > 0, "
   afirmar(errosDoParecer(parecer(R1, "revisor", { head_revisado: null })).some((m) => /ok de codigo sem head_revisado/.test(m)), "parecer ok de codigo sem head_revisado é recusado");
   afirmar(errosDoParecer(parecer(R1, "revisor", { head_revisado: null, estado: "falhou" })).length === 0, "parecer que falhou pode vir sem head");
   afirmar(errosDoParecer({ ...parecer("spec-feature-111111111111-20261202T090000", "produto", { head_revisado: null, etapa: "spec-feature" }), achados: [] }).length === 0, "parecer ok de spec (range null) continua válido sem head");
+  // #177: a rodada delta leva o sha resolvido da base do range.
+  const RD = "codigo-delta-111111111111-20261204T090000";
+  const delta = (range) => parecer(RD, "revisor", { etapa: "codigo-delta", range });
+  afirmar(errosDoParecer(delta({ base: "abc", head: "HEAD", base_sha: ANTIGO })).length === 0, "codigo-delta com range.base_sha é válido");
+  afirmar(errosDoParecer(delta({ base: "abc", head: "HEAD" })).some((m) => /codigo-delta sem range.base_sha/.test(m)), "codigo-delta sem range.base_sha é recusado");
+  afirmar(errosDoParecer(delta(null)).some((m) => /base_sha/.test(m)) && errosDoParecer(delta({ base_sha: "--x" })).some((m) => /base_sha/.test(m)), "codigo-delta sem range, ou com base_sha que não é sha, é recusado");
+  afirmar(errosDoParecer(parecer(RD, "revisor", { etapa: "codigo-delta", range: { base_sha: ANTIGO }, head_revisado: null })).some((m) => /ok de codigo-delta sem head_revisado/.test(m)), "parecer ok de codigo-delta sem head_revisado é recusado");
+  afirmar(errosDoParecer(parecer(R1, "revisor")).length === 0, "parecer codigo (inteira) segue sem exigir base_sha");
 }
 
 console.log("origens");
@@ -93,6 +101,13 @@ console.log("escolha da rodada");
   afirmar(dup.ok && dup.achados.length === 2, "o mesmo parecer nas duas origens conta uma vez");
   const extra = escolher([...completa(R1), parecer(R1, "seguranca")]);
   afirmar(extra.ok && extra.achados.length === 3, "parecer ok de papel a mais não tem o achado ignorado");
+  afirmar(ok.cadeia.map((e) => e.rodada).join() === R1, "rodada inteira: a cadeia é só ela");
+  // #177: `codigo` conta também as rodadas `codigo-delta`; o código antigo, que filtrava só `codigo`, as ignorava.
+  const RD = "codigo-delta-333333333333-20261202T110000";
+  const deltas = completa(RD).map((p) => ({ ...p, etapa: "codigo-delta", range: { base_sha: ANTIGO } }));
+  const comDelta = escolher([...completa(R1).map((p) => ({ ...p, head_revisado: ANTIGO })), ...deltas], { diffVazio: () => false, base: "origin/dev" });
+  afirmar(comDelta.ok && comDelta.rodada === RD && comDelta.cadeia.map((e) => e.rodada).join() === `${RD},${R1}`, "etapa codigo escolhe a delta mais nova e fecha a cadeia até a inteira");
+  afirmar(!escolher(deltas, { etapa: "codigo-delta", base: "origin/dev" }).ok, "delta sozinha, pedida pela própria etapa, também exige cadeia");
 }
 
 console.log("config do portão");

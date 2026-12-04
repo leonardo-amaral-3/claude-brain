@@ -7,9 +7,14 @@
 //                      grava o veredito, preso ao sha, em <git-common-dir>/esteira/vereditos/<head>.json.
 //                      Com --card e sinal de esteira (--exigir-qa, ou <git-common-dir>/esteira/pareceres/ ou qa/),
 //                      exige o registro verde do head (esteira/qa/<card>/<head>.json) em todos os caminhos (#154).
+//                      #177: o tratamento válido da rodada é arquivado em esteira/card/<card>/rodadas/<rodada>.md;
+//                      uma rodada delta vale com a cadeia até uma inteira (o tratamento dos elos anteriores vem
+//                      desse arquivo); `já refutado em` é conferido por ele; sem registro de QA do head, vale o
+//                      de um head que este herda (só merge limpo da base desde então), com nota.
 //   --publicar         depois de abrir. Exige o veredito local verde do head da PR, publica os pareceres
 //                      locais como `gm:parecer`, o tratamento (`--tratamento`, os mesmos bytes que o --local
-//                      julgou) como `gm:g4 rodada=` e termina reexecutando o check `portao` do head quando a
+//                      julgou) como `gm:g4 rodada=` (#177: e os de cada elo da cadeia e de cada rodada citada por
+//                      `já refutado em`, com o tratamento arquivado) e termina reexecutando o check `portao` do head quando a
 //                      execução começou antes dos comentários (idempotente). As escritas do script são
 //                      `gh pr comment`, `gh api -X PATCH repos/<repo>/issues/comments/<id>` e `gh run rerun`.
 //   --so-comentarios   o check do CI (E4): só comentários e git. Não lê <CLAUDE_HOME> (salvo `--autores-da-config`,
@@ -30,14 +35,14 @@
 // Transição (até a F4c): uma PR sem nenhum `gm:parecer` segue a regra antiga, o `gm:g4` de hoje.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lerG4 } from "./lib/merge-dev.mjs";
-import { escolherRodada, gitPadrao, lerPareceresDeComentarios, lerPareceresLocais } from "./lib/pareceres.mjs";
+import { achadoDosPareceres, lerG4, rodadaDoAchado, refutadoAntesDeComentarios, validarElos } from "./lib/merge-dev.mjs";
+import { escolherRodada, gitPadrao, herdaRevisao, lerPareceresDeComentarios, lerPareceresLocais } from "./lib/pareceres.mjs";
 import { autoresDaConfig, consultarSensivel, lerConfig, papeisDaEtapa, qaDaConfig } from "./lib/portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, caminhoDoRegistro, criteriosDoPortao, lerFalas, lerRegistro } from "./lib/qa-evidencia.mjs";
-import { autoresPermitidos, cardDaIssue, cardDaPrConferido, comentarioPermitido, lerTratamento, validarTratamento } from "./lib/tratamento.mjs";
+import { autoresPermitidos, cardDaIssue, cardDaPrConferido, caminhoDaRodada, comentarioPermitido, lerRodadaArquivada, lerTratamento, refutacaoAnteriorValida } from "./lib/tratamento.mjs";
 
 const MODOS = ["--local", "--publicar", "--so-comentarios"];
 const COM_VALOR = ["--repo", "--pr", "--base", "--spec", "--tratamento", "--criterios", "--config", "--autores", "--papeis", "--head", "--card", "--cwd"];
@@ -106,9 +111,33 @@ function lerArquivo(caminho, rotulo) {
 // Comentário publicado: marcador + o JSON num bloco. As crases viram \u0060 para o bloco não fechar antes.
 export const corpoDoParecer = (p) => `<!-- gm:parecer id=${p.id_parecer} -->\n\`\`\`json\n${JSON.stringify(p, null, 2).replace(/`/g, "\\u0060")}\n\`\`\`\n`;
 
-/** O corpo do comentário `gm:g4 rodada=<rodada>`: o arquivo, com o marcador da rodada quando ainda não o traz. */
+/**
+ * O corpo do comentário `gm:g4 rodada=<rodada>`: o arquivo, com o marcador da rodada quando ainda não o traz.
+ * Arquivo com blocos de mais de uma rodada (#177: o tratamento de um elo anterior da cadeia, julgado no head
+ * atual): só o bloco da rodada, com o texto de antes do primeiro marcador logo depois do marcador dela.
+ */
 export function corpoDoTratamento(corpo, rodada) {
+  const { preambulo, blocos } = blocosDoTratamento(corpo);
+  if (blocos.size > 1 && blocos.has(rodada)) {
+    const bloco = blocos.get(rodada);
+    if (preambulo.trim() === "") return bloco;
+    const quebra = bloco.indexOf("\n");
+    return quebra < 0 ? `${bloco}\n${preambulo}` : `${bloco.slice(0, quebra + 1)}${preambulo}${bloco.slice(quebra + 1)}`;
+  }
   return corpo.includes(`gm:g4 rodada=${rodada}`) ? corpo : `<!-- gm:g4 rodada=${rodada} -->\n${corpo}`;
+}
+
+/**
+ * Os blocos `<!-- gm:g4 rodada=<r> -->` de um arquivo de tratamento: cada um vai do seu marcador até o próximo.
+ * Devolve `{ preambulo, blocos: Map<rodada, texto> }` (a mesma rodada duas vezes: vale a última).
+ */
+export function blocosDoTratamento(corpo) {
+  const texto = String(corpo ?? "");
+  const marcador = /<!--\s*gm:g4\s+rodada=([A-Za-z0-9][A-Za-z0-9-]*)\s*-->/g;
+  const achados = [...texto.matchAll(marcador)];
+  const blocos = new Map();
+  achados.forEach((m, i) => blocos.set(m[1], texto.slice(m.index, i + 1 < achados.length ? achados[i + 1].index : texto.length)));
+  return { preambulo: achados.length ? texto.slice(0, achados[0].index) : texto, blocos };
 }
 
 const sha256 = (texto) => createHash("sha256").update(texto).digest("hex");
@@ -184,7 +213,8 @@ function rodar(a) {
       return refs.length > 0 && !refs.some((x) => minhas.has(x));
     };
     const classificar = (pareceres) => {
-      if (pareceres.length > 0 && pareceres.every((p) => typeof p.etapa === "string" && p.etapa !== "codigo")) return "ignora";
+      // A etapa `codigo` junta a rodada inteira e a delta (`codigo-delta`, #177): só as outras são de outra etapa.
+      if (pareceres.length > 0 && pareceres.every((p) => typeof p.etapa === "string" && p.etapa !== "codigo" && p.etapa !== "codigo-delta")) return "ignora";
       const heads = pareceres.map((p) => p.head_revisado).filter((h) => typeof h === "string" && /^[0-9a-f]{7,40}$/i.test(h));
       if (heads.some(desteIntervalo)) return "conta";
       if (heads.some(naBase)) return "ignora";
@@ -263,34 +293,95 @@ function rodar(a) {
     if (a.spec && sensivel) papeis.splice(0, papeis.length, ...papeisDaEtapa({ config: {}, etapa: "codigo", sensivel: true }).papeis);
   }
 
-  const rodada = escolherRodada({ pareceres, papeis, head, ehAncestral: git.ehAncestral, diffVazio: git.diffVazio });
+  // #177: com a base, a rodada de um head que este herda vale, e a delta vale com a cadeia até uma inteira.
+  const refBase = `origin/${a.base}`;
+  const rodada = escolherRodada({ pareceres, papeis, head, ehAncestral: git.ehAncestral, diffVazio: git.diffVazio, base: refBase, git });
   condicoes.pareceres = rodada.ok;
+  const elos = rodada.rodada ? (rodada.cadeia?.length ? rodada.cadeia : [{ rodada: rodada.rodada, achados: rodada.achados }]) : [];
+  // Os pareceres locais inteiros (sem a classificação acima): os da rodada citada por `já refutado em` podem ser de
+  // uma rodada velha deste card, e o --publicar os publica.
+  const todosLocais = a.modo === "so-comentarios" ? [] : lerPareceresLocais({ dir: git.dirDePareceres() }).filter((l) => l.parecer).map((l) => l.parecer);
+  const dirComum = a.modo === "so-comentarios" ? null : dirname(dirname(git.dirDePareceres()));
   if (!rodada.ok) falhas.push(...rodada.motivos.map((m) => `pareceres: ${m}`));
 
   // Tratamento: o arquivo (antes da PR) ou o comentário `gm:g4 rodada=` (depois). O `--publicar` não
   // revalida o que o veredito local já provou para este head.
   let tratamentoSha = null; // o que o --local julgou: vai para o veredito
+  let extras = []; // #177: as outras rodadas que o --publicar publica (cadeia e citadas), presas ao veredito
   if (a.modo === "publicar") {
     /* o veredito local do head é a prova */
   } else if (rodada.rodada) {
-    let linhas;
+    const cardDaPr = a.card ?? (pr ? cardDaPrConferido(pr.body, pr.headRefName) : null);
+    let marcado = null;
+    let ignorados = 0; // gm:g4 de autor não permitido, para a nota
+    let linhasDe;
+    let refutadoAntes;
+    let blocosDoArquivo = new Map(); // #177: blocos de elos anteriores no arquivo do --local
     if (a.modo === "local") {
       if (!a.tratamento && rodada.achados.length > 0) falhas.push("tratamento: há achados e falta --tratamento <arquivo>");
       // O arquivo é o corpo do futuro comentário; se faltar o marcador da rodada, ele entra aqui.
       const corpo = a.tratamento ? lerArquivo(a.tratamento, "--tratamento") : "";
-      const marcado = corpoDoTratamento(corpo, rodada.rodada);
+      marcado = corpoDoTratamento(corpo, rodada.rodada);
       if (a.tratamento) tratamentoSha = sha256(marcado);
-      linhas = lerTratamento({ comentarios: [{ author: { login: [...autores][0] }, authorAssociation: "OWNER", body: marcado }], rodada: rodada.rodada, autores }).linhas;
+      const daEscolhida = lerTratamento({ comentarios: [{ author: { login: [...autores][0] }, authorAssociation: "OWNER", body: marcado }], rodada: rodada.rodada, autores }).linhas;
+      // Os elos anteriores da cadeia: o bloco `gm:g4 rodada=<r>` do próprio arquivo, julgado no head atual (o
+      // `corrigido em` de uma rodada só se prova depois do commit da correção, num head que ela não revisou), ou
+      // o tratamento que um --local anterior julgou e arquivou.
+      blocosDoArquivo = blocosDoTratamento(corpo).blocos;
+      blocosDoArquivo.delete(rodada.rodada);
+      linhasDe = (r) => {
+        if (r === rodada.rodada) return { linhas: daEscolhida, encontrado: !!a.tratamento };
+        if (blocosDoArquivo.has(r)) return { linhas: lerRodadaArquivada(blocosDoArquivo.get(r)).linhas, encontrado: true };
+        const texto = lerRodadaDoArquivo({ dirComum, card: a.card, rodada: r });
+        return texto === null ? { linhas: new Map(), encontrado: false } : { linhas: lerRodadaArquivada(texto).linhas, encontrado: true };
+      };
+      refutadoAntes = a.card === null ? undefined : (id, ctx = {}) => {
+        const texto = lerRodadaDoArquivo({ dirComum, card: a.card, rodada: rodadaDoAchado(id) });
+        const linha = texto === null ? undefined : lerRodadaArquivada(texto).linhas.get(id);
+        if (typeof linha !== "string" || !/^refutado:/i.test(linha)) return null;
+        // Reavaliada, com o `concorda` procurado também nos pareceres locais da rodada citada.
+        const parecer = (pid) => todosLocais.find((p) => p.id_parecer === pid) ?? ctx.parecer?.(pid) ?? null;
+        return refutacaoAnteriorValida(achadoDosPareceres(todosLocais, id), linha, { ...ctx, parecer });
+      };
     } else {
-      const t = lerTratamento({ comentarios, rodada: rodada.rodada, autores });
-      linhas = t.linhas;
-      if (t.ignorados > 0) notas.push(`${t.ignorados} gm:g4 de autor não permitido ignorado(s)`);
+      linhasDe = (r) => {
+        const t = lerTratamento({ comentarios, rodada: r, autores });
+        ignorados += t.ignorados;
+        return { linhas: t.linhas, encontrado: t.comentarioEncontrado };
+      };
+      refutadoAntes = refutadoAntesDeComentarios({ comentarios, autores, pareceres });
     }
-    const ctx = contexto({ a, gh, git, pareceres, head, notas, autores, cardDaPr: a.card ?? (pr ? cardDaPrConferido(pr.body, pr.headRefName) : null) });
-    const t = validarTratamento({ achados: rodada.achados, linhas, ctx });
-    condicoes.tratamento = t.ok && !falhas.some((f) => f.startsWith("tratamento:"));
-    for (const p of t.pendentes) falhas.push(`tratamento: ${p.id}: ${p.motivo}`);
+    const ctx = contexto({ a, gh, git, pareceres, head, notas, autores, cardDaPr, refutadoAntes });
+    const v = validarElos({ elos, ctx, linhasDe });
+    if (ignorados > 0) notas.push(`${ignorados} gm:g4 de autor não permitido ignorado(s)`);
+    for (const r of v.semTratamento.filter((x) => x !== rodada.rodada)) {
+      falhas.push(a.modo === "local"
+        ? `tratamento: a rodada ${r} da cadeia não tem tratamento arquivado em rodadas/ (rode --local dela${a.card === null ? "; e passe --card" : ""})`
+        : `tratamento: a rodada ${r} da cadeia não tem gm:g4 rodada=${r} de autor permitido`);
+    }
+    const escolhidaOk = !v.pendentes.some((p) => p.rodada === rodada.rodada);
+    condicoes.tratamento = v.pendentes.length === 0 && !falhas.some((f) => f.startsWith("tratamento:"));
+    for (const p of v.pendentes) falhas.push(`tratamento: ${p.rodada === rodada.rodada ? "" : `(rodada ${p.rodada}) `}${p.id}: ${p.motivo}`);
     if (rodada.achados.length === 0) notas.push("nenhum achado na rodada");
+    if (a.modo === "local") {
+      // O tratamento válido da rodada vira o histórico local (P12): o painel lê dali as refutações, e a cadeia e o
+      // `já refutado em` são conferidos por ele antes da PR.
+      if (a.tratamento && escolhidaOk) {
+        if (a.card === null) notas.push("tratamento válido não arquivado em rodadas/: sem --card");
+        else arquivarRodada({ dirComum, card: a.card, rodada: rodada.rodada, corpo: marcado });
+      }
+      // O bloco de um elo anterior, válido no head atual, vira o arquivo dele: o --publicar o publica como o
+      // `gm:g4 rodada=<r>` daquela rodada. Bloco de rodada que não é elo da cadeia: nota, nunca arquivado.
+      for (const [r, bloco] of blocosDoArquivo) {
+        if (!elos.some((e) => e.rodada === r)) notas.push(`tratamento: o bloco da rodada ${r} não é elo da cadeia; ignorado`);
+        else if (v.pendentes.some((p) => p.rodada === r)) continue;
+        else if (a.card === null) notas.push(`tratamento da rodada ${r} não arquivado em rodadas/: sem --card`);
+        else arquivarRodada({ dirComum, card: a.card, rodada: r, corpo: bloco });
+      }
+      const outras = new Set([...elos.slice(1).map((e) => e.rodada), ...v.citadas]);
+      outras.delete(rodada.rodada);
+      extras = impressaoDosExtras({ rodadas: [...outras], todosLocais, dirComum, card: a.card });
+    }
   } else condicoes.tratamento = false;
 
   // QA (R5/R6): só na máquina. O CI não confere (E4).
@@ -306,9 +397,9 @@ function rodar(a) {
     // O veredito prende o sha E o conteúdo dos pareceres da rodada: o `--publicar` só publica o que foi julgado.
     // Só o disco: é o que o --local julgou (o --publicar compara com o mesmo recorte).
     // O tratamento também: o `--publicar` só publica o corpo com este sha256.
-    gravarVeredito(git, head, { ...saida, pareceres_sha256: rodada.rodada ? impressaoDosPareceres(doDisco.map((l) => l.parecer), rodada.rodada) : null, tratamento_sha256: tratamentoSha });
+    gravarVeredito(git, head, { ...saida, pareceres_sha256: rodada.rodada ? impressaoDosPareceres(doDisco.map((l) => l.parecer), rodada.rodada) : null, tratamento_sha256: tratamentoSha, extras });
   }
-  if (a.modo === "publicar") return { modo: "publicar", ...publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco: doDisco.map((l) => l.parecer), comentarios, autores }) };
+  if (a.modo === "publicar") return { modo: "publicar", ...publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco: doDisco.map((l) => l.parecer), todosLocais, dirComum, comentarios, autores }) };
   return resultado(a, saida);
 }
 
@@ -321,6 +412,7 @@ const resultado = (a, saida) => ({ modo: a.modo, ...saida });
  * soma `pulado` do mesmo card. Sem exigir: o de hoje (na transição, nada), com nota.
  */
 function qaLocal({ a, configLida, head, git, falhas, notas, condicoes, transicao }) {
+  const refBase = `origin/${a.base}`;
   const dirComum = dirname(dirname(git.dirDePareceres()));
   const comEsteira = ["pareceres", "qa"].some((p) => existsSync(join(dirComum, "esteira", p)));
   // Lido só quando avaliado: na transição sem exigência, o de hoje não lê o --criterios.
@@ -344,6 +436,14 @@ function qaLocal({ a, configLida, head, git, falhas, notas, condicoes, transicao
     return;
   }
   if (registro === null) {
+    // #177: sem registro do head, vale o de um head que este herda (só merge limpo da base desde então).
+    const herdado = registroHerdado({ dirComum, card: a.card, head, git, refBase });
+    if (herdado) {
+      registro = herdado;
+      notas.push(`qa: registro herdado do head ${herdado.head.slice(0, 9)} (só merge da dev desde então)`);
+    }
+  }
+  if (registro === null) {
     condicoes.qa = false;
     falhas.push(`qa: nenhuma validação local registrada para o head ${head.slice(0, 9)} (rode o passo qa)`);
     return;
@@ -360,10 +460,38 @@ function qaLocal({ a, configLida, head, git, falhas, notas, condicoes, transicao
         : "qa: o aviso viva_mudou_na_espera do registro está ilegível (forma inesperada); ignorado"
     );
   }
-  const r = avaliarQa({ criterios: c.criterios, head, qa: qaDaConfig(configLida.config), falas: falas(), base: registro.base ?? a.cwd, exigir: true });
+  const r = avaliarQa({ criterios: c.criterios, head, qa: qaDaConfig(configLida.config), falas: falas(), base: registro.base ?? a.cwd, exigir: true, git, refBase });
   condicoes.qa = r.ok;
   if (r.nota) notas.push(r.nota);
   falhas.push(...r.motivos.map((m) => `qa: ${m}`));
+}
+
+/**
+ * O registro de QA mais recente (`atualizado`) do card cujo head H' é herdado pelo head (`herdaRevisao`), ou null.
+ * Registro ilegível, de outro card ou de head fora da forma é pulado: só um que se prove herdado vale.
+ */
+function registroHerdado({ dirComum, card, head, git, refBase }) {
+  const pasta = join(dirComum, "esteira", "qa", String(card));
+  let nomes = [];
+  try {
+    nomes = readdirSync(pasta).filter((n) => /^[0-9a-f]{7,40}\.json$/i.test(n));
+  } catch {
+    return null;
+  }
+  const candidatos = [];
+  for (const nome of nomes) {
+    const h = nome.slice(0, -".json".length);
+    if (h === head) continue;
+    let reg;
+    try {
+      reg = lerRegistro({ caminho: join(pasta, nome), card, head: h });
+    } catch {
+      continue;
+    }
+    if (reg && herdaRevisao({ revisado: h, head, base: refBase, git }).herda) candidatos.push(reg);
+  }
+  candidatos.sort((x, y) => String(x.atualizado ?? "").localeCompare(String(y.atualizado ?? "")));
+  return candidatos.at(-1) ?? null;
 }
 
 function headDoCwd(cwd) {
@@ -391,6 +519,37 @@ function lerVeredito(git, head) {
   }
 }
 
+/** O texto de `rodadas/<rodada>.md` do card, ou null (sem card, rodada fora da forma ou arquivo ausente). */
+function lerRodadaDoArquivo({ dirComum, card, rodada }) {
+  if (card === null || card === undefined) return null;
+  try {
+    return readFileSync(caminhoDaRodada({ dirComum, card, rodada }), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** Grava o tratamento julgado em `rodadas/<rodada>.md` (atômico; o último julgado vale). */
+function arquivarRodada({ dirComum, card, rodada, corpo }) {
+  const arquivo = caminhoDaRodada({ dirComum, card, rodada });
+  mkdirSync(dirname(arquivo), { recursive: true });
+  const temporario = `${arquivo}.${process.pid}.tmp`;
+  writeFileSync(temporario, corpo);
+  renameSync(temporario, arquivo);
+}
+
+/**
+ * As outras rodadas que o `--publicar` publica (#177): os elos anteriores da cadeia e as citadas por `já refutado
+ * em`, cada uma com o sha256 dos pareceres locais e do tratamento arquivado (null quando não há) — o que o --local
+ * julgou e o --publicar confere antes de escrever. Ordenada pela rodada.
+ */
+function impressaoDosExtras({ rodadas, todosLocais, dirComum, card }) {
+  return [...rodadas].sort().map((r) => {
+    const texto = lerRodadaDoArquivo({ dirComum, card, rodada: r });
+    return { rodada: r, pareceres_sha256: impressaoDosPareceres(todosLocais, r), tratamento_sha256: texto === null ? null : sha256(texto) };
+  });
+}
+
 /** sha256 dos pareceres da rodada, ordenados por id: o que o veredito julgou. */
 export function impressaoDosPareceres(pareceres, rodada) {
   const unicos = new Map();
@@ -400,7 +559,7 @@ export function impressaoDosPareceres(pareceres, rodada) {
 }
 
 // Consultas externas do R3, ligadas ao git e ao gh de verdade.
-function contexto({ a, gh, git, pareceres, head, notas, autores, cardDaPr }) {
+function contexto({ a, gh, git, pareceres, head, notas, autores, cardDaPr, refutadoAntes }) {
   const porId = new Map(pareceres.map((p) => [p.id_parecer, p]));
   // Sem a base remota o "fora da dev" não se prova: recusa em vez de aceitar em silêncio.
   if (executar("git", ["rev-parse", "--verify", "--quiet", `origin/${a.base}`], a.cwd).status !== 0) {
@@ -411,6 +570,8 @@ function contexto({ a, gh, git, pareceres, head, notas, autores, cardDaPr }) {
     estaNaBase: (sha) => git.ehAncestral(sha, `origin/${a.base}`),
     parecer: (id) => porId.get(id) ?? null,
     cardDaPr,
+    // `undefined` (no --local sem --card) faz o `já refutado em` ser recusado como não verificável.
+    refutadoAntes,
     card: (n) => {
       const r = gh(["issue", "view", String(n), "--repo", a.repo, "--json", "state,author,body,comments"]);
       if (r.status !== 0) return null;
@@ -437,12 +598,31 @@ function regraAntiga({ a, comentarios, head, notas, falhas, condicoes, autores }
 // `--publicar`: o veredito local do head da PR precisa estar verde; publica o que ainda não está na PR.
 // Ordem: as recusas (antes de qualquer escrita), os `gm:parecer` que faltam, o tratamento `gm:g4 rodada=` e,
 // por último, a reexecução do check `portao` do head.
-function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, comentarios, autores }) {
+function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, todosLocais, dirComum, comentarios, autores }) {
+  // O veredito é o do head exato da PR: o de um head revisado R nunca vale para H (o Portão local não herda).
   const veredito = lerVeredito(git, saida.head);
   const falhas = [...saida.falhas];
   if (!veredito) falhas.push(`veredito local: nenhum veredito para o head ${saida.head.slice(0, 9)} (rode --local nesse sha)`);
   else if (veredito.head !== saida.head || veredito.ok !== true) falhas.push("veredito local: o do head da PR não está verde");
   else if (veredito.pareceres_sha256 !== impressaoDosPareceres(doDisco, rodada.rodada)) falhas.push("veredito local: os pareceres da rodada mudaram depois do --local (rode --local de novo)");
+
+  // #177: as outras rodadas (elos da cadeia e citadas por `já refutado em`), como o --local as julgou. Um elo da
+  // cadeia de hoje que o veredito não traz, ou um sha que mudou, é recusa antes de qualquer escrita.
+  const extras = Array.isArray(veredito?.extras) ? veredito.extras : [];
+  // O card dos arquivos de `rodadas/`: o `--card`, senão o da PR (`Card: #n` conferido com a branch).
+  const card = a.card ?? cardDaPrConferido(pr.body, pr.headRefName);
+  if (veredito && rodada.rodada) {
+    const julgadas = new Set(extras.map((x) => x?.rodada));
+    const faltam = (rodada.cadeia ?? []).slice(1).map((e) => e.rodada).filter((r) => !julgadas.has(r));
+    if (faltam.length > 0) falhas.push(`veredito local: a cadeia tem rodada(s) que o --local não julgou: ${faltam.join(", ")} (rode --local de novo)`);
+    const agora = impressaoDosExtras({ rodadas: extras.map((x) => x?.rodada).filter((r) => typeof r === "string"), todosLocais, dirComum, card });
+    for (const x of extras) {
+      const atual = agora.find((y) => y.rodada === x?.rodada);
+      if (!atual || atual.pareceres_sha256 !== x.pareceres_sha256 || atual.tratamento_sha256 !== x.tratamento_sha256) {
+        falhas.push(`veredito local: a rodada ${x?.rodada} (cadeia ou citada) mudou depois do --local (rode --local de novo)`);
+      }
+    }
+  }
 
   const notas = [...saida.notas];
   // O tratamento é lido UMA vez: os bytes conferidos contra o veredito são os enviados ao `gh`.
@@ -461,6 +641,20 @@ function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, comen
       else if (corpoTratamento.length > LIMITE_COMENTARIO) throw new ErroDeUso(`tratamento grande demais para um comentário (${corpoTratamento.length} caracteres)`);
     }
   }
+  // Os tratamentos arquivados das outras rodadas, lidos uma vez (os bytes conferidos acima são os enviados).
+  const corposExtras = [];
+  if (falhas.length === 0 && ok) {
+    for (const x of extras) {
+      if (x.tratamento_sha256 === null) continue;
+      const texto = lerRodadaDoArquivo({ dirComum, card, rodada: x.rodada });
+      if (texto === null || sha256(texto) !== x.tratamento_sha256) {
+        falhas.push(`veredito local: a rodada ${x.rodada} (cadeia ou citada) mudou depois do --local (rode --local de novo)`);
+        continue;
+      }
+      if (texto.length > LIMITE_COMENTARIO) throw new ErroDeUso(`tratamento da rodada ${x.rodada} grande demais para um comentário (${texto.length} caracteres)`);
+      corposExtras.push({ rodada: x.rodada, corpo: corpoDoTratamento(texto, x.rodada) });
+    }
+  }
   if (falhas.length > 0 || !ok) return { ...saida, ok: false, falhas, notas, publicados: [], tratamento: null, check: null };
 
   const jaPublicados = new Set(lerPareceresDeComentarios({ comentarios, autores }).lidos.map((l) => l.parecer?.id_parecer).filter(Boolean));
@@ -469,24 +663,49 @@ function publicar({ a, gh, git, pr, ok, saida, rodada, pareceres, doDisco, comen
   const raizPublicacao = join(dirname(git.dirDePareceres()), "publicacao");
   mkdirSync(raizPublicacao, { recursive: true });
   const dir = mkdtempSync(join(raizPublicacao, "pub-"));
-  for (const p of pareceres.filter((x) => x.rodada === rodada.rodada)) {
-    if (jaPublicados.has(p.id_parecer)) continue;
-    const corpo = corpoDoParecer(p);
-    if (corpo.length > LIMITE_COMENTARIO) throw new ErroDeUso(`parecer ${p.id_parecer} grande demais para um comentário (${corpo.length} caracteres)`);
-    const arquivo = join(dir, `${p.papel}.md`);
-    writeFileSync(arquivo, corpo);
-    const r = gh(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", arquivo]);
-    if (r.status !== 0) throw new ErroDeUso(`gh pr comment falhou em ${p.id_parecer}: ${r.stderr.trim()} (já publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
-    publicados.push(p.id_parecer);
+  const publicarPareceres = (lista) => {
+    for (const p of lista) {
+      if (jaPublicados.has(p.id_parecer)) continue;
+      const corpo = corpoDoParecer(p);
+      if (corpo.length > LIMITE_COMENTARIO) throw new ErroDeUso(`parecer ${p.id_parecer} grande demais para um comentário (${corpo.length} caracteres)`);
+      const arquivo = join(dir, `${p.rodada}-${p.papel}.md`);
+      writeFileSync(arquivo, corpo);
+      const r = gh(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", arquivo]);
+      if (r.status !== 0) throw new ErroDeUso(`gh pr comment falhou em ${p.id_parecer}: ${r.stderr.trim()} (já publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
+      jaPublicados.add(p.id_parecer);
+      publicados.push(p.id_parecer);
+    }
+  };
+
+  // Primeiro as outras rodadas (pareceres e tratamento de cada uma), por último a escolhida: o `gm:g4` dela fica
+  // como o último comentário. Sem as outras na PR, o `merge-dev` (que só lê comentários) não fecha a cadeia nem
+  // confere o `já refutado em`.
+  const tratamentos = {};
+  let editadoEm = null;
+  const marcarEdicao = (pubT) => {
+    if (pubT?.comentario) notas.push(`tratamento: o comentário ${pubT.comentario} (do login do gh) foi editado; o GitHub guarda o corpo anterior`);
+    if (Number.isFinite(pubT?.editadoEm) && (editadoEm === null || pubT.editadoEm > editadoEm)) editadoEm = pubT.editadoEm;
+  };
+  for (const x of extras) {
+    const unicos = new Map();
+    for (const p of todosLocais) if (p.rodada === x.rodada && !unicos.has(p.id_parecer)) unicos.set(p.id_parecer, p);
+    publicarPareceres([...unicos.values()]);
+    const c = corposExtras.find((y) => y.rodada === x.rodada);
+    if (c) {
+      const pubT = publicarTratamento({ a, gh, dir, corpo: c.corpo, rodada: x.rodada, comentarios, autores, publicados });
+      tratamentos[x.rodada] = pubT.estado;
+      marcarEdicao(pubT);
+    }
   }
+  publicarPareceres(pareceres.filter((x) => x.rodada === rodada.rodada));
 
   const pubT = corpoTratamento === null ? null : publicarTratamento({ a, gh, dir, corpo: corpoTratamento, rodada: rodada.rodada, comentarios, autores, publicados });
   const tratamento = pubT?.estado ?? null;
-  if (pubT?.comentario) notas.push(`tratamento: o comentário ${pubT.comentario} (do login do gh) foi editado; o GitHub guarda o corpo anterior`);
+  marcarEdicao(pubT);
 
-  const check = reexecutarCheck({ a, gh, pr, head: saida.head, autores, falhas, notas, editadoEm: pubT?.editadoEm ?? null });
+  const check = reexecutarCheck({ a, gh, pr, head: saida.head, autores, falhas, notas, editadoEm });
 
-  return { ...saida, ok: falhas.length === 0, falhas, notas, publicados, tratamento, check };
+  return { ...saida, ok: falhas.length === 0, falhas, notas, publicados, tratamento, tratamentos, check };
 }
 
 /** Espera total e intervalo (segundos) da execução em curso: inteiros ≥ 0 até o teto; fora disso, o padrão. */
@@ -622,7 +841,7 @@ function reexecutarCheck({ a, gh, pr, head, autores, falhas, notas, editadoEm = 
  */
 function publicarTratamento({ a, gh, dir, corpo, rodada, comentarios, autores, publicados }) {
   const falhou = (o, r) => new ErroDeUso(`${o} falhou no tratamento: ${r.stderr.trim()} (gm:parecer publicados nesta execução: ${publicados.join(", ") || "nenhum"}; rodar de novo é seguro)`);
-  const arquivo = join(dir, "tratamento.md");
+  const arquivo = join(dir, `tratamento-${rodada}.md`);
   writeFileSync(arquivo, corpo);
   const marcador = new RegExp(`<!--\\s*gm:g4\\s+rodada=${rodada.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*-->`);
   const ultimo = comentarios.filter((c) => typeof c?.body === "string" && marcador.test(c.body) && comentarioPermitido(c, autores)).at(-1);

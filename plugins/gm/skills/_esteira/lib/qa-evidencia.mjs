@@ -4,7 +4,9 @@
 //
 // Regras:
 //   - sem `qa` na política → "não se aplica" (e a saída diz isso);
-//   - `verificado` vale só com evidência de `head` igual ao da PR e cada `sha256` conferindo com o arquivo;
+//   - `verificado` vale só com evidência de `head` igual ao da PR (ou um head que a PR herda: só merges limpos
+//     da base desde então, `herdaRevisao` do #177, quando quem chama passa `git` e `refBase`) e cada `sha256`
+//     conferindo com o arquivo;
 //   - `pulado` vale só com `fala_id` que existe no log, `origem: "humano"` e `prompt_sha256` conferindo
 //     com o `prompt` (a fala de despacho e a fala adulterada não liberam pulo);
 //   - qualquer outro estado (`aberto`, `reprovado`, `inconclusivo`) recusa;
@@ -17,6 +19,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { herdaRevisao } from "./pareceres.mjs";
 
 /** `<CLAUDE_HOME>/esteira/falas.jsonl`, com o mesmo CLAUDE_HOME do hook. */
 export const caminhoDoLogDeFalas = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "esteira", "falas.jsonl");
@@ -56,10 +59,12 @@ export function falaHumanaValida(fala) {
 
 /**
  * A condição de QA. `lerArquivo(caminho) → Buffer` entra injetado (padrão: o disco), e `base` resolve
- * os caminhos relativos de `evidencia.arquivos`.
+ * os caminhos relativos de `evidencia.arquivos`. `git` (o de `gitPadrao`) e `refBase` (`origin/<base>`), opcionais:
+ * com os dois, a evidência de um head anterior vale quando o head da PR o herda (`herdaRevisao`); sem eles, só o
+ * mesmo head (o comportamento de antes do #177).
  * Devolve `{ aplica, ok, motivos[], resumo: {verificado, pulado}, nota }`.
  */
-export function avaliarQa({ criterios, head, qa, falas, base = process.cwd(), lerArquivo = (c) => readFileSync(c), exigir = false }) {
+export function avaliarQa({ criterios, head, qa, falas, base = process.cwd(), lerArquivo = (c) => readFileSync(c), exigir = false, git = null, refBase = null }) {
   if (!qa && !exigir) return { aplica: false, ok: true, motivos: [], resumo: { verificado: 0, pulado: 0 }, nota: "o repo não declara `qa` na política: a condição de QA não se aplica" };
   const nota = qa ? null : "validação local obrigatória: o repo não declara qa.superficie, valeu o cli";
   const motivos = [];
@@ -71,7 +76,7 @@ export function avaliarQa({ criterios, head, qa, falas, base = process.cwd(), le
   for (const c of criterios) {
     const rotulo = c?.id ?? c?.criterio ?? (Number.isInteger(c?.k) ? `k ${c.k}${c?.texto ? ` (${c.texto.slice(0, 40)})` : ""}` : null) ?? c?.texto?.slice?.(0, 40) ?? "(sem id)";
     if (c?.estado === "verificado") {
-      const falha = conferirEvidencia(c, head, base, lerArquivo);
+      const falha = conferirEvidencia(c, head, base, lerArquivo, { git, refBase });
       if (falha) motivos.push(`${rotulo}: ${falha}`);
       else resumo.verificado++;
     } else if (c?.estado === "pulado") {
@@ -86,10 +91,16 @@ export function avaliarQa({ criterios, head, qa, falas, base = process.cwd(), le
   return { aplica: true, ok: motivos.length === 0, motivos, resumo, nota };
 }
 
-function conferirEvidencia(c, head, base, lerArquivo) {
+function conferirEvidencia(c, head, base, lerArquivo, { git = null, refBase = null } = {}) {
   const ev = c.evidencia;
   if (!ev || typeof ev !== "object") return "verificado sem evidência";
-  if (!mesmoSha(ev.head, head)) return `evidência velha: head ${String(ev.head ?? "ausente").slice(0, 9)}, a PR está em ${String(head).slice(0, 9)}`;
+  if (!mesmoSha(ev.head, head)) {
+    const velha = `evidência velha: head ${String(ev.head ?? "ausente").slice(0, 9)}, a PR está em ${String(head).slice(0, 9)}`;
+    // Só sha em hex vai ao git (um valor começando com `-` viraria opção).
+    if (!git || !refBase || typeof ev.head !== "string" || !/^[0-9a-f]{7,40}$/i.test(ev.head)) return velha;
+    const h = herdaRevisao({ revisado: ev.head, head, base: refBase, git });
+    if (!h.herda) return `${velha} (não herda: ${h.motivo})`;
+  }
   if (!Array.isArray(ev.arquivos) || ev.arquivos.length === 0) return "evidência sem arquivos";
   if (!Array.isArray(ev.sha256) || ev.sha256.length !== ev.arquivos.length) return "evidência sem um sha256 por arquivo";
   for (let i = 0; i < ev.arquivos.length; i++) {

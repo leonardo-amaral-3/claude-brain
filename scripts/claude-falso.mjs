@@ -4,21 +4,32 @@
 // frente do PATH) que roda este arquivo.
 //
 // Chamada que ele entende (a sessão filha do condutor):
-//   claude -p "<prompt>" --permission-mode auto --permission-prompts none --add-dir <d> --output-format json
+//   claude -p "<prompt>" --permission-mode auto --permission-prompts none --add-dir <d> --output-format stream-json …
+// Com `stream-json` no argv escreve uma linha `{"type":"system","subtype":"init"}` no começo e a linha `result` no
+// fim (JSONL, como o `claude -p` real); com `json`, só a linha `result`.
 // A primeira linha do prompt é `[esteira passo=<id> card=<repo>#<n> fase=<k>]`, o argumento vem na última
 // linha `Argumento: …`, e o cwd é a worktree. Ele emula o efeito da estação:
 //   especificar  `#n`                      escreve planning/<pasta>/spec.md e sensibilidade.json (sem commit)
 //   planejar     `<pasta> --card n`        escreve as tasks de cards[n].tasks (sem commit)
 //   implementar  `… --task <arq>`          cria o arquivo do Toca:, vira o ✅ da task (salvo nas ações `*-sem-check`) e commita (Card: #n)
+//   implementar  `<pasta> --card n --criterio k`  commita uma correção (correcao-criterio-<k>.txt) e fecha em `PROXIMO: passo:qa`
 //   implementar  `… --emenda <a>[,<b>] [--juntadas <ids>]`   a sessão de emenda do condutor (#174): estação `emenda`
 //   entregar     `… --card n`              abre a PR (estado em prs/)
 //   entregar     `… --card n --merge`      mergeia a PR (estado em prs/) e fecha em FIM
-//   qa           `<pasta> --card n [--superficie cli]`  fecha em FIM (o argumento fica no prompt gravado)
+//   qa           `<pasta> --card n [--superficie cli]`  fecha em FIM (o argumento fica no prompt gravado); com
+//                `cards[n].criterios` ([k, …]) grava antes o registro de QA do head em
+//                `<git-common-dir>/esteira/qa/<n>/<head>.json`, todos `verificado`
 //
 // Estado: $FALSO_DIR/claude.json
-//   {duracaoMs, planning, cards: {"<n>": {pasta, fase, tasks: [{nome, onda, dep, toca}]}},
-//    comportamento: {"<chave>": {acao: "parada"|"semlinha"|"dormir"|"fora"|"pedir-qa"|"fim"|"fim-sem-check"|"proximo-sem-check",
-//                                 motivo, caminho, duracaoMs, commitar, vezes}}}
+//   {duracaoMs, planning, cards: {"<n>": {pasta, fase, criterios, tasks: [{nome, onda, dep, toca}]}},
+//    comportamento: {"<chave>": {acao: "parada"|"semlinha"|"proximo"|"dormir"|"trabalhar"|"fora"|"pedir-qa"|"fim"|"fim-sem-check"|"proximo-sem-check",
+//                                 motivo, linha, caminho, duracaoMs, commitar, vezes}}}
+// `proximo`: em qualquer estação, não faz nada (com `commitar: true`, commita antes uma correção; com `criarTask:
+// <caminho>`, escreve e commita essa task pendente) e fecha com a `linha` dada, tal qual (ex.:
+// `PROXIMO: passo:implementar <pasta> --card 5 --criterio 1`).
+// `dormir`: fica parado sem escrever nada por `duracaoMs` (padrão 10 min) e depois segue normal; `sujar: <arquivo>`
+// deixa esse arquivo não commitado antes, e `travarIndex: true` deixa um index.lock no git-dir da worktree.
+// `trabalhar`: laço de CPU por `duracaoMs` sem escrever nada (o vigia não pode matá-lo) e depois segue normal.
 // `fim` (implementar): faz a task como sempre (Toca, ✅, commit) e fecha em `FIM`, e não em `PROXIMO` (#163).
 // `fim-sem-check` (implementar): escreve o Toca e commita sem virar o ✅, e fecha em `FIM`.
 // `proximo-sem-check` (implementar): escreve o Toca e commita sem virar o ✅, e fecha no `PROXIMO` de sempre.
@@ -37,6 +48,7 @@
 // commita e fecha `PROXIMO: passo:implementar`, sem mergear.
 // `pedir-qa` (entregar): sem abrir PR, fecha em `PROXIMO: passo:qa` — com `commitar: true`, depois de commitar uma
 // correção (o head anda), como o `entregar` cujo portão recusa o head novo sem registro do QA.
+// `atualizar` (entregar --merge): a dev anda fora do card, a branch a junta e faz push; fecha em `PROXIMO: … --merge`.
 // `vezes: k` vale para as k primeiras chamadas da chave; depois ela deixa de valer e o falso segue a próxima chave, ou o de sempre.
 // chave = `<estacao>:<card>:<id da task>` | `<estacao>:<card>` | `<estacao>`, a mais específica vale;
 // estacao = spec | plan-tasks | implement | emenda | ship | ship-merge | qa. `caso` (a-e) escolhe o caso da PARADA (padrão b).
@@ -82,6 +94,8 @@ function opcao(arg, flag) {
   return i < 0 ? undefined : arg.slice(i + flag.length + 1).split(/\s+/)[0];
 }
 const registrar = (evento, extra = {}) => appendFileSync(join(dir, "sessoes.jsonl"), JSON.stringify({ evento, t: Date.now(), pid: process.pid, cwd: process.cwd(), ...extra }) + "\n");
+const stream = argv.includes("stream-json");
+if (stream) process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: `falso-${process.pid}` }) + "\n");
 const responder = (texto) => {
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: texto, session_id: `falso-${process.pid}` }) + "\n");
   process.exit(0);
@@ -127,7 +141,7 @@ const vale = (c) => {
   return Boolean(b) && (typeof b.vezes !== "number" || usadas(c) < b.vezes);
 };
 const chave = chaves.find(vale);
-const comportamento = chave ? config.comportamento[chave] : {};
+let comportamento = chave ? config.comportamento[chave] : {};
 if (chave && typeof comportamento.vezes === "number") appendFileSync(arqVezes(chave), "x");
 const cfgCard = (config.cards || {})[card] || {};
 
@@ -140,16 +154,51 @@ const fim = (texto) => {
 };
 
 if (comportamento.acao === "dormir") {
-  await esperar(10 * 60 * 1000);
+  // Deixa a worktree como uma sessão real que travou no meio: arquivo não commitado e o index.lock do git.
+  if (comportamento.sujar) writeFileSync(join(process.cwd(), comportamento.sujar), "trabalho pela metade\n");
+  if (comportamento.travarIndex) writeFileSync(join(git("rev-parse", "--absolute-git-dir").stdout.trim(), "index.lock"), "");
+  await esperar(comportamento.duracaoMs ?? 10 * 60 * 1000);
 }
+if (comportamento.acao === "trabalhar") {
+  const ate = Date.now() + (comportamento.duracaoMs ?? 1000);
+  while (Date.now() < ate) {
+    // laço de CPU, sem saída
+  }
+}
+// A `duracaoMs` do dormir/trabalhar já foi gasta: o resto da estação usa a espera de sempre.
+if (["dormir", "trabalhar"].includes(comportamento.acao)) comportamento = { ...comportamento, duracaoMs: undefined };
 if (comportamento.acao === "parada") {
   const motivo = comportamento.motivo || "parada pedida pelo teste";
   fim(`Parei.\n\nPARADA caso=${comportamento.caso || "b"}: ${motivo}`);
 }
 if (comportamento.acao === "semlinha") fim("Terminei, mas esqueci a linha de despacho.");
+if (comportamento.acao === "proximo") {
+  await esperar(comportamento.duracaoMs ?? 100);
+  if (comportamento.commitar) {
+    writeFileSync(join(process.cwd(), "correcao.txt"), `correção ${Date.now()} ${process.pid}\n`);
+    git("add", "correcao.txt");
+    git("commit", "-q", "-m", "fix: correção pedida ao entregar", "-m", `Card: #${card}`);
+  }
+  if (comportamento.criarTask) {
+    const alvo = join(process.cwd(), comportamento.criarTask);
+    mkdirSync(dirname(alvo), { recursive: true });
+    writeFileSync(alvo, `❌ Status: Not Started\n\n# Task ${comportamento.criarTask.split("/").pop()}\n`);
+    git("add", comportamento.criarTask);
+    git("commit", "-q", "-m", "docs: task nova pedida ao entregar", "-m", `Card: #${card}`);
+  }
+  fim(`Pedido o próximo passo.\n\n${comportamento.linha || `PROXIMO: passo:qa ${pasta ?? ""} --card ${card}`}`);
+}
 
 if (estacao === "qa") {
   await esperar(comportamento.duracaoMs ?? 100);
+  if (Array.isArray(cfgCard.criterios)) {
+    const head = git("rev-parse", "HEAD").stdout.trim();
+    const comum = git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.trim();
+    const d = join(comum, "esteira", "qa", String(card));
+    mkdirSync(d, { recursive: true });
+    const criterios = cfgCard.criterios.map((k) => ({ k, texto: `critério ${k}`, estado: "verificado", motivo: null, evidencia: null }));
+    writeFileSync(join(d, `${head}.json`), JSON.stringify({ versao: 1, card: Number(card), head, base: process.cwd(), criterios_sha256: null, atualizado: new Date().toISOString(), criterios }));
+  }
   fim(`QA feito.\n\nFIM: qa aprovado`);
 }
 
@@ -242,6 +291,14 @@ if (estacao === "implement") {
   const atual = git("branch", "--show-current").stdout.trim();
   if (branch && atual !== branch) fim(`Branch errada.\n\nPARADA caso=b: a worktree está em ${atual}, esperava ${branch}`);
   await esperar(comportamento.duracaoMs ?? config.duracaoMs ?? 1000);
+  const criterio = opcao(arg, "--criterio");
+  if (criterio !== undefined) {
+    writeFileSync(join(process.cwd(), `correcao-criterio-${criterio}.txt`), `critério ${criterio} corrigido ${Date.now()}\n`);
+    git("add", "-A");
+    const c = git("commit", "-q", "-m", `fix: critério ${criterio} (#${card})`, "-m", `Card: #${card}`);
+    if (c.status !== 0) fim(`Commit falhou.\n\nPARADA caso=c: ${c.stderr.trim()}`);
+    fim(`Critério ${criterio} corrigido.\n\nPROXIMO: passo:qa ${pasta} --card ${card}`);
+  }
 
   if (comportamento.acao === "emenda") {
     const pastaEmendas = join(comum(), "esteira", "emendas");
@@ -311,6 +368,25 @@ if (estacao === "ship") {
     JSON.stringify({ number: n, state: "OPEN", url: `https://github.com/falso/falso/pull/${n}`, headRefName: branch, baseRefName: "dev", mergedAt: null }),
   );
   fim(`PR #${numero} aberta.\n\nPROXIMO: passo:entregar ${pasta} --card ${card} --merge`);
+}
+
+// `atualizar` (entregar --merge): a `dev` da origem ganha um commit fora do card, a branch a junta (merge limpo) e
+// faz push, e o passo fecha em `PROXIMO: passo:entregar … --merge`, como o `atualizar` do `merge-dev` com CI.
+if (estacao === "ship-merge" && comportamento.acao === "atualizar") {
+  await esperar(comportamento.duracaoMs ?? 200);
+  git("fetch", "-q", "origin", "dev");
+  const env = { ...process.env, GIT_INDEX_FILE: join(dir, `index-atualizar-${process.pid}`) };
+  const g = (entrada, ...a) => spawnSync("git", ["-c", "user.name=falso", "-c", "user.email=falso@falso", ...a], { cwd: process.cwd(), encoding: "utf8", env, input: entrada });
+  g(undefined, "read-tree", "origin/dev");
+  const blob = g(`da dev ${Date.now()}\n`, "hash-object", "-w", "--stdin").stdout.trim();
+  g(undefined, "update-index", "--add", "--cacheinfo", `100644,${blob},da-dev-${process.pid}.txt`);
+  const arvore = g(undefined, "write-tree").stdout.trim();
+  const novo = g(undefined, "commit-tree", arvore, "-p", "origin/dev", "-m", "dev anda fora do card").stdout.trim();
+  git("push", "-q", "origin", `${novo}:refs/heads/dev`);
+  git("fetch", "-q", "origin", "dev");
+  git("merge", "-q", "--no-edit", "origin/dev");
+  git("push", "-q", "origin", "HEAD");
+  fim(`A PR juntou a dev.\n\nPROXIMO: passo:entregar ${pasta} --card ${card} --merge`);
 }
 
 if (estacao === "ship-merge" && comportamento.acao === "emenda") {

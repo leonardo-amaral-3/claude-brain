@@ -168,7 +168,10 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
 
    The body goes to a file first (`Write`), never inside the command. A spec that stays local is the failure that makes the planning
    step and the code review find an empty card: say so if publishing fails. **Spec viva:** an amendment approved later updates
-   `spec.md` **and** this comment with a dated note — the published spec never becomes historical fiction.
+   `spec.md` **and** this comment — the published spec never becomes historical fiction. An amendment rewrites in the
+   body every section it changes and records, in a `## Emendas` section at the end, the date, what changed and which
+   sections it rewrote (one `### Emenda …` per amendment). Never only append a note that contradicts the body (the panel is told that an amendment
+   prevails over the body, but whoever reads the body must not find the old decision there).
    **Anchor the criteria.** With the approved spec published, run once
    `node "<skills>/_esteira/relator.mjs" --ancorar --card <owner>/<repo>#<n> --spec <spec.md>` (60 s timeout): it records the
    hash of `### Critérios de aceite` that every later amendment is checked against. Exit `0` → go on. In a re-specification
@@ -463,7 +466,7 @@ the rest of the step runs as written. The argument may add stops; it never turns
 | Desvio da spec, decisão que caiu, emenda | passos `planejar`, `implementar` e `entregar` | **decide** pela equipe: proposta de emenda, painel da spec e Relator; aprovada, entra no `spec.md` e no `gm:spec` com nota datada, vai para a ata e a frente segue (`## Relator e ata`) |
 | Decisão da equipe que contradiz o pedido do humano, ou emenda que a equipe recusa duas vezes | `relator.mjs` sai `3`; `## Relator e ata` · `Emenda` | **para** — `caso=b`, com o trecho do pedido (ou as duas propostas recusadas) e as saídas |
 | Teste vermelho, ambiente quebrado, `CLAUDE.md` que não declara o que a skill exige | qualquer | **para**, com a saída que prova |
-| Merge na dev da PR do próprio card | passo `entregar` · `Merge dev` | **decide** quando o `merge-dev.mjs` devolve `pode: true` (G4 de autor com escrita no repo, QA e painel verdes); spec sensível ou condição falhando: **para** com `caso=c`, dizendo qual |
+| Merge na dev da PR do próprio card | passo `entregar` · `Merge dev` | **decide** quando o `merge-dev.mjs` devolve `pode: true` (G4 de autor com escrita no repo, QA e painel verdes) — inclusive com spec sensível **só pelo fail-closed** (o autor disse "não" nas quatro categorias; o classificador não rodou ou não teve certeza) num repo cujo `CLAUDE.md` em `origin/<base>` declara `Segundo humano: não`: o `merge-dev` dispensa a condição `sensivel` quando o `seguranca` não deixou `alta` no painel da spec nem em rodada nenhuma do código, e diz isso em `notas`, que vão ao comentário do merge e ao registro da decisão; spec sensível sem essa dispensa ou condição falhando: **para** com `caso=c`, dizendo qual |
 | Base da PR em branch de outro card | passos `implementar` e `entregar` | **decide**: base `dev`; outra só com `Motivo da base:` na spec |
 | Remover worktree e branch de task que a frente criou, depois de juntá-la | o condutor | **decide**: `git worktree remove` sem `--force`, `git branch -d`; e os arquivos da unidade em `esteira/pedidos/` e `esteira/emendas/`, quando ela conclui |
 | Merge na `main`, tag, release, deploy, produção, instalação viva, apagar | `gm-release` inteira (e o hotfix, que é o modo S1 dela); qualquer | **para**, sempre |
