@@ -15,6 +15,7 @@ const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
 const ONDAS = join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "ondas.mjs");
 const { lerTask, validarOndas } = await import(pathToFileURL(ONDAS).href);
+const { linhaResultado } = await import(pathToFileURL(join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "despacho.mjs")).href);
 
 let falhas = 0;
 function afirmar(ok, msg) {
@@ -396,7 +397,7 @@ const claudeFalso = (mu, prompt, cwd) => {
   const r = rodar("claude", ["-p", prompt, "--permission-mode", "auto", "--permission-prompts", "none", "--output-format", "json"], { cwd, env: mu.env });
   let json = null;
   try {
-    json = JSON.parse(r.stdout);
+    json = JSON.parse(linhaResultado(r.stdout));
   } catch {}
   return { status: r.status, json, linha: json ? json.result.trim().split("\n").pop() : null };
 };
@@ -859,6 +860,73 @@ console.log("sessão filha: saída sem linha de despacho, limite e precedência 
   afirmar(mu.sessoes().length === 0, "o claude falso nem foi chamado");
 }
 
+console.log("vigia de sessão sem progresso (#177, critério 2)");
+{
+  // Janela de 1,5 s, amostra a cada 200 ms: o padrão do teste de limite, em escala de segundos.
+  const vigiado = (claude) => {
+    const mu = mundoSolo({ claude });
+    mu.env.GM_FRENTE_SEM_PROGRESSO_MS = "1500";
+    mu.env.GM_FRENTE_VIGIA_PASSO_MS = "200";
+    return mu;
+  };
+  const doLog = (mu) => readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
+  const modo = (arq) => statSync(arq).mode & 0o777;
+
+  // (a) trava uma vez → relança e conclui
+  {
+    const mu = vigiado({ comportamento: { "implement:5:1": { acao: "dormir", duracaoMs: 60000, vezes: 1, sujar: "pela-metade.txt", travarIndex: true } } });
+    mu.iniciar();
+    const est = await esperarCondutor(mu, 5);
+    const u = unidade(est, 5);
+    const impl = u.sessoes.filter((x) => x.estacao === "implement" && x.task === "1").map((x) => x.id);
+    afirmar(u.resultado === "concluida", `(a) a unidade conclui depois da trava (${u.resultado}: ${u.motivo || ""})`);
+    afirmar((u.travas || []).length === 1 && u.travas[0].sessao === "5-implement-t1-1" && u.travas[0].estacao === "implement" && typeof u.travas[0].cpuS === "number", `(a) u.travas com uma trava da sessão 1 (${JSON.stringify(u.travas)})`);
+    afirmar(igual(impl, ["5-implement-t1-1", "5-implement-t1-2"]), `(a) duas sessões implement-t1 (${impl.join(", ")})`);
+    afirmar(/trava: 5-implement-t1-1 sem progresso por [\d.]+ min; relançando/.test(doLog(mu)), "(a) o frente.log diz a trava e que relança");
+    const dir = mu.estadoDir(5);
+    afirmar(readFileSync(join(dir, "saida-5-implement-t1-1.json"), "utf8") === "" && statSync(join(dir, "erro-5-implement-t1-1.txt")).size === 0, "(a) a saída da sessão travada é truncada depois de julgada");
+    const s2 = readFileSync(join(dir, "saida-5-implement-t1-2.json"), "utf8").trim().split("\n");
+    afirmar(s2.length === 1 && JSON.parse(s2[0]).type === "result", "(a) a saída julgada fica só com a linha result");
+    afirmar(modo(join(dir, "saida-5-implement-t1-2.json")) === 0o600 && modo(join(dir, "erro-5-implement-t1-2.txt")) === 0o600, "(a) saida-/erro- com modo 0600");
+    // (i) a relançada recebe a lista de alterações não commitadas, cercada como dado; o index.lock foi removido
+    const p2 = readFileSync(join(dir, "prompt-5-implement-t1-2.txt"), "utf8");
+    afirmar(/A sessão anterior desta estação travou e foi encerrada/.test(p2) && /<alteracoes-nao-commitadas>\n\?\? pela-metade\.txt\n<\/alteracoes-nao-commitadas>/.test(p2), "(i) o argumento relançado traz as alterações não commitadas, cercadas");
+    afirmar(!/alteracoes-nao-commitadas/.test(readFileSync(join(dir, "prompt-5-implement-t1-1.txt"), "utf8")), "(i) a primeira sessão não traz a nota");
+    afirmar(igual(u.travas[0].sujo, ["?? pela-metade.txt"]), `(i) u.travas[].sujo guarda o git status (${JSON.stringify(u.travas[0].sujo)})`);
+    afirmar(/index\.lock que a sessão travada deixou/.test(doLog(mu)), "(i) o index.lock que sobrou foi removido (a relançada commitou)");
+    // (j, parte do vigia) o estado imprime as travas
+    const e = JSON.parse(rodar("node", [CONDUTOR, "estado", "--dir", dir], { env: mu.env }).stdout);
+    afirmar(e.unidades[0].travas.length === 1 && e.unidades[0].travas[0].sessao === "5-implement-t1-1", "(j) `estado` imprime travas");
+    afirmar(!pidVivo(u.sessoes[0].pid), "(a) o processo da sessão travada não sobrou");
+  }
+  // (b) trava duas vezes → PARADA caso=c
+  {
+    const mu = vigiado({ comportamento: { "implement:5:1": { acao: "dormir", duracaoMs: 60000, vezes: 2 } } });
+    mu.iniciar();
+    const est = await esperarCondutor(mu, 5);
+    const u = unidade(est, 5);
+    afirmar(u.resultado === "parada" && u.caso === "c" && /sem progresso por [\d.]+ min duas vezes \(5-implement-t1-1, 5-implement-t1-2\)/.test(u.motivo), `(b) segunda trava → parada caso=c (${u.caso}: ${u.motivo})`);
+    afirmar(u.travas.length === 2 && /segunda trava, parando/.test(doLog(mu)), "(b) as duas travas no estado e no frente.log");
+  }
+  // (c) sessão que não escreve mas trabalha (CPU) não é morta
+  {
+    const mu = vigiado({ comportamento: { "implement:5:1": { acao: "trabalhar", duracaoMs: 4000 } } });
+    mu.iniciar();
+    const est = await esperarCondutor(mu, 5);
+    const u = unidade(est, 5);
+    afirmar(u.resultado === "concluida" && !(u.travas || []).length && u.sessoes.filter((x) => x.estacao === "implement").length === 1, `(c) CPU acima do limiar: sem trava, uma sessão só (${u.resultado}: ${u.motivo || ""})`);
+  }
+  // (k) trava na estação ship relança sem travar no semáforo do ship
+  {
+    const mu = vigiado({ comportamento: { "ship:5": { acao: "dormir", duracaoMs: 60000, vezes: 1 } } });
+    mu.iniciar();
+    const est = await esperarCondutor(mu, 5);
+    const u = unidade(est, 5);
+    afirmar(u.resultado === "concluida" && u.travas?.length === 1 && u.travas[0].estacao === "ship", `(k) trava no ship relança e a unidade conclui (${u.resultado}: ${u.motivo || ""})`);
+    afirmar(u.sessoes.filter((x) => x.estacao === "ship").length === 2, "(k) duas sessões ship");
+  }
+}
+
 console.log("espera de CI: o condutor espera, depois abre o --merge");
 {
   const mu = mundoSolo({ prs: [{ number: 101, state: "OPEN" }], tasks: [{ nome: "1-a.md" }] });
@@ -1266,7 +1334,7 @@ console.log("F4a/F4c: protocolo de despacho — o passo vai com marcador e arqui
   afirmar(impl.includes("Argumento: 5-solo --card 5 --branch feat/5-solo --task planning/5-solo/tasks/1-a.md"), "o argumento vai na linha Argumento:");
   afirmar(ler("prompt-5-plan-tasks-1.txt").split("\n")[0] === "[esteira passo=planejar card=own/repo#5 fase=1]" && ler("prompt-5-ship-1.txt").split("\n")[0] === "[esteira passo=entregar card=own/repo#5 fase=1]", "planejar e entregar também saem com o marcador do passo");
   afirmar(!/^\/gm-/m.test(ler("prompt-5-plan-tasks-1.txt")) && !/^\/gm-/m.test(ler("prompt-5-ship-1.txt")), "nenhum prompt abre com /gm-<skill>");
-  afirmar(/^PROXIMO: passo:implementar /.test(JSON.parse(ler("saida-5-implement-t1-1.json")).result.trim().split("\n").pop()), "a sessão do passo novo fechou em PROXIMO: passo:… e o condutor seguiu");
+  afirmar(/^PROXIMO: passo:implementar /.test(JSON.parse(linhaResultado(ler("saida-5-implement-t1-1.json"))).result.trim().split("\n").pop()), "a sessão do passo novo fechou em PROXIMO: passo:… e o condutor seguiu");
 }
 {
   // PARADA caso=<x> do passo novo chega à unidade.
