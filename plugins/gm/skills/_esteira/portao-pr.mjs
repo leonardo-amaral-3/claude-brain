@@ -12,13 +12,14 @@
 //                      julgou) como `gm:g4 rodada=` e termina reexecutando o check `portao` do head quando a
 //                      execução começou antes dos comentários (idempotente). As escritas do script são
 //                      `gh pr comment`, `gh api -X PATCH repos/<repo>/issues/comments/<id>` e `gh run rerun`.
-//   --so-comentarios   o check do CI (E4): só comentários e git. Não lê <CLAUDE_HOME>, não roda suíte, não
+//   --so-comentarios   o check do CI (E4): só comentários e git. Não lê <CLAUDE_HOME> (salvo `--autores-da-config`,
+//                      que o hook passa na máquina: só os `autores` da config), não roda suíte, não
 //                      confere QA nem falas (moram na máquina).
 //
 // Uso:
 //   node portao-pr.mjs --local|--publicar|--so-comentarios --repo <owner>/<repo> [--pr <n>] [--base dev]
 //        [--spec <spec.md>] [--tratamento <arquivo>] [--criterios <arquivo.json>] [--config <arquivo.json>]
-//        [--autores a,b] [--papeis a,b,c] [--head <sha>] [--card <n>] [--exigir-qa] [--cwd <pasta>]
+//        [--autores a,b] [--papeis a,b,c] [--head <sha>] [--card <n>] [--exigir-qa] [--autores-da-config] [--cwd <pasta>]
 // `--card` é o card da própria PR no `--local` (depois de aberta, vem do `Card: #n` do corpo): um achado
 // tratado como `card #<esse>` é recusado, porque não adia nada.
 // Saída: uma linha JSON {modo, ok, head, rodada, condicoes, falhas[], notas[]} (o --publicar soma
@@ -40,7 +41,7 @@ import { autoresPermitidos, cardDaIssue, cardDaPrConferido, comentarioPermitido,
 
 const MODOS = ["--local", "--publicar", "--so-comentarios"];
 const COM_VALOR = ["--repo", "--pr", "--base", "--spec", "--tratamento", "--criterios", "--config", "--autores", "--papeis", "--head", "--card", "--cwd"];
-const SEM_VALOR = ["--exigir-qa"];
+const SEM_VALOR = ["--exigir-qa", "--autores-da-config"];
 const LIMITE_COMENTARIO = 60000;
 const WORKFLOW_PORTAO = "portao.yml";
 const STATUS_NA_FILA = new Set(["queued", "waiting", "pending", "requested"]);
@@ -76,7 +77,7 @@ export function lerArgumentos(argv) {
     tratamento: v["--tratamento"] ?? null, criterios: v["--criterios"] ?? null, config: v["--config"] ?? null,
     autores: v["--autores"] ? v["--autores"].split(",").map((s) => s.trim()).filter(Boolean) : null,
     papeis: v["--papeis"] ? v["--papeis"].split(",").map((s) => s.trim()).filter(Boolean) : null,
-    head: v["--head"] ?? null, card: v["--card"] ? Number(v["--card"]) : null, exigirQa: v["--exigir-qa"] === true, cwd: resolve(v["--cwd"] ?? process.cwd()),
+    head: v["--head"] ?? null, card: v["--card"] ? Number(v["--card"]) : null, exigirQa: v["--exigir-qa"] === true, autoresDaConfig: v["--autores-da-config"] === true, cwd: resolve(v["--cwd"] ?? process.cwd()),
   };
 }
 
@@ -136,10 +137,15 @@ function rodar(a) {
   const [dono] = a.repo.split("/");
 
   // Quem pode falar: `--autores`, senão `autores` da política (modos com config), senão o dono do repo.
+  // O `--so-comentarios` do CI não lê a config (ela mora na máquina); o hook, na máquina, pede `--autores-da-config`,
+  // e só os `autores` dela entram (papéis e QA seguem como no CI).
   let configLida = { config: {}, origem: "nao-lida", nota: null };
-  if (a.modo !== "so-comentarios") {
-    configLida = a.config ? { config: jsonDe(lerArquivo(a.config, "--config"), "--config"), origem: "arquivo", nota: null } : lerConfig({ cwd: a.cwd });
+  if (a.modo !== "so-comentarios" || a.autoresDaConfig) {
+    configLida = a.config ? { config: jsonDe(lerArquivo(a.config, "--config"), "--config"), origem: "arquivo", nota: null } : lerConfig({ cwd: a.cwd, repo: a.repo });
     if (configLida.nota) notas.push(configLida.nota);
+    // No `--so-comentarios`, da config só os `autores` entram: papéis e QA ficam os do CI, senão o hook
+    // libera o que o check recusa (um pack com `por_etapa.codigo` mais curto, por exemplo).
+    if (a.modo === "so-comentarios") configLida = { ...configLida, config: { autores: autoresDaConfig(configLida.config) } };
   }
   const autores = autoresPermitidos(a.autores ?? autoresDaConfig(configLida.config), dono);
 
@@ -421,7 +427,7 @@ function regraAntiga({ a, comentarios, head, notas, falhas, condicoes, autores }
   const permitidos = comentarios.filter((c) => autores.has(String(c?.author?.login ?? "").toLowerCase()));
   const g4 = lerG4(permitidos);
   condicoes.transicao = true;
-  if (g4 === null) falhas.push("g4: a PR não tem comentário gm:g4 de autor permitido");
+  if (g4 === null) falhas.push(`g4: a PR não tem comentário gm:g4 de autor permitido (autores: ${[...autores].join(", ") || "nenhum"})`);
   else if (g4.semTratamento.length > 0) falhas.push(`g4: achado sem tratamento: ${g4.semTratamento.join("; ")}`);
   else if (!(typeof g4.headFinal === "string" && g4.headFinal.length >= 7 && head.startsWith(g4.headFinal))) falhas.push(`g4: Head final (${g4.headFinal ?? "ausente"}) não é o head atual`);
   condicoes.g4 = falhas.length === 0;

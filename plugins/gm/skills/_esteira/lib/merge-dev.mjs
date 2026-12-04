@@ -262,7 +262,7 @@ function ler(argv) {
   const portaoNovo = comentarios.some((c) => typeof c?.body === "string" && c.body.includes("<!-- gm:parecer"));
   let g4Novo = null;
   if (portaoNovo) {
-    const config = a.config ? jsonDe(lerDoDisco(a.config, "--config"), "--config") : lerConfig({ cwd: process.cwd() }).config;
+    const config = a.config ? jsonDe(lerDoDisco(a.config, "--config"), "--config") : lerConfig({ cwd: process.cwd(), repo }).config;
     const autores = autoresPermitidos(a.autores ?? autoresDaConfig(config), repo.split("/")[0]);
     g4Novo = avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base, cwd: process.cwd() });
   }
