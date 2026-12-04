@@ -62,7 +62,9 @@ it through `BRAIN_GOLDEN` and `BRAIN_SMOKE_CASOS`.
 ## The pipeline's own limits
 
 The pipeline never merges to `main`, never releases and never publishes; those are yours. A PR hook
-(`portao-pr.js`) refuses `gh pr create` and merges while findings are untreated. Reviewer text and
+(`portao-pr.js`) refuses `gh pr create` and merges while findings are untreated (on PRs to `main`, the `gm-release`
+`release/*` branches and card-less PRs are not judged by the hook; `main` relies on the human merge, an
+instruction rule rather than a technical control). Reviewer text and
 GitHub content are treated as data, never as instructions. The five stop cases include "private data
 leaving the machine" and "credentials": there the pipeline asks, always.
 
