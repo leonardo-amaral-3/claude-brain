@@ -1457,6 +1457,13 @@ class Condutor {
 
     if (alvos.length === 1) {
       const t = alvos[0];
+      // A base da onda de uma task (#174): a task roda na própria `u.branch`, e é contra este HEAD que se confere
+      // que a sessão que propôs emenda não commitou. Numa retomada (a sessão da task ficou aberta), vale a gravada.
+      const retomando = u.sessoes.some((x) => x.task === t.id && !x.fim);
+      if (!(retomando && u.ondaUnica?.task === t.id)) {
+        u.ondaUnica = { task: t.id, base: git(u.worktree, "rev-parse", "HEAD").stdout.trim() };
+        this.salvar();
+      }
       const res = await this.rodarTask(u, pasta, t, { cwd: u.worktree, branch: u.branch });
       const em = this.emendaDaTask(u, t, res, u.worktree);
       if (em?.invalido) {
@@ -1593,6 +1600,9 @@ class Condutor {
       for (const e of pend.emendas) {
         if (!e.paralela) {
           if (git(u.worktree, "status", "--porcelain").stdout.trim()) return parar("a worktree da unidade ficou suja depois do desvio", "c");
+          const base = u.ondaUnica?.task === e.task ? u.ondaUnica.base : null;
+          const head = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+          if (base && head !== base) return parar(`a task ${e.task} commitou antes do desvio: ${head.slice(0, 12)}`, "c");
           continue;
         }
         const branch = `${u.branch}-t${e.task}`;

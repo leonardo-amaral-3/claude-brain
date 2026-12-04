@@ -1705,6 +1705,13 @@ console.log("#174: emenda repetida, teto por unidade e retomada");
   afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "a worktree da unidade ficou suja depois do desvio", `onda de uma task com worktree suja → caso c (${u.motivo})`);
 }
 {
+  // Onda de uma task: a sessão commitou código parcial na `u.branch` antes de propor a emenda (worktree limpa).
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:3": { acao: "emenda", commitar: true } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /^a task 3 commitou antes do desvio: [0-9a-f]{12}$/.test(u.motivo || "") && sessoesDe(mu, "emenda").length === 0, `onda de uma task que commitou antes do desvio → caso c, sem sessão de emenda (${u.caso}: ${u.motivo})`);
+}
+{
   // A task 2 para numa onda de 2 e deixa a `-t2`; reaberta, roda sozinha na worktree da unidade e propõe emenda
   // com rascunho: a worktree da unidade é conferida (a `-t2` velha não faz a onda de uma task passar por paralela).
   const mu = mundoEmenda({ claude: { comportamento: { "implement:5:1": { acao: "fim" }, "implement:5:2": { acao: "parada", caso: "c", motivo: "task 2 travou", vezes: 1 }, "implement:5": { acao: "emenda", rascunho: true, vezes: 1 } } } });
