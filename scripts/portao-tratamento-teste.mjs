@@ -112,6 +112,38 @@ afirmar(/mesmo papel/.test(julga(alta, `refutado: a/b.mjs:3 concorda: ${RODADA}/
 afirmar(/falhou/.test(julga(alta, `refutado: a/b.mjs:3 concorda: ${RODADA}/seguranca`).motivo ?? ""), "`concorda` de parecer `falhou` é recusado");
 afirmar(/não registra discordância/.test(julga({ ...alta, id: `${RODADA}/revisor-9` }, `refutado: a/b.mjs:3 concorda: ${RODADA}/arquiteto`).motivo ?? ""), "o parecer citado precisa registrar a discordância deste achado");
 
+console.log("refutado: já refutado em <id> (#177)");
+{
+  const ANTES = "codigo-0000000000aa-20261201T100000";
+  const anterior = { id: `${ANTES}/revisor-3`, papel: "revisor", severidade: "media", titulo: "Laço sem   saída em  Função", arquivo: "a/b.mjs", linha: 40 };
+  const ctxR = { ...ctx, refutadoAntes: (id) => (id === anterior.id ? anterior : null) };
+  const atual = { id: A2, severidade: "media", papel: "revisor", titulo: "laço sem saída em funcao", arquivo: "a/b.mjs", linha: 48 };
+  const julgaR = (achado, linha, c = ctxR) => avaliarAchado(achado, linha, c);
+  const r = julgaR(atual, `refutado: já refutado em \`${anterior.id}\``);
+  afirmar(r.ok && r.tratamento === "refutado" && r.detalhe === `já refutado em ${anterior.id}`, "o mesmo achado (título normalizado, linha a 8) já refutado: vale");
+  afirmar(julgaR(atual, `refutado: ja refutado em ${anterior.id}`).ok, "aceita `ja` sem acento");
+  afirmar(/retomar/.test(julgaR({ ...atual, titulo: `[retoma ${anterior.id}] laço sem saída em funcao` }, `refutado: já refutado em ${anterior.id}`).motivo ?? ""), "achado com `[retoma` é recusado");
+  afirmar(/não verificável aqui/.test(julgaR(atual, `refutado: já refutado em ${anterior.id}`, ctx).motivo ?? ""), "sem ctx.refutadoAntes é recusado");
+  afirmar(/não há refutação válida/.test(julgaR(atual, `refutado: já refutado em ${ANTES}/revisor-9`).motivo ?? ""), "id que não foi refutado antes é recusado");
+  afirmar(/mesma rodada/.test(julgaR(atual, `refutado: já refutado em ${A1}`).motivo ?? ""), "id da mesma rodada é recusado");
+  for (const [rotulo, mudanca, motivo] of [
+    ["outro papel", { papel: "arquiteto" }, /outro papel/],
+    ["outro arquivo", { arquivo: "a/c.mjs" }, /outro arquivo/],
+    ["um com arquivo e o outro sem", { arquivo: null }, /outro arquivo/],
+    ["linha a 11", { linha: 51 }, /mais de 10/],
+    ["título diferente", { titulo: "laço sem saída em outra" }, /outro título/],
+  ]) {
+    const x = julgaR({ ...atual, ...mudanca }, `refutado: já refutado em ${anterior.id}`);
+    afirmar(!x.ok && motivo.test(x.motivo ?? ""), `não corresponde (${rotulo}) → recusado`);
+  }
+  const semLugar = { ...anterior, arquivo: null, linha: null };
+  afirmar(julgaR({ ...atual, arquivo: null, linha: null }, `refutado: já refutado em ${anterior.id}`, { ...ctxR, refutadoAntes: () => semLugar }).ok, "os dois sem arquivo nem linha: corresponde pelo papel e título");
+  const altaAtual = { ...atual, id: A1, severidade: "alta" };
+  afirmar(/exige também `concorda/.test(julgaR(altaAtual, `refutado: já refutado em ${anterior.id}`).motivo ?? ""), "alta já refutado sem `concorda` da rodada atual é recusado");
+  afirmar(julgaR(altaAtual, `refutado: já refutado em ${anterior.id} concorda: ${RODADA}/arquiteto`).ok, "alta já refutado com `concorda` da rodada atual vale");
+  afirmar(/outra rodada|não existe/.test(julgaR(altaAtual, `refutado: já refutado em ${anterior.id} concorda: ${ANTES}/arquiteto`).motivo ?? ""), "alta: o `concorda` precisa ser da rodada atual");
+}
+
 console.log("aceito");
 afirmar(julga(baixa, "aceito: nome de variável, sem risco").ok, "aceito em achado baixa vale");
 afirmar(/só vale para achado baixa/.test(julga(media, "aceito: deixa").motivo ?? ""), "aceito em achado que não é baixa é recusado");

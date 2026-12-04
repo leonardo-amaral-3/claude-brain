@@ -15,6 +15,9 @@ import { comentarioPermitido } from "./tratamento.mjs";
 // git: só sha em hex (um valor começando com `-` viraria opção).
 const NOME = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 const SHA_HEX = /^[0-9a-f]{7,40}$/i;
+// A etapa `codigo` do portão junta a rodada inteira (`codigo`) e a delta (`codigo-delta`, #177).
+const ETAPAS_CODIGO = new Set(["codigo", "codigo-delta"]);
+const MAX_ELOS = 10;
 const SEVERIDADES = new Map([["alta", "alta"], ["media", "media"], ["média", "media"], ["baixa", "baixa"]]);
 
 /** Erros de forma do parecer v1 (lista vazia = válido). Os ids precisam estar completos. */
@@ -34,7 +37,9 @@ export function errosDoParecer(p) {
   if (p.estado !== "ok" && p.estado !== "falhou") e.push("estado fora de ok|falhou");
   if (!(p.head_revisado === null || (texto(p.head_revisado) && SHA_HEX.test(p.head_revisado)))) e.push("head_revisado nem sha nem null");
   // Na etapa `codigo` há sempre um head a revisar (nas de spec e plano o `range` é null e o head também).
-  if (p.etapa === "codigo" && p.estado === "ok" && p.head_revisado === null) e.push("parecer ok de codigo sem head_revisado: só o que falhou pode não ter head");
+  if (ETAPAS_CODIGO.has(p.etapa) && p.estado === "ok" && p.head_revisado === null) e.push(`parecer ok de ${p.etapa} sem head_revisado: só o que falhou pode não ter head`);
+  // A rodada delta só fecha cadeia pelo sha resolvido da base do range (`range.base` é texto, que muda de sentido).
+  if (p.etapa === "codigo-delta" && !(texto(p.range?.base_sha) && SHA_HEX.test(p.range.base_sha))) e.push("parecer de codigo-delta sem range.base_sha (sha)");
   if (!Array.isArray(p.achados)) e.push("achados não é lista");
   else {
     p.achados.forEach((a, i) => {
@@ -105,39 +110,124 @@ function interpretar(obter, origem) {
 
 // O instante da rodada é o último trecho (`AAAAMMDDTHHMMSS`); ordena como texto.
 const instante = (rodada) => String(rodada).split("-").at(-1);
+const ordenar = (a, b) => instante(a).localeCompare(instante(b)) || a.localeCompare(b);
+const mesmoSha = (a, b) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+
+/**
+ * H herda a revisão de R (#177, peça 4) quando R é ancestral de H e tudo o que veio depois, pelo primeiro pai, é
+ * merge limpo da base: cada commit de `R..H` (primeiro pai) tem exatamente 2 pais, o segundo é ancestral de `base`;
+ * com C = os nomes que o card mudou (`merge-base(R, base)..R`), o merge não muda nome de C pelo lado do card
+ * (`M^1..M`) e só difere da base em nomes de C (`M^2..M`: fora do card, M é igual à base). A comparação com C é
+ * feita aqui, sem pathspec (`git diff` não aceita `--pathspec-from-file`). C vazio, R..H vazio ou qualquer git com
+ * erro (função que lança ou devolve null) → não herda.
+ * `git`: `{ ehAncestral, primeirosPais, pais, mergeBase, nomesNoDiff }` (as de `gitPadrao`).
+ */
+export function herdaRevisao({ revisado, head, base, git }) {
+  const nao = (motivo) => ({ herda: false, motivo });
+  try {
+    if (!revisado || !head || !base || !git) return nao("sem revisado, head, base ou git");
+    if (!git.ehAncestral(revisado, head)) return nao(`${String(revisado).slice(0, 9)} não é ancestral do head`);
+    const commits = git.primeirosPais(revisado, head);
+    if (!Array.isArray(commits)) return nao("git rev-list falhou");
+    if (commits.length === 0) return nao("nada entre o revisado e o head");
+    const mb = git.mergeBase(revisado, base);
+    if (!mb) return nao("git merge-base falhou");
+    const doCard = git.nomesNoDiff(mb, revisado);
+    if (!Array.isArray(doCard)) return nao("git diff falhou");
+    if (doCard.length === 0) return nao("o card não muda arquivo nenhum");
+    const C = new Set(doCard);
+    for (const m of commits) {
+      const curto = String(m).slice(0, 9);
+      const pais = git.pais(m);
+      if (!Array.isArray(pais) || pais.length !== 2) return nao(`${curto} não é merge (commit do card depois da revisão)`);
+      if (!git.ehAncestral(pais[1], base)) return nao(`${curto} não traz a base: o segundo pai não está em ${base}`);
+      const ladoCard = git.nomesNoDiff(pais[0], m);
+      const ladoBase = git.nomesNoDiff(pais[1], m);
+      if (!Array.isArray(ladoCard) || !Array.isArray(ladoBase)) return nao("git diff falhou");
+      const mexido = ladoCard.find((n) => C.has(n));
+      if (mexido !== undefined) return nao(`${curto} muda arquivo do card: ${mexido}`);
+      const fora = ladoBase.find((n) => !C.has(n));
+      if (fora !== undefined) return nao(`${curto} traz, fora do card, conteúdo diferente da base: ${fora}`);
+    }
+    return { herda: true, motivo: `só merge da base desde ${String(revisado).slice(0, 9)} (${commits.length})` };
+  } catch (erro) {
+    return nao(`git com erro: ${erro?.message ?? erro}`);
+  }
+}
 
 /**
  * Escolhe a rodada da etapa `codigo` que vale para o head e confere o R2/R3.
  *  - `pareceres`: os válidos, das duas origens (o mesmo `id_parecer` em duas origens conta uma vez);
  *  - `papeis`: os da etapa (de `portao-config.mjs`);
- *  - `ehAncestral(de, ate)` e `diffVazio(de, ate)`: git, injetados.
- * A rodada vale se todo `head_revisado` dela é o head da PR ou um ancestral com diff vazio desde então;
- * entre as que valem, a última. Uma rodada mais nova, com o head certo, não é salva por uma antiga.
- * Devolve `{ ok, rodada, motivos[], achados[], divergencias[], faltando[], falhos[] }`.
+ *  - `ehAncestral(de, ate)` e `diffVazio(de, ate)`: git, injetados;
+ *  - `base` (`origin/<base>`) e `git` (o de `gitPadrao`): opcionais; com os dois, um head revisado também vale
+ *    quando o head só acrescentou merges limpos da base (`herdaRevisao`). `base` é obrigatório quando a rodada
+ *    escolhida é delta.
+ * A rodada vale se todo `head_revisado` dela vale para o head; entre as que valem, a última. Uma rodada mais nova,
+ * com o head certo, não é salva por uma antiga.
+ * Com `etapa: "codigo"`, contam as rodadas `codigo` (inteiras) e `codigo-delta` (#177). A escolhida delta só vale com
+ * a cadeia: a rodada P (inteira ou delta), com todos os papéis `ok`, cujo `head_revisado` é o `range.base_sha` da
+ * delta, repetindo até uma inteira, em no máximo 10 elos.
+ * Devolve `{ ok, rodada, cadeia[], motivos[], achados[], divergencias[], faltando[], falhos[] }`; `cadeia` vai da
+ * escolhida até a inteira, um elo `{ rodada, etapa, achados[], divergencias[] }` por rodada (o primeiro é a
+ * escolhida), e `achados` são só os da escolhida: o tratamento de cada elo (`lerTratamento` por `elo.rodada`, com
+ * `elo.achados`) é do chamador.
  */
-export function escolherRodada({ pareceres, papeis, head, ehAncestral, diffVazio, etapa = "codigo" }) {
+export function escolherRodada({ pareceres, papeis, head, ehAncestral, diffVazio, etapa = "codigo", base = null, git = null }) {
+  const etapas = etapa === "codigo" ? ETAPAS_CODIGO : new Set([etapa]);
   const unicos = new Map();
-  for (const p of pareceres) if (p.etapa === etapa && !unicos.has(p.id_parecer)) unicos.set(p.id_parecer, p);
+  for (const p of pareceres) if (etapas.has(p.etapa) && !unicos.has(p.id_parecer)) unicos.set(p.id_parecer, p);
   const porRodada = new Map();
   for (const p of unicos.values()) porRodada.set(p.rodada, [...(porRodada.get(p.rodada) ?? []), p]);
 
-  const valeParaHead = (sha) => sha === head || (ehAncestral(sha, head) && diffVazio(sha, head));
+  const anc = ehAncestral ?? git?.ehAncestral;
+  const vazioDiff = diffVazio ?? git?.diffVazio;
+  const herda = (sha) => !!(base && git) && herdaRevisao({ revisado: sha, head, base, git }).herda;
+  const valeParaHead = (sha) => sha === head || (anc(sha, head) && vazioDiff(sha, head)) || herda(sha);
   const candidatas = [...porRodada.entries()]
     .filter(([, ps]) => {
       const heads = ps.map((p) => p.head_revisado).filter((h) => h !== null);
       return heads.length > 0 && heads.every(valeParaHead);
     })
     .map(([rodada]) => rodada)
-    .sort((a, b) => instante(a).localeCompare(instante(b)) || a.localeCompare(b));
+    .sort(ordenar);
 
-  const vazio = { ok: false, rodada: null, achados: [], divergencias: [], faltando: [...papeis], falhos: [] };
+  const vazio = { ok: false, rodada: null, cadeia: [], achados: [], divergencias: [], faltando: [...papeis], falhos: [] };
   if (candidatas.length === 0) {
     const motivo = porRodada.size === 0 ? `nenhum parecer da etapa ${etapa}` : `nenhuma rodada de ${etapa} revisou o head ${head.slice(0, 9)} (ou um ancestral com diff vazio)`;
     return { ...vazio, motivos: [motivo] };
   }
   const rodada = candidatas.at(-1);
   const ps = porRodada.get(rodada);
+  const { faltando, falhos } = conferirPapeis(ps, papeis);
   const motivos = [];
+  if (faltando.length > 0) motivos.push(`rodada ${rodada} sem parecer de: ${faltando.join(", ")}`);
+  if (falhos.length > 0) motivos.push(`parecer falhou (não vale como sem achados): ${falhos.join(", ")}`);
+
+  let nomes = [rodada];
+  if (ehDelta(ps)) {
+    if (!base) motivos.push(`rodada delta ${rodada} sem a base (origin/<base>) para conferir`);
+    const c = montarCadeia({ rodada, porRodada, papeis });
+    if (c.ok) nomes = c.cadeia;
+    else motivos.push(c.motivo);
+  }
+  const cadeia = nomes.map((r) => elo(r, porRodada.get(r)));
+  return { ok: motivos.length === 0, rodada, cadeia, motivos, achados: cadeia[0].achados, divergencias: cadeia[0].divergencias, faltando, falhos };
+}
+
+// Todo parecer `ok` da rodada traz achados que precisam de tratamento, também o de papel que a config
+// não exige (um `seguranca` a mais não pode ter o achado ignorado).
+function elo(rodada, ps) {
+  const validos = ps.filter((p) => p.estado === "ok");
+  return {
+    rodada,
+    etapa: ehDelta(ps) ? "codigo-delta" : ps[0].etapa,
+    achados: validos.flatMap((p) => p.achados.map((a) => ({ ...a, papel: p.papel }))),
+    divergencias: validos.flatMap((p) => p.divergencias),
+  };
+}
+
+function conferirPapeis(ps, papeis) {
   const faltando = [];
   const falhos = [];
   for (const papel of papeis) {
@@ -145,31 +235,74 @@ export function escolherRodada({ pareceres, papeis, head, ehAncestral, diffVazio
     if (doPapel.length === 0) faltando.push(papel);
     else if (!doPapel.some((p) => p.estado === "ok")) falhos.push(papel);
   }
-  if (faltando.length > 0) motivos.push(`rodada ${rodada} sem parecer de: ${faltando.join(", ")}`);
-  if (falhos.length > 0) motivos.push(`parecer falhou (não vale como sem achados): ${falhos.join(", ")}`);
-  // Todo parecer `ok` da rodada traz achados que precisam de tratamento, também o de papel que a config
-  // não exige (um `seguranca` a mais não pode ter o achado ignorado).
-  const validos = ps.filter((p) => p.estado === "ok");
-  return {
-    ok: motivos.length === 0,
-    rodada,
-    motivos,
-    achados: validos.flatMap((p) => p.achados.map((a) => ({ ...a, papel: p.papel }))),
-    divergencias: validos.flatMap((p) => p.divergencias),
-    faltando,
-    falhos,
-  };
+  return { faltando, falhos };
 }
 
-/** Git de verdade para `escolherRodada`: ancestralidade e diff vazio, mais o diretório comum dos pareceres. */
+// Uma rodada com algum parecer `codigo-delta` é delta (rodada mista conta como delta: pede cadeia, fecha).
+const ehDelta = (ps) => ps.some((p) => p.etapa === "codigo-delta");
+
+// O `range.base_sha` da rodada delta: o mesmo em todos os pareceres dela, senão null.
+function baseDaDelta(ps) {
+  const shas = new Set(ps.filter((p) => p.etapa === "codigo-delta").map((p) => String(p.range?.base_sha ?? "").toLowerCase()));
+  return shas.size === 1 && !shas.has("") ? [...shas][0] : null;
+}
+
+// Da delta escolhida até uma inteira: cada elo P tem todos os papéis `ok` e todo `head_revisado` igual ao
+// `base_sha` do elo seguinte; entre os que servem, o mais recente. Nunca repete rodada; no máximo MAX_ELOS.
+function montarCadeia({ rodada, porRodada, papeis }) {
+  const cadeia = [rodada];
+  const falha = { ok: false, motivo: `rodada delta ${rodada} sem cadeia até uma rodada inteira` };
+  let atual = rodada;
+  while (ehDelta(porRodada.get(atual))) {
+    if (cadeia.length >= MAX_ELOS) return { ok: false, motivo: `rodada delta ${rodada}: cadeia com mais de ${MAX_ELOS} elos` };
+    const alvo = baseDaDelta(porRodada.get(atual));
+    if (!alvo) return falha;
+    const anterior = [...porRodada.entries()]
+      .filter(([r, ps]) => {
+        if (cadeia.includes(r)) return false;
+        const { faltando, falhos } = conferirPapeis(ps, papeis);
+        if (faltando.length > 0 || falhos.length > 0) return false;
+        const heads = ps.map((p) => p.head_revisado);
+        return heads.length > 0 && heads.every((h) => mesmoSha(h, alvo));
+      })
+      .map(([r]) => r)
+      .sort(ordenar)
+      .at(-1);
+    if (!anterior) return falha;
+    cadeia.push(anterior);
+    atual = anterior;
+  }
+  return { ok: true, cadeia };
+}
+
+/**
+ * Git de verdade para `escolherRodada` e `herdaRevisao`: ancestralidade, diff vazio, primeiros pais, pais,
+ * merge-base e nomes no diff, mais o diretório comum dos pareceres. As de lista devolvem null quando o git falha.
+ */
 export function gitPadrao(cwd) {
   const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8" });
+  // Nenhum argumento vira opção do git: ref ou sha começando com `-` não é chamado.
+  const seguro = (...v) => v.every((x) => typeof x === "string" && x !== "" && !x.startsWith("-"));
+  const linhas = (r) => (r.status === 0 ? r.stdout.split("\n").map((l) => l.trim()).filter(Boolean) : null);
   return {
-    ehAncestral: (de, ate) => git("merge-base", "--is-ancestor", de, ate).status === 0,
+    ehAncestral: (de, ate) => seguro(de, ate) && git("merge-base", "--is-ancestor", de, ate).status === 0,
     diffVazio: (de, ate) => {
+      if (!seguro(de, ate)) return false;
       const r = git("diff", "--quiet", de, ate);
       return r.status === 0;
     },
+    primeirosPais: (de, ate) => (seguro(de, ate) ? linhas(git("rev-list", "--first-parent", `${de}..${ate}`)) : null),
+    pais: (sha) => {
+      if (!seguro(sha)) return null;
+      const r = linhas(git("rev-list", "--parents", "-n", "1", sha, "--"));
+      return r && r.length === 1 ? r[0].split(/\s+/).slice(1) : null;
+    },
+    mergeBase: (a, b) => {
+      if (!seguro(a, b)) return null;
+      const r = git("merge-base", a, b);
+      return r.status === 0 ? r.stdout.trim() || null : null;
+    },
+    nomesNoDiff: (de, ate) => (seguro(de, ate) ? linhas(git("diff", "--no-renames", "--name-only", de, ate, "--")) : null),
     dirDePareceres: () => {
       const r = git("rev-parse", "--path-format=absolute", "--git-common-dir");
       if (r.status !== 0) throw new Error(`git rev-parse falhou: ${r.stderr.trim()}`);
