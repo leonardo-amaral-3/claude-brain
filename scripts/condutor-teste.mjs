@@ -1129,6 +1129,76 @@ console.log("G4: planning no workspace (fora do repo), da spec à PR");
   afirmar(est.spec === join(pl, "6-novo", "spec.md") && !existsSync(join(mu.ws, `${REPO}-6-spec`)), "a spec da frente é a do workspace e a worktree -spec saiu");
 }
 
+// #175, critério 4: a linha `Specs` do `## Convenções da esteira` (CLAUDE.md de origin/<base>) diz onde a spec mora.
+const claudeMdComSpecs = (valor) =>
+  `# repo\n\n## Board\n\n- Project: number \`7\` ("Teste"), owner \`own\`\n\n## Convenções da esteira\n\n- **Specs**: \`${valor}\`\n\n## Branches\n\n\`dev\` é a base de integração e \`main\` é produção.\n`;
+const arquivosDaBranch = (mu, branch) => git(mu.checkout, "log", `origin/${branch}`, "--name-only", "--format=").split("\n").filter(Boolean);
+console.log("#175: Specs fora do checkout — o especificar escreve lá e o condutor segue sem --spec, sem copiar para a branch");
+{
+  const w = temp("specs-fora");
+  const raiz = join(w, "privado", "planning");
+  const mu = mundo({
+    issues: { "6": {} },
+    comentarios: { "6": ["<!-- gm:tasks -->\n- [ ] 1 — a"] },
+    claude: { duracaoMs: 200, planning: raiz, cards: { "6": { pasta: "6-novo", tasks: [{ nome: "1-a.md" }] } } },
+    claudeMd: claudeMdComSpecs(raiz),
+  });
+  // A spec falsa não declara Feature branch: a branch do card já existe na origin (uma só, `feat/6-*`).
+  git(mu.checkout, "push", "-q", "origin", "dev:refs/heads/feat/6-novo");
+  iniciarFrente(mu, 6);
+  const est = await esperarCondutor(mu, 6);
+  const u = unidade(est, 6);
+  afirmar(u.resultado === "concluida", `Specs fora: a unidade chega a concluida (${u.motivo || "concluida"})`);
+  afirmar(est.spec === join(raiz, "6-novo", "spec.md"), `a spec da frente é a da raiz declarada, achada sem --spec (${est.spec})`);
+  afirmar(intervalos(mu).some((x) => x.estacao === "plan-tasks"), "do especificar o condutor seguiu para o planejar");
+  afirmar(!existsSync(join(mu.estadoDir(6), "spec")), "nada foi copiado para a pasta de estado (a worktree -spec não tinha a spec)");
+  const arqs = arquivosDaBranch(mu, "feat/6-novo");
+  afirmar(arqs.length > 0 && !arqs.some((f) => f.startsWith("planning/") || f.includes("spec.md") || f.includes("/tasks/")), `a branch do card não leva a spec nem as tasks (${arqs.join(", ")})`);
+  afirmar(readFileSync(join(raiz, "6-novo", "tasks", "1-a.md"), "utf8").startsWith("✅"), "a task ✅ fica na raiz declarada, lida do disco");
+}
+{
+  // P7: --spec fora do checkout, sem a linha `Specs` → "workspace", nunca copiada nem commitada.
+  const fora = join(temp("spec-externa"), "specs");
+  const mu = mundo({ issues: { "5": {} }, comentarios: { "5": ["<!-- gm:tasks -->\n- [ ] 1 — a"] }, claude: { duracaoMs: 200, planning: fora, cards: { "5": { pasta: "5-solo", tasks: [{ nome: "1-a.md" }] } } } });
+  mkdirSync(join(fora, "5-solo"), { recursive: true });
+  writeFileSync(join(fora, "5-solo", "spec.md"), "# spec\n\n## Execution\n- Feature branch: `feat/5-solo`\n");
+  iniciarFrente(mu, 5, ["--spec", join(fora, "5-solo", "spec.md")]);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `--spec externo: a unidade chega a concluida (${u.motivo || "concluida"})`);
+  const arqs = arquivosDaBranch(mu, "feat/5-solo");
+  const msgs = git(mu.checkout, "log", "origin/feat/5-solo", "--format=%s");
+  afirmar(!arqs.some((f) => f.startsWith("planning/")) && !/docs\(planning\)/.test(msgs), `--spec fora do checkout não é copiado nem commitado na branch (${arqs.join(", ")})`);
+}
+console.log("#175: Specs relativo dentro do repo (docs/specs) — o condutor acha e copia dessa pasta");
+{
+  const mu = mundo({
+    issues: { "6": {} },
+    comentarios: { "6": ["<!-- gm:tasks -->\n- [ ] 1 — a"] },
+    claude: { duracaoMs: 200, planning: "docs/specs", cards: { "6": { pasta: "6-novo", tasks: [{ nome: "1-a.md" }] } } },
+    claudeMd: claudeMdComSpecs("docs/specs"),
+  });
+  // A spec falsa não declara Feature branch: a branch do card já existe na origin (uma só, `feat/6-*`).
+  git(mu.checkout, "push", "-q", "origin", "dev:refs/heads/feat/6-novo");
+  iniciarFrente(mu, 6);
+  const est = await esperarCondutor(mu, 6);
+  const u = unidade(est, 6);
+  afirmar(u.resultado === "concluida", `Specs docs/specs: a unidade chega a concluida (${u.motivo || "concluida"})`);
+  afirmar(est.spec === join(mu.estadoDir(6), "spec", "6-novo", "spec.md"), "o estacaoSpec achou a pasta em docs/specs/ da worktree -spec e a copiou para a pasta de estado");
+  const arqs = arquivosDaBranch(mu, "feat/6-novo");
+  afirmar(arqs.includes("docs/specs/6-novo/spec.md") && arqs.includes("docs/specs/6-novo/tasks/1-a.md") && !arqs.some((f) => f.startsWith("planning/")), `a spec e as tasks entram na branch em docs/specs/, não em planning/ (${arqs.join(", ")})`);
+  const msgs = git(mu.checkout, "log", "origin/feat/6-novo", "--format=%s");
+  afirmar(/docs\(planning\): spec do #6/.test(msgs), "o copiarSpec commitou a spec com o prefixo declarado");
+}
+{
+  const mu = mundo({ issues: { "6": {} }, claude: { cards: { "6": { pasta: "6-novo" } } }, claudeMd: claudeMdComSpecs("~/specs") });
+  iniciarFrente(mu, 6);
+  const est = await esperarCondutor(mu, 6);
+  const u = unidade(est, 6);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /^Specs do CLAUDE\.md sem resolução: valor de Specs não suportado/.test(u.motivo || ""), `Specs sem resolução → parada caso c na unidade raiz (${u.motivo})`);
+  afirmar(mu.sessoes().length === 0 && (est.avisos || []).length === 1, "nenhuma sessão abre, e a parada avisa");
+}
+
 console.log("G4: fase concluída e fechada depois não vira pulada numa rodada nova");
 {
   const mu = mundoDuasFases();

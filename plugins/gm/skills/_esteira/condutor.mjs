@@ -39,6 +39,11 @@
 // igual, senão instalação congelada do lockfile de `origin/<base>`. É assíncrona: o batimento segue. O resultado
 // fica em `u.ambiente` e no `frente.log`; `falhou` → parada `c` com o `motivoCurto` (o stderr nunca vai ao motivo).
 //
+// Lugar da spec (#175): depois do `--spec`, a linha `- **Specs**:` do `## Convenções da esteira` (CLAUDE.md do repo
+// em origin/<base>, senão o do workspace), resolvida por `lib/lugar-specs.mjs` — o mesmo script do passo
+// especificar. Raiz fora do checkout → a spec é lida de lá e nunca vai para a branch; dentro → o prefixo dela no
+// lugar de `planning/` (busca, `estacaoSpec`, `copiarSpec`); sem a linha → a busca de antes. Sem resolução → parada `c`.
+//
 // Reta final da unidade (task 7, E4, R10), depois das ondas e antes de cada `entregar`:
 //   - QA: o passo `qa` (F3) roda sempre, no head, antes do painel (#154, D1); sem `qa.superficie` na config
 //     efetiva do repo, o argumento leva `--superficie cli`. `PARADA caso=c` (ou qualquer PARADA) para a unidade;
@@ -64,6 +69,7 @@ import {
 } from "./lib/frente-estado.mjs";
 import { entrega as entregaDoAviso, gravarAviso, marcarEntregue, notificar, pendentes, textoDoAviso } from "./lib/aviso.mjs";
 import { proverDependencias } from "./lib/ambiente.mjs";
+import { lugarDasSpecs } from "./lib/lugar-specs.mjs";
 
 // Estação do condutor → passo do protocolo. `ship-merge` é o `entregar` com `--merge` no argumento.
 const PASSO_DA_ESTACAO = Object.freeze({
@@ -454,25 +460,56 @@ class Condutor {
   }
 
   // ─ spec ───────────────────────────────────────────────────────────────────
-  // Ordem: --spec do estado, origin/<base> (git ls-tree), checkout, <workspace>/planning.
+  // Ordem: --spec do estado; depois a linha `Specs` do CLAUDE.md de origin/<base> (#175, critério 4, pelo mesmo
+  // `lib/lugar-specs.mjs` do passo especificar): declarada fora do checkout → só `<raiz>/<n>-*/spec.md`, e a spec
+  // nunca vai para a branch; declarada dentro → a busca de sempre com o prefixo dela no lugar de `planning/`; sem a
+  // linha → origin/<base> (git ls-tree), checkout/planning, <workspace>/planning.
   localizarSpec(n) {
     const { checkout, workspace, base } = this.est;
     const dePasta = (caminho) => ({ caminho, pasta: basename(dirname(caminho)) });
     if (this.est.spec && existsSync(this.est.spec)) return { ...dePasta(this.est.spec), planejamento: this.planejamentoDe(this.est.spec) };
 
-    const tree = git(checkout, "ls-tree", "-r", "--name-only", `origin/${base}`, "planning/");
-    if (tree.status === 0) {
-      const rel = tree.stdout.split("\n").find((l) => new RegExp(`^planning/${n}-[^/]+/spec\\.md$`).test(l));
-      if (rel) return { caminho: null, rel, pasta: basename(dirname(rel)), planejamento: "repo" };
+    const lugar = (this.lugar = this.lerLugarDasSpecs());
+    if (lugar.rel === null) {
+      const fora = achar(lugar.raiz, n);
+      return fora ? { ...dePasta(fora), planejamento: "workspace" } : null;
     }
-    const emCheckout = achar(join(checkout, "planning"), n);
+    const rel = lugar.rel;
+    const tree = git(checkout, "ls-tree", "-r", "--name-only", `origin/${base}`, ...(rel ? [`${rel}/`] : []));
+    if (tree.status === 0) {
+      const re = new RegExp(`^${escaparRe(comPrefixo(rel, ""))}${n}-[^/]+/spec\\.md$`);
+      const achado = tree.stdout.split("\n").find((l) => re.test(l));
+      if (achado) return { caminho: null, rel: achado, pasta: basename(dirname(achado)), planejamento: "repo" };
+    }
+    const emCheckout = achar(join(checkout, rel), n);
     if (emCheckout) return { ...dePasta(emCheckout), planejamento: "repo" };
+    if (lugar.declarada) return null;
     const emWs = achar(join(workspace, "planning"), n);
     if (emWs) return { ...dePasta(emWs), planejamento: "workspace" };
     return null;
   }
+  // `{ declarada, raiz, rel }`: `rel` é o prefixo (posix) da raiz dentro do checkout, `null` quando ela fica fora.
+  // O CLAUDE.md do repo é o de origin/<base>, e não o do checkout principal (que pode estar noutra branch).
+  lerLugarDasSpecs() {
+    const { checkout, workspace, base } = this.est;
+    const r = lugarDasSpecs({ repo: checkout, workspace, ref: `origin/${base}` });
+    if (r.erro) throw new Parada(`Specs do CLAUDE.md sem resolução: ${r.erro}`, "c");
+    if (!r.declarada) return { declarada: false, raiz: r.raiz, rel: "planning" };
+    const co = resolve(checkout);
+    const raiz = resolve(r.raiz);
+    const dentro = raiz === co || raiz.startsWith(co + sep);
+    return { declarada: true, raiz, rel: dentro ? relative(co, raiz).split(sep).join("/") : null };
+  }
+  // O prefixo das specs dentro do repo (`planning` sem a linha `Specs`), para quem copia, commita e lê na worktree.
+  prefixoSpecs() {
+    this.lugar ??= this.lerLugarDasSpecs();
+    return this.lugar.rel ?? "planning";
+  }
+  // "repo" só para a cópia que o estacaoSpec deixa na pasta de estado e para o que mora no checkout; qualquer outro
+  // caminho (um --spec fora do repo, a raiz declarada fora) é "workspace" e nunca passa pelo copiarSpec (P7).
   planejamentoDe(caminho) {
-    return caminho.startsWith(join(this.est.workspace, "planning") + sep) ? "workspace" : "repo";
+    const sob = (raiz) => resolve(caminho).startsWith(resolve(raiz) + sep);
+    return sob(join(this.dir, "spec")) || sob(this.est.checkout) ? "repo" : "workspace";
   }
 
   // ─ unidades ───────────────────────────────────────────────────────────────
@@ -690,11 +727,13 @@ class Condutor {
     }
   }
 
-  // Planning dentro do repo e a spec não está na branch → copia spec.md e sensibilidade.json e commita.
+  // Planning dentro do repo (`planning/` ou o prefixo da linha `Specs`) e a spec não está na branch → copia
+  // spec.md e sensibilidade.json e commita.
   copiarSpec(u, spec) {
     if (!spec || spec.planejamento !== "repo") return;
     const wt = u.worktree;
-    const destino = join(wt, "planning", spec.pasta);
+    const relPasta = comPrefixo(this.prefixoSpecs(), spec.pasta);
+    const destino = join(wt, relPasta);
     if (existsSync(join(destino, "spec.md"))) return;
     mkdirSync(destino, { recursive: true });
     if (spec.caminho) {
@@ -706,9 +745,9 @@ class Condutor {
         copyFileSync(de, join(destino, f));
       }
     } else {
-      gitOk(wt, "checkout", `origin/${this.est.base}`, "--", `planning/${spec.pasta}`);
+      gitOk(wt, "checkout", `origin/${this.est.base}`, "--", relPasta);
     }
-    gitOk(wt, "add", "--", `planning/${spec.pasta}`);
+    gitOk(wt, "add", "--", relPasta);
     const pai = u.pai ?? u.card;
     gitOk(wt, "commit", "-q", "-m", `docs(planning): spec do #${pai}`, "-m", `Card: #${u.card}`);
   }
@@ -745,13 +784,28 @@ class Condutor {
       gitOk(est.checkout, "fetch", "-q", "origin");
       let ctx = this.lerContexto();
       const specN = () => (ctx.epico ? this.card.n : ctx.pai ?? this.card.n);
-      let spec = this.localizarSpec(specN());
+      // Linha `Specs` sem resolução (#175): a frente para na unidade raiz, com caso e aviso, e não vira erro do condutor.
+      const acharSpec = () => {
+        try {
+          return this.localizarSpec(specN());
+        } catch (e) {
+          if (!(e instanceof Parada)) throw e;
+          this.parar(this.unidadeRaiz(), e.message, e.caso);
+          return false;
+        }
+      };
+      let spec = acharSpec();
+      if (spec === false) return;
       if (!spec) {
         // Estação 3: sem spec achada. A sessão do passo `especificar` roda numa worktree destacada à parte.
         if (!(await this.estacaoSpec())) return;
         ctx = this.lerContexto();
-        spec = this.localizarSpec(specN());
-        if (!spec) return this.parar(this.unidadeRaiz(), "o passo especificar fechou em PROXIMO mas não deixou planning/<n>-*/spec.md");
+        spec = acharSpec();
+        if (spec === false) return;
+        if (!spec) {
+          const onde = this.lugar?.declarada ? this.lugar.raiz : "planning/ do repo e do workspace";
+          return this.parar(this.unidadeRaiz(), `o passo especificar fechou em PROXIMO mas não deixou ${specN()}-*/spec.md em ${onde}`);
+        }
         if (ctx.epico) {
           const raiz = this.unidadeRaiz();
           raiz.resultado = "pulada";
@@ -869,7 +923,7 @@ class Condutor {
 
   caminhoSpec(u) {
     if (!this.spec) return "ainda não escrita (esta sessão a escreve)";
-    return this.spec.planejamento === "repo" ? join(u.worktree, "planning", this.spec.pasta, "spec.md") : this.spec.caminho;
+    return this.spec.planejamento === "repo" ? join(u.worktree, this.prefixoSpecs(), this.spec.pasta, "spec.md") : this.spec.caminho;
   }
 
   // Abre uma sessão filha e espera o fim. Devolve {tipo: "PROXIMO"|"PARADA"|"FIM"|"erro", motivo, linha, caso?}.
@@ -1215,7 +1269,7 @@ class Condutor {
 
   // ─ tasks da unidade ───────────────────────────────────────────────────────
   pastaTasks(u) {
-    const base = this.spec.planejamento === "repo" ? join(u.worktree, "planning", this.spec.pasta) : dirname(this.spec.caminho);
+    const base = this.spec.planejamento === "repo" ? join(u.worktree, this.prefixoSpecs(), this.spec.pasta) : dirname(this.spec.caminho);
     const candidatas = u.fase ? [join(base, "tasks", u.fase), join(base, "tasks")] : [join(base, "tasks")];
     const tem = (d) => existsSync(d) && readdirSync(d).some((n) => /^\d+[a-z]*-.*\.md$/.test(n));
     return candidatas.find(tem) || candidatas[0];
@@ -1702,19 +1756,22 @@ class Condutor {
       this.parar(raiz, res.motivo, res.caso ?? null);
       return false;
     }
-    // Planning fora do repo (o passo especificar escreveu em <workspace>/planning/): a worktree não tem planning/,
-    // e quem acha a spec depois é o localizarSpec.
-    const pasta = (existsSync(join(wt, "planning")) ? readdirSync(join(wt, "planning")) : []).sort().find((n) => n.startsWith(`${this.card.n}-`) && existsSync(join(wt, "planning", n, "spec.md")));
+    // Planning fora do repo (o passo especificar escreveu em <workspace>/planning/ ou na raiz declarada fora do
+    // checkout): a worktree não tem a pasta, e quem acha a spec depois é o localizarSpec. Dentro do repo, a pasta
+    // é `planning/` ou o prefixo da linha `Specs`.
+    const rel = this.prefixoSpecs();
+    const raizWt = this.lugar.rel === null ? null : join(wt, rel);
+    const pasta = (raizWt && existsSync(raizWt) ? readdirSync(raizWt) : []).sort().find((n) => n.startsWith(`${this.card.n}-`) && existsSync(join(raizWt, n, "spec.md")));
     if (pasta) {
       mkdirSync(join(this.dir, "spec"), { recursive: true });
       const destino = join(this.dir, "spec", pasta);
-      const origem = join(wt, "planning", pasta);
+      const origem = join(raizWt, pasta);
       rmSync(destino, { recursive: true, force: true });
       // Copiar, e não mover: num repo que guarda a spec, o passo especificar pode ter commitado a pasta numa
       // branch do card. Mover apagaria arquivo rastreado, a worktree ficaria suja, o `remove` recusaria
       // e a branch ficaria presa nela (#74, validação do #79). Só a pasta que o git não rastreia sai daqui.
       cpSync(origem, destino, { recursive: true });
-      if (git(wt, "ls-files", "--", join("planning", pasta)).stdout.trim() === "") rmSync(origem, { recursive: true, force: true });
+      if (git(wt, "ls-files", "--", comPrefixo(rel, pasta)).stdout.trim() === "") rmSync(origem, { recursive: true, force: true });
       this.est.spec = join(destino, "spec.md");
       this.salvar();
     }
@@ -1803,7 +1860,15 @@ function matarGrupo(pid, sinal) {
   }
 }
 
-// Acha planning/<n>-*/spec.md dentro de uma pasta planning.
+// `<rel>/<p>` em posix, sem a barra solta quando a raiz declarada é o próprio checkout (`rel` vazio).
+function comPrefixo(rel, p) {
+  return rel ? `${rel}/${p}` : p;
+}
+function escaparRe(t) {
+  return t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Acha <n>-*/spec.md dentro de uma pasta de specs (`planning/` ou a raiz da linha `Specs`).
 function achar(planning, n) {
   if (!existsSync(planning)) return null;
   for (const nome of readdirSync(planning).sort()) {
