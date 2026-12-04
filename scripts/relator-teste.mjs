@@ -634,6 +634,25 @@ console.log("Âncora: fase de épico usa a do pai; sem âncora possível na conf
   afirmar(c3.status === 2 && c3.saida?.sem_ancora !== true && /âncora ilegível/.test(c3.stderr), "âncora ilegível → 2 sem sem_ancora");
 }
 
+console.log("validarPassada1: autor do achado no ponto");
+{
+  const rd = "codigo-x";
+  const ctx = (ehEmenda) => ({
+    achados: [{ id: `${rd}/seguranca-1`, papel: "seguranca" }, { id: `${rd}/produto-1`, papel: "produto" }],
+    papeis: ["seguranca", "produto", "arquiteto"],
+    divergencias: [{ achado_id: `${rd}/seguranca-1` }],
+    ehEmenda,
+    pedido: { partes: [] },
+  });
+  const dec = { achados: [`${rd}/produto-1`], tema: "t", decisao: "aplicar", porque: "a.txt:1", descartado: "—" };
+  const art = { porque: "p", descartado: "—" };
+  const ponto = (papeis) => ({ id: "P1", achados: [`${rd}/seguranca-1`], papeis, questao: "Aplicar?", posicoes: "uns sim, outros não" });
+  const semAutor = R.validarPassada1({ decisoes: [dec], pontos: [ponto(["produto", "arquiteto"])], artefato: art }, ctx(false));
+  afirmar(semAutor.some((e) => /quem levantou codigo-x\/seguranca-1/.test(e)), `ponto sem o papel que levantou o achado é recusado (${JSON.stringify(semAutor)})`);
+  const comAutor = R.validarPassada1({ decisoes: [dec], pontos: [ponto(["seguranca", "arquiteto"])], artefato: art }, ctx(false));
+  afirmar(comAutor.length === 0, `ponto com o papel que levantou passa (${JSON.stringify(comAutor)})`);
+}
+
 console.log("uso");
 {
   const m = mundo();

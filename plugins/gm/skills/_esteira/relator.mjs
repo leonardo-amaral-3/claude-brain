@@ -515,6 +515,11 @@ export function validarPassada1(obj, ctx) {
       if (new Set(p.papeis).size !== p.papeis.length) erros.push(`${onde}.papeis repete papel`);
       const fora = p.papeis.filter((x) => !ctx.papeis.includes(x));
       if (fora.length) erros.push(`${onde}.papeis fora da rodada: ${fora.join(", ")}`);
+      // TD-5: discordar é abrir o ponto com quem levantou o achado; o Relator não escolhe os votantes sem ele.
+      for (const id of Array.isArray(p.achados) ? p.achados : []) {
+        const autor = ctx.achados.find((a) => a.id === id)?.papel;
+        if (autor && !p.papeis.includes(autor)) erros.push(`${onde}.papeis deve incluir quem levantou ${id} (${autor})`);
+      }
     }
     conferirTexto(erros, `${onde}.questao`, p.questao, LIMITE_TEXTO);
     conferirTexto(erros, `${onde}.posicoes`, p.posicoes, LIMITE_TEXTO);
