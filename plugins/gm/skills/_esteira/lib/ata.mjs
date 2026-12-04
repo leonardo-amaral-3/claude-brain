@@ -102,8 +102,13 @@ export const REGRAS_IDENTIFICADOR = [
 
 // O que a própria esteira escreve e tem dígitos em sequência: o id de rodada do painel
 // (`<etapa>-<sha12>-<AAAAMMDDTHHMMSS>`, o sha pode terminar em dígitos) e o link de comentário do GitHub
-// (`#issuecomment-<id>`). Saem do texto só para os padrões de identificador; o de segredo vê tudo.
-const ESTRUTURA_DA_ESTEIRA = [/\b[a-z]+(?:-[a-z]+)*-[0-9a-f]{12}-\d{8}T\d{6}\b/g, /https:\/\/(?:www\.)?github\.com\/[^\s)"'`]*/g];
+// (`#issuecomment-<id>`). Saem do texto só para os padrões de identificador; o de segredo vê tudo. Do GitHub,
+// só as formas que a esteira escreve (issue, PR e comentário, sem query string nem caminho a mais): o resto da
+// URL fica no texto e passa pelos padrões.
+const ESTRUTURA_DA_ESTEIRA = [
+  /\b[a-z]+(?:-[a-z]+)*-[0-9a-f]{12}-\d{8}T\d{6}\b/g,
+  /https:\/\/(?:www\.)?github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:issues|pull)\/\d+(?:#issuecomment-\d+)?(?![\w?&=#/%])/g,
+];
 
 /** Os nomes das regras que casaram (segredo ou identificador). Nunca o trecho. */
 export function escanearAta(texto, env = process.env) {

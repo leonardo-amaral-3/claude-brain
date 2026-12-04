@@ -402,6 +402,9 @@ try {
     }
     afirmar(m.chamadas().length === 0 && diarioIds(m).length === 0, "nada publicado, nada no diário");
     afirmar(escanearAta(`rodada \`${RODADA}\` e spec-feature-a1b2c3d4e555-20261203T101010 e https://github.com/o/r/issues/1#issuecomment-25123456789`, {}).length === 0, "id de rodada e link de comentário do GitHub não são identificador");
+    afirmar(escanearAta("veja https://github.com/o/r/pull/12 e https://github.com/o/r/issues/3#issuecomment-25123456789.", {}).length === 0, "PR e comentário do GitHub no fim da frase não são identificador");
+    afirmar(escanearAta("https://github.com/o/r?x=12345678901", {}).includes("identificador-11-digitos"), "URL do GitHub com query string passa pelo padrão de 11 dígitos");
+    afirmar(escanearAta("https://github.com/o/r/issues/1?e=nome@dominio.com", {}).includes("email"), "e-mail na query de uma URL do GitHub é achado");
   }
 
   // ------------------------------------------------------------------------------------------------
