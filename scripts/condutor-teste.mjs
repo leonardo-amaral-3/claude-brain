@@ -83,6 +83,19 @@ const validar = (pasta) => {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+console.log("condutor.mjs: saneado troca o caminho de máquina pelo rótulo (#193)");
+{
+  const { saneado } = await import(pathToFileURL(join(raiz, "plugins", "gm", "skills", "_esteira", "condutor.mjs")).href);
+  const { ROTULO_CAMINHO } = await import(pathToFileURL(join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "sem-caminho.mjs")).href);
+  const linha = saneado("parou em /home/x/y.md");
+  afirmar(linha.includes(ROTULO_CAMINHO) && linha.includes("‹caminho local›") && !linha.includes("/home/"), `caminho de máquina vira ‹caminho local› (${linha})`);
+  afirmar(saneado("ver https://github.com/home/x") === "ver https://github.com/home/x", "URL pública volta igual");
+  afirmar(saneado("@fulano viu ~/x") === `@​fulano viu ${ROTULO_CAMINHO}`, "o @ continua trocado, junto com a troca do caminho");
+  const longa = saneado(`${"a".repeat(700)} /home/x/y.md`);
+  afirmar(longa === `${"a".repeat(600)}… (cortado)`, "o corte de LINHA_MAX continua por último");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 console.log("ondas.mjs: lerTask");
 {
   const t = lerTask("✅ Status: Complete\nOnda: 2\nDepende de: 1, 3a\nToca: `a/b.mjs`, `dir/`\n\n# Task 4\n", "planning/x/tasks/4-algo-assim.md");
