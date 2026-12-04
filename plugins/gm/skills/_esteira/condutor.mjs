@@ -1785,8 +1785,12 @@ class Condutor {
             log(`#${i.number} casa a linha de origem mas é de autor sem escrita; ignorado`);
             continue;
           }
-          // Sem os comentários do card de origem não há como conferir o registro (R5): fica para a próxima.
-          if (!validos.has(o)) continue;
+          // Sem os comentários do card de origem não há como conferir o registro (R5): no fim() não há próxima
+          // varredura neste processo, então fica no log para o próximo `iniciar`.
+          if (!validos.has(o)) {
+            log(`#${i.number} achado pelo ## Origem, mas sem os comentários de #${o}; fica para o próximo iniciar`);
+            continue;
+          }
           vistos.add(chave);
           const ja = est.achados[chave];
           if (!ja || ja.resultado === "erro") log(`#${o}: anúncio ausente para #${i.number}; achado pelo ## Origem`);
