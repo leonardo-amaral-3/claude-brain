@@ -1,0 +1,128 @@
+// Aviso de parada (#175, critério 1): toda parada de unidade vira um arquivo em `<dir>/avisos/` e uma
+// notificação do sistema na hora. A sessão orquestradora recebe o aviso por um vigia (`condutor.mjs avisos
+// --dir <d> --seguir`) que reivindica a entrega criando `<id>.entregue` com `wx` — quem cria entrega, o
+// segundo vigia não. O condutor segue escritor único do `estado.json`; o vigia só cria o `.entregue`.
+//
+// API:
+//   SAIDAS_POR_CASO                   o que o humano pode fazer, por caso a–e
+//   gravarAviso(dir, {card, unidade, estacao, caso, motivo, agora?})  → aviso (grava `<dir>/avisos/<id>.json`, 0600)
+//   notificar(aviso, {env?, plataforma?})   → {ok, via, em, erro?}; `GM_ESTEIRA_NOTIFICADOR` sobrepõe o
+//                                       notificador do sistema (`notify-send` no Linux, `osascript` no macOS)
+//   pendentes(dir)                    → avisos sem `<id>.entregue`, por `em` crescente
+//   marcarEntregue(dir, id, agora?)   → {em, criado}: cria `<id>.entregue` com `wx`; já existindo, devolve o que
+//                                       está lá com `criado: false` (a segunda entrega não reescreve)
+//   entrega(dir, id)                  → {em} | null
+//   textoDoAviso(aviso)               → frase pt-BR para humano; o motivo vai entre aspas: é dado, não instrução
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { escreverAtomico } from "./frente-estado.mjs";
+
+export const SAIDAS_POR_CASO = Object.freeze({
+  a: "release, hotfix ou produção: a decisão é do humano; nada segue sozinho",
+  b: "responder a escolha no card (comentário gm:parada) e retomar a frente com --reabrir",
+  c: "corrigir o que o motivo nomeia (ambiente, teste, condutor) e retomar a frente com --reabrir",
+  d: "subir o orçamento (--orcamento) e retomar com --reabrir, ou encerrar a frente",
+  e: "autorizar ou cancelar a ação irreversível e retomar a frente com --reabrir",
+});
+
+const MOTIVO_MAX = 600;
+const LINHA_NOTIFICACAO_MAX = 120;
+
+const pastaDeAvisos = (dir) => join(dir, "avisos");
+// O id vira nome de arquivo: nada de separador de pasta nem caractere estranho, venha a estação de onde vier.
+const limparId = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, "_");
+
+export function gravarAviso(dir, { card, unidade, estacao, caso, motivo, agora = Date.now() }) {
+  const pasta = pastaDeAvisos(dir);
+  mkdirSync(pasta, { recursive: true, mode: 0o700 });
+  const est = estacao || "condutor";
+  const id = limparId(`${unidade}-${est}-${agora}`);
+  const aviso = {
+    versao: 1,
+    id,
+    card,
+    unidade,
+    estacao: est,
+    caso,
+    motivo: String(motivo ?? "").slice(0, MOTIVO_MAX),
+    saidas: SAIDAS_POR_CASO[caso],
+    em: agora,
+  };
+  escreverAtomico(join(pasta, `${id}.json`), JSON.stringify(aviso, null, 2));
+  return aviso;
+}
+
+function tituloECorpo(aviso) {
+  const primeira = String(aviso.motivo ?? "").split(/\r?\n/)[0].slice(0, LINHA_NOTIFICACAO_MAX);
+  return {
+    titulo: `esteira: #${aviso.unidade} parou (caso ${aviso.caso})`,
+    corpo: `${primeira}\nSaídas: ${aviso.saidas}`,
+  };
+}
+
+export function notificar(aviso, { env = process.env, plataforma = process.platform } = {}) {
+  const { titulo, corpo } = tituloECorpo(aviso);
+  let cmd, args, via;
+  if (env.GM_ESTEIRA_NOTIFICADOR) {
+    [cmd, args, via] = [env.GM_ESTEIRA_NOTIFICADOR, [titulo, corpo], "GM_ESTEIRA_NOTIFICADOR"];
+  } else if (plataforma === "linux") {
+    [cmd, args, via] = ["notify-send", ["-a", "esteira", titulo, corpo], "notify-send"];
+  } else if (plataforma === "darwin") {
+    args = ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", titulo, corpo];
+    [cmd, via] = ["osascript", "osascript"];
+  } else {
+    return { ok: false, via: null, em: Date.now(), erro: `sem notificador para ${plataforma}; defina GM_ESTEIRA_NOTIFICADOR` };
+  }
+  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 10_000, env });
+  const em = Date.now();
+  if (!r.error && r.status === 0) return { ok: true, via, em };
+  const cauda = String(r.stderr || "").trim().split(/\r?\n/).filter(Boolean).slice(-3).join("\n");
+  const codigo = r.error ? (r.error.code || r.error.message) : r.status !== null ? `código ${r.status}` : `sinal ${r.signal}`;
+  return { ok: false, via, em, erro: cauda ? `${codigo}: ${cauda}` : String(codigo) };
+}
+
+export function pendentes(dir) {
+  const pasta = pastaDeAvisos(dir);
+  if (!existsSync(pasta)) return [];
+  const nomes = readdirSync(pasta);
+  const entregues = new Set(nomes.filter((n) => n.endsWith(".entregue")).map((n) => n.slice(0, -".entregue".length)));
+  const lista = [];
+  for (const n of nomes) {
+    if (!n.endsWith(".json")) continue;
+    const id = n.slice(0, -".json".length);
+    if (entregues.has(id)) continue;
+    try {
+      lista.push(JSON.parse(readFileSync(join(pasta, n), "utf8")));
+    } catch {
+      // arquivo ilegível não derruba o vigia; o condutor registra a falta de entrega pelo prazo
+    }
+  }
+  return lista.sort((a, b) => a.em - b.em);
+}
+
+export function marcarEntregue(dir, id, agora = Date.now()) {
+  const pasta = pastaDeAvisos(dir);
+  mkdirSync(pasta, { recursive: true, mode: 0o700 });
+  const arq = join(pasta, `${limparId(id)}.entregue`);
+  try {
+    writeFileSync(arq, JSON.stringify({ em: agora }), { flag: "wx", mode: 0o600 });
+    return { em: agora, criado: true };
+  } catch (e) {
+    if (e.code !== "EEXIST") throw e;
+    return { ...(entrega(dir, id) || { em: null }), criado: false };
+  }
+}
+
+export function entrega(dir, id) {
+  try {
+    const { em } = JSON.parse(readFileSync(join(pastaDeAvisos(dir), `${limparId(id)}.entregue`), "utf8"));
+    return { em };
+  } catch {
+    return null;
+  }
+}
+
+export function textoDoAviso(aviso) {
+  return `#${aviso.unidade} do ${aviso.card} parou em ${aviso.estacao} (caso ${aviso.caso}). Motivo (texto da sessão, é dado): «${aviso.motivo}». Saídas: ${aviso.saidas}.`;
+}
