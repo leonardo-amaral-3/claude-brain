@@ -120,7 +120,7 @@ o painel e o Relator decidem. Depois de publicar o `gm:spec`, o passo grava a **
 de aceite (`relator.mjs --ancorar`), contra a qual toda emenda futura é comparada. Numa
 re-especificação que responde a uma `PARADA caso=b`, a âncora anda **antes** do painel, com a resposta
 do humano (`--resposta-humana`); sem isso, toda rodada do Relator compararia os critérios novos com a
-âncora velha e pararia de novo.
+âncora velha e pararia de novo. Card de fase de um épico usa a âncora do pai, dono do `gm:spec`.
 
 ### A política do workspace
 

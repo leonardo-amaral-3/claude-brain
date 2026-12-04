@@ -531,6 +531,27 @@ console.log("Âncora: --resposta-humana");
   afirmar(sr.status === 0 && sr.saida?.toca_pedido === false && sr.saida.criterios_sha256 === depois.criterios_sha256, `re-especificação depois da resposta: rodada de Spec com os critérios novos → 0 (${sr.status} ${sr.stderr.trim().slice(0, 200)})`);
 }
 
+console.log("Âncora: fase de épico usa a do pai");
+{
+  const doDono = (id, body) => ({ id, body, user: { login: OWNER }, author: { login: OWNER }, authorAssociation: "OWNER", updated_at: "2026-12-01T00:00:00Z" });
+  const issues = {
+    7: { number: 7, title: "fase", state: "OPEN", body: CORPO_CARD, author: OWNER, parent: 8 },
+    8: { number: 8, title: "épico", state: "OPEN", body: "o épico", author: OWNER },
+  };
+  const comentarios = { 7: [doDono(301, "<!-- gm:spec-ref -->\nesta fase cobre o CA1")], 8: [doDono(302, `<!-- gm:spec -->\n${SPEC(CRIT_A)}`)] };
+  const m = mundo({ issues, comentarios });
+  const conferir = () => m.rodar(["--conferir-emendas", "--card", CARD, "--spec", m.arqSpec]);
+  const c1 = conferir();
+  const doPai = join(m.relatos, `${OWNER}__${REPO}__8.ancora.json`);
+  afirmar(c1.status === 0 && c1.saida?.ok === true && existsSync(doPai) && !existsSync(m.ancora()), `fase sem gm:spec: a âncora é a do pai, nascida do gm:spec dele (${c1.status} ${c1.stderr.trim().slice(0, 200)})`);
+  writeFileSync(m.arqSpec, SPEC(CRIT_B));
+  afirmar(conferir().status === 5, "fase: critérios diferentes da âncora do pai → 5");
+  m.casos({});
+  const r = m.rodada("spec-feature", { produto: [["baixa", "b"]] });
+  const s = m.relatar(r, { tema: "Emenda 2026-12-03-1 · troca" });
+  afirmar(s.status === 3 && s.saida?.ancora === "gm:spec-na-adocao", `fase: emenda tem âncora (a do pai) e a guarda vale (${s.status} ${s.stderr.trim().slice(0, 200)})`);
+}
+
 console.log("uso");
 {
   const m = mundo();

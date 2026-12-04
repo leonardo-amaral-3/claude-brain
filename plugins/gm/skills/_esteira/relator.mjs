@@ -254,11 +254,21 @@ function lerAncoraDoArquivo(arquivo) {
  * A âncora do card: o arquivo; sem ele (card especificado antes deste deploy), criada uma vez a partir do corpo
  * atual do `gm:spec` de autor permitido (`origem: gm:spec-na-adocao`). Sem nenhum dos dois → null.
  */
-export function obterAncora({ card, relatos, gh, autores, agora }) {
+export function obterAncora({ card, relatos, gh, autores, agora, fase = true }) {
   const arquivo = arquivoDaAncora(relatos, card);
   if (existsSync(arquivo)) return lerAncoraDoArquivo(arquivo);
-  const specs = lerComentarios({ card, gh }).filter((c) => comentarioPermitido(c, autores) && ehTexto(c.body) && c.body.startsWith("<!-- gm:spec -->"));
-  if (specs.length === 0) return null;
+  const permitidos = lerComentarios({ card, gh }).filter((c) => comentarioPermitido(c, autores) && ehTexto(c.body));
+  const specs = permitidos.filter((c) => c.body.startsWith("<!-- gm:spec -->"));
+  if (specs.length === 0) {
+    // Fase de épico: o card só tem o `gm:spec-ref`; a spec, o `gm:spec` e a âncora são do pai (mesmo repo).
+    if (!fase || !permitidos.some((c) => c.body.includes("<!-- gm:spec-ref -->"))) return null;
+    const repoDoCard = `${card.owner}/${card.repo}`;
+    const doCard = ghJson(gh, ["issue", "view", String(card.numero), "--repo", repoDoCard, "--json", "parent"], `ler o pai do card ${card.texto}`);
+    const pai = paiDe(doCard?.parent, repoDoCard);
+    if (!pai || pai.repo.toLowerCase() !== repoDoCard.toLowerCase()) return null;
+    const cardPai = { owner: card.owner, repo: card.repo, numero: pai.numero, texto: `${repoDoCard}#${pai.numero}` };
+    return obterAncora({ card: cardPai, relatos, gh, autores, agora, fase: false });
+  }
   const doSpec = specs[0];
   const sha = hashCriterios(doSpec.body);
   if (sha === null) return null;
