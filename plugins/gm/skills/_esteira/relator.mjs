@@ -536,7 +536,8 @@ export function validarPassada1(obj, ctx) {
     if (n !== 1) erros.push(n === 0 ? `achado ${id} esquecido` : `achado ${id} em mais de um item`);
   }
   const idsDiv = new Set(ctx.divergencias.map((d) => d.achado_id));
-  const nosPontos = new Set(pontos.flatMap((p) => (Array.isArray(p?.achados) ? p.achados : [])));
+  // O P0 da emenda nasce de sobre_emenda depois desta validação: o achado dele já está num ponto.
+  const nosPontos = new Set([...pontos.flatMap((p) => (Array.isArray(p?.achados) ? p.achados : [])), ...(ctx.ehEmenda ? sobre : [])]);
   falsas.forEach((f, i) => {
     if (!f || !idsDiv.has(f.achado_id)) erros.push(`divergencias_falsas[${i}].achado_id não é divergência do painel`);
     conferirTexto(erros, `divergencias_falsas[${i}].porque`, f?.porque, LIMITE_TEXTO);

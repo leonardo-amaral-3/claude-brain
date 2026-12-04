@@ -634,7 +634,7 @@ console.log("Âncora: fase de épico usa a do pai; sem âncora possível na conf
   afirmar(c3.status === 2 && c3.saida?.sem_ancora !== true && /âncora ilegível/.test(c3.stderr), "âncora ilegível → 2 sem sem_ancora");
 }
 
-console.log("validarPassada1: autor do achado no ponto");
+console.log("validarPassada1: autor do achado no ponto; divergência em sobre_emenda");
 {
   const rd = "codigo-x";
   const ctx = (ehEmenda) => ({
@@ -651,6 +651,8 @@ console.log("validarPassada1: autor do achado no ponto");
   afirmar(semAutor.some((e) => /quem levantou codigo-x\/seguranca-1/.test(e)), `ponto sem o papel que levantou o achado é recusado (${JSON.stringify(semAutor)})`);
   const comAutor = R.validarPassada1({ decisoes: [dec], pontos: [ponto(["seguranca", "arquiteto"])], artefato: art }, ctx(false));
   afirmar(comAutor.length === 0, `ponto com o papel que levantou passa (${JSON.stringify(comAutor)})`);
+  const emenda = R.validarPassada1({ decisoes: [dec], pontos: [], sobre_emenda: [`${rd}/seguranca-1`], sobre_emenda_papeis: ["arquiteto"], artefato: art }, ctx(true));
+  afirmar(emenda.length === 0, `divergência do painel em sobre_emenda conta como coberta pelo P0 (${JSON.stringify(emenda)})`);
 }
 
 console.log("uso");
