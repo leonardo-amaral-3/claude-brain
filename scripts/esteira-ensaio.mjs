@@ -342,7 +342,9 @@ function mundo(nome, { cards, claude = {}, ordem = [], arquivos = {}, cenario3 =
   const cfg = join(w, "cfg");
   const falso = join(w, "falso");
   const bin = join(w, "bin");
-  for (const d of [ws, cfg, bin, falso]) mkdirSync(d, { recursive: true });
+  // HOME próprio, como o CLAUDE_CONFIG_DIR: nada do que roda no mundo lê a casa de quem roda o ensaio (#177).
+  const casa = join(w, "home");
+  for (const d of [ws, cfg, bin, falso, casa]) mkdirSync(d, { recursive: true });
   git(w, "init", "-q", "--bare", "-b", "dev", origem);
   git(w, "clone", "-q", origem, checkout);
   git(checkout, "checkout", "-q", "-b", "dev");
@@ -373,7 +375,9 @@ function mundo(nome, { cards, claude = {}, ordem = [], arquivos = {}, cenario3 =
     ]);
     // A spec já escrita, com a branch declarada: o condutor segue direto para o planejamento.
     mkdirSync(join(checkout, "planning", `${n}-${c.slug}`), { recursive: true });
-    const texto = `# spec do #${n}\n\n## Execution\n- Feature branch: \`feat/${n}-${c.slug}\`\n${c.criterios ? `\n${c.criterios}` : ""}`;
+    // `## Áreas tocadas` declarada (#176): sem ela, os papéis de dados, ux e operação entram no painel, e o de dados
+    // precisa do brain da máquina, o que faz o ensaio depender do HOME de quem roda.
+    const texto = `# spec do #${n}\n\n## Execution\n- Feature branch: \`feat/${n}-${c.slug}\`\n\n## Áreas tocadas\n- dados: não\n- ux: não\n- operacao: não\n${c.criterios ? `\n${c.criterios}` : ""}`;
     writeFileSync(join(checkout, "planning", `${n}-${c.slug}`, "spec.md"), texto);
     if (cenario3) writeFileSync(join(checkout, "planning", `${n}-${c.slug}`, "sensibilidade.json"), JSON.stringify(registroSensivel(texto, c.uniao)));
   }
@@ -388,6 +392,7 @@ function mundo(nome, { cards, claude = {}, ordem = [], arquivos = {}, cenario3 =
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
+    HOME: casa,
     CLAUDE_CONFIG_DIR: cfg,
     BRAIN_PAINEL_FALSO: cenario3 ? ESTE : PAINEL_FALSO,
     BRAIN_PAINEL_TIMEOUT_MS: "20000",

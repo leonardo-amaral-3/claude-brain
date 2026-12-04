@@ -169,8 +169,8 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
    The body goes to a file first (`Write`), never inside the command. A spec that stays local is the failure that makes the planning
    step and the code review find an empty card: say so if publishing fails. **Spec viva:** an amendment approved later updates
    `spec.md` **and** this comment — the published spec never becomes historical fiction. An amendment rewrites in the
-   body every section it changes and records, in a `## Emendas` section at the end (one `### Emenda …` per amendment), the date, what changed and which
-   sections it rewrote. Never only append a note that contradicts the body (the panel is told that an amendment
+   body every section it changes and records, in a `## Emendas` section at the end, the date, what changed and which
+   sections it rewrote (one `### Emenda …` per amendment). Never only append a note that contradicts the body (the panel is told that an amendment
    prevails over the body, but whoever reads the body must not find the old decision there).
    **Anchor the criteria.** With the approved spec published, run once
    `node "<skills>/_esteira/relator.mjs" --ancorar --card <owner>/<repo>#<n> --spec <spec.md>` (60 s timeout): it records the
