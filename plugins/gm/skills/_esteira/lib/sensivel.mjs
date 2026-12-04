@@ -365,7 +365,7 @@ function nomesDaRodada(rodada) {
 
 // Lê o registro ao lado do spec.md. Ausente → sem rodadas anteriores. Presente mas fora da forma →
 // erro: apagar ou ignorar um registro quebrado devolveria à spec a chance de "voltar a não sensível".
-function lerRegistro(caminho) {
+export function lerRegistro(caminho) {
   let conteudo;
   try {
     conteudo = readFileSync(caminho, "utf8");

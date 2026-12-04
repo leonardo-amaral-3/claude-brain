@@ -29,6 +29,9 @@ Look at:
 - **Reuse.** Something in the repo that already solves part of it, so the new code would duplicate it.
 - **The plan's order and size.** Tasks that depend on a later one, a task nobody can review as one
   unit, files two tasks both touch.
+- **Areas the spec declares.** When the spec has `## Áreas tocadas`, check every "não" against the artifact: a data,
+  screen or operation change marked "não" is a finding (severity média), because that "não" kept the area's reviewer out
+  of the panel.
 
 The question you always ask: *what in this codebase and its history does the author not know — and
 what will that break?*

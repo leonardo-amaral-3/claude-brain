@@ -8,6 +8,7 @@
 //                              [--limite-min <m>] [--reabrir]
 //   node condutor.mjs conduzir --dir <pasta de estado>
 //   node condutor.mjs estado   --dir <pasta de estado> [--esperar <s>]
+//   node condutor.mjs avisos   --dir <pasta de estado> [--seguir] [--prazo <s>]
 //
 // Códigos: 0 ok · 2 argumento, leitura ou versão de estado desconhecida.
 // Estado: ${CLAUDE_CONFIG_DIR:-~/.claude}/gm-frente/<owner>-<repo>-<n>/estado.json (troca atômica, `lib/frente-estado.mjs`).
@@ -22,6 +23,26 @@
 //   - teto de vagas: `--paralelo` > `painel.teto_sessoes` da config efetiva > a linha `Paralelo` do
 //     `CLAUDE.md` do workspace > 3. Orçamento: `--orcamento` > `painel.orcamento_por_frente.sessoes` > 40.
 //   - `ESTEIRA_PASSOS_DIR` troca a pasta dos passos (os testes usam uma temporária).
+//
+// Aviso de parada (#175): toda parada de unidade passa por `parar()`, que grava `<dir>/avisos/<id>.json`
+// (`lib/aviso.mjs`) e chama o notificador do sistema na hora (`GM_ESTEIRA_NOTIFICADOR` sobrepõe). Um erro do
+// condutor que para várias unidades é um aviso só. A sessão orquestradora recebe o aviso pelo vigia — o
+// comando do campo `vigia` que o `iniciar` imprime, `avisos --dir <d> --seguir`, lançado em segundo plano —,
+// que reivindica cada aviso criando `<id>.entregue` com `wx` antes de imprimi-lo e sai: o fim do processo
+// reinvoca a sessão. Sem pendente, o vigia sai com `terminal`, `condutor: morto` ou `prazo` (padrão e teto
+// 7100 s). O condutor confere a entrega a cada batimento e, antes de sair, espera até
+// `GM_FRENTE_AVISO_ESPERA_MS` (60 s) renovando o batimento; aviso sem entrega no prazo vira `sessao.erro` e a
+// linha `erro do condutor: aviso <id> sem entrega na sessão` no `frente.log`. O `estado` mostra `avisos[]`.
+//
+// Ambiente (#175): toda worktree de unidade (depois do `copiarSpec`) e de task (criada ou reusada) passa por
+// `proverDependencias` (`lib/ambiente.mjs`) antes da sessão: ligação ao `node_modules` do checkout com lockfile
+// igual, senão instalação congelada do lockfile de `origin/<base>`. É assíncrona: o batimento segue. O resultado
+// fica em `u.ambiente` e no `frente.log`; `falhou` → parada `c` com o `motivoCurto` (o stderr nunca vai ao motivo).
+//
+// Lugar da spec (#175): depois do `--spec`, a linha `- **Specs**:` do `## Convenções da esteira` (CLAUDE.md do repo
+// em origin/<base>, senão o do workspace), resolvida por `lib/lugar-specs.mjs` — o mesmo script do passo
+// especificar. Raiz fora do checkout → a spec é lida de lá e nunca vai para a branch; dentro → o prefixo dela no
+// lugar de `planning/` (busca, `estacaoSpec`, `copiarSpec`); sem a linha → a busca de antes. Sem resolução → parada `c`.
 //
 // Reta final da unidade (task 7, E4, R10), depois das ondas e antes de cada `entregar`:
 //   - QA: o passo `qa` (F3) roda sempre, no head, antes do painel (#154, D1); sem `qa.superficie` na config
@@ -43,11 +64,15 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { lerPasta, validarOndas } from "./lib/ondas.mjs";
 import { gitPadrao, herdaRevisao } from "./lib/pareceres.mjs";
+import { autoresPermitidos, comentarioPermitido } from "./lib/tratamento.mjs";
 import { argsClaude, julgarSaida, linhaResultado, montarPrompt as montarPromptDoPasso, PASSOS_PADRAO, temResultado } from "./lib/despacho.mjs";
 import { criarVagas, inicioDoProcesso, pastaDeVagas, processoVivo, TETO_PADRAO, tomarTravaDeProcesso } from "./lib/vagas.mjs";
 import {
   carregarEstado, devolverOrcamento, ORCAMENTO_PADRAO, reconciliar, registrarGasto, registrarIntencao, registrarPid, reservarOrcamentoGravando, salvarEstado, VERSAO,
 } from "./lib/frente-estado.mjs";
+import { entrega as entregaDoAviso, gravarAviso, marcarEntregue, marcarExpirado, notificar, pendentes, textoDoAviso } from "./lib/aviso.mjs";
+import { proverDependencias } from "./lib/ambiente.mjs";
+import { lugarDasSpecs } from "./lib/lugar-specs.mjs";
 
 // Estação do condutor → passo do protocolo. `ship-merge` é o `entregar` com `--merge` no argumento.
 const PASSO_DA_ESTACAO = Object.freeze({
@@ -63,7 +88,8 @@ const VOLTAS_QA = 3;
 const VOLTAS_PAINEL = 4;
 const VAGA_ESPERA_MS = Number(process.env.GM_FRENTE_VAGA_ESPERA_MS) || 24 * 60 * 60_000;
 const VAGA_PASSO_MS = Number(process.env.GM_FRENTE_VAGA_PASSO_MS) || 250;
-const BATIMENTO_VIVO_MS = 90_000;
+// O teste encurta os dois por ambiente (#175: instalação lenta não pode fazer o condutor parecer morto).
+const BATIMENTO_VIVO_MS = Number(process.env.GM_FRENTE_BATIMENTO_VIVO_MS) || 90_000;
 // Vigia de sessão sem progresso (#177, critério 2): a cada passo amostra o tamanho da saída e a CPU da árvore da
 // sessão; sem byte novo **e** com menos de `CPU_MINIMA` de um núcleo na janela, a sessão travou. A janela vem da
 // config efetiva (`painel.sem_progresso_min`, em `prepararLimites`); a variável de ambiente é só para os testes.
@@ -72,10 +98,19 @@ const SEM_PROGRESSO_PADRAO_MS = 20 * 60_000;
 const CPU_MINIMA = 0.25;
 const MATAR_ESPERA_MS = 30_000; // SIGTERM → SIGKILL
 const MORTO_ESPERA_MS = 35_000; // até nenhum processo do conjunto seguir vivo (cobre o SIGKILL)
-const BATIMENTO_RENOVA_MS = 30_000;
+const BATIMENTO_RENOVA_MS = Number(process.env.GM_FRENTE_BATIMENTO_RENOVA_MS) || 30_000;
+// Aviso de parada (#175): prazo para a sessão receber o aviso, e o passo da espera do `fim()` e do vigia.
+const AVISO_ESPERA_MS = Number(process.env.GM_FRENTE_AVISO_ESPERA_MS) || 60_000;
+const AVISO_PASSO_FIM_MS = Number(process.env.GM_FRENTE_AVISO_PASSO_MS) || 500;
+const AVISO_PASSO_VIGIA_MS = Number(process.env.GM_FRENTE_AVISO_PASSO_MS) || 1000;
+const VIGIA_PRAZO_MAX_S = 7100;
 const ESTE_ARQUIVO = fileURLToPath(import.meta.url);
 const FINAIS = new Set(["concluida", "parada", "pulada"]);
 const AUTORES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+// Emenda pela equipe no modo task (#174): sessões `--emenda` por unidade, e a idade em que o texto do humano
+// (`esteira/pedidos/`) e as propostas de emenda (`esteira/emendas/`) de unidade inativa saem do disco.
+const TETO_EMENDAS = 3;
+const RETENCAO_TEXTOS_MS = 30 * 24 * 60 * 60_000;
 // Marca no ambiente das sessões de papel do painel: a retomada acha por ela as que o condutor caído deixou.
 const MARCA_PAINEL = "GM_ESTEIRA_PAINEL";
 
@@ -158,6 +193,27 @@ function gitOk(cwd, ...args) {
 function gh(...args) {
   return spawnSync("gh", args, { encoding: "utf8" });
 }
+// Filho assíncrono com teto, no formato do `spawnSync` (status, stdout, stderr, error): o laço de eventos segue
+// renovando o batimento enquanto o filho roda (um `spawnSync` longo deixaria o condutor parecer morto).
+function rodarFilho(cmd, args, timeoutMs) {
+  return new Promise((resolver) => {
+    const filho = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let error = null;
+    filho.stdout.setEncoding("utf8").on("data", (c) => (stdout += c));
+    filho.stderr.setEncoding("utf8").on("data", (c) => (stderr += c));
+    const teto = setTimeout(() => {
+      error = new Error(`passou de ${Math.round(timeoutMs / 1000)} s`);
+      filho.kill("SIGTERM");
+    }, timeoutMs);
+    filho.on("error", (e) => (error = e));
+    filho.on("close", (code) => {
+      clearTimeout(teto);
+      resolver({ status: error ? null : code, stdout, stderr, error });
+    });
+  });
+}
 function ghJson(...args) {
   const r = gh(...args);
   if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${(r.stderr || r.stdout).trim()}`);
@@ -215,7 +271,7 @@ function iniciar(o) {
     return erroArg(e.message);
   }
   if (vivo(est)) {
-    console.log(JSON.stringify({ dir, pid: est.pid, retomada: true }));
+    console.log(JSON.stringify({ dir, pid: est.pid, retomada: true, vigia: comandoDoVigia(dir) }));
     return 0;
   }
 
@@ -259,11 +315,19 @@ function iniciar(o) {
   salvarEstado(dir, novo);
   filho.unref();
   closeSync(log_);
-  console.log(JSON.stringify({ dir, pid: filho.pid, retomada: false }));
+  console.log(JSON.stringify({ dir, pid: filho.pid, retomada: false, vigia: comandoDoVigia(dir) }));
   return 0;
 }
 
+// O comando que a sessão orquestradora lança em segundo plano logo depois do `iniciar` (#175).
+// A sessão roda essa string no Bash: cada caminho vai entre aspas simples, para espaço ou metacaractere no caminho
+// da instalação ou no CLAUDE_CONFIG_DIR não quebrar o comando nem mudar o que ele faz.
+const aspasShell = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const comandoDoVigia = (dir) => `node ${aspasShell(ESTE_ARQUIVO)} avisos --dir ${aspasShell(dir)} --seguir`;
+
 // ── estado ──────────────────────────────────────────────────────────────────
+const resumoDasUnidades = (est) =>
+  (est.unidades || []).map((u) => ({ card: u.card, estacao: u.estacao, pr: u.pr ?? null, resultado: u.resultado ?? null, motivo: u.motivo ?? null, caso: u.caso ?? null }));
 async function estadoCmd(o) {
   if (!o.dir || o.dir === true) return erroArg("falta --dir");
   const resumo = () => {
@@ -307,15 +371,78 @@ async function estadoCmd(o) {
       terminal: Boolean(est.terminal),
       condutor: vivo(est) ? "vivo" : "morto",
       orcamento: est.orcamento ? { reservado: est.orcamento.reservado, teto: est.orcamento.teto } : null,
-      unidades: est.unidades.map((u) => ({
-        card: u.card, estacao: u.estacao, pr: u.pr ?? null, resultado: u.resultado ?? null, motivo: u.motivo ?? null, caso: u.caso ?? null,
-        travas: (u.travas || []).map((t) => ({ sessao: t.sessao, estacao: t.estacao, task: t.task ?? null, em: t.em, min: t.min, cpuS: t.cpuS })),
-        avisos: u.avisos || [],
-        voltas: u.voltas ?? 0,
-      })),
+      // `avisos` da unidade (#177) são as notas da herança do QA/painel; `avisos` do topo (#175) são os de parada.
+      unidades: resumoDasUnidades(est).map((r, i) => {
+        const u = est.unidades[i];
+        return {
+          ...r,
+          travas: (u.travas || []).map((t) => ({ sessao: t.sessao, estacao: t.estacao, task: t.task ?? null, em: t.em, min: t.min, cpuS: t.cpuS })),
+          avisos: u.avisos || [],
+          voltas: u.voltas ?? 0,
+        };
+      }),
+      avisos: (est.avisos || []).map(({ id, unidade, caso, em, notificacao, sessao }) => ({ id, unidade, caso, em, notificacao, sessao })),
     }),
   );
   return 0;
+}
+
+// ── avisos (o vigia, #175) ──────────────────────────────────────────────────
+// Reivindica antes de imprimir: só quem criou o `.entregue` imprime, e dois vigias da mesma frente nunca
+// entregam o mesmo aviso duas vezes. Devolve quantos este processo entregou.
+function entregarPendentes(dir) {
+  let n = 0;
+  for (const aviso of pendentes(dir)) {
+    if (!marcarEntregue(dir, aviso.id).criado) continue;
+    console.log(JSON.stringify({ aviso, texto: textoDoAviso(aviso) }));
+    n++;
+  }
+  return n;
+}
+
+async function avisosCmd(o) {
+  if (!o.dir || o.dir === true) return erroArg("falta --dir");
+  let est;
+  try {
+    est = carregarEstado(o.dir);
+  } catch (e) {
+    return erroArg(e.message);
+  }
+  if (!est) return erroArg(`sem estado em ${o.dir}`);
+  if (!o.seguir) {
+    entregarPendentes(o.dir);
+    return 0;
+  }
+  let prazoS = VIGIA_PRAZO_MAX_S;
+  if (o.prazo !== undefined) {
+    // `--prazo` sem valor chega como `true`, e `Number(true)` é 1: um vigia de 1 s relançado em laço.
+    if (o.prazo === true) return erroArg("--prazo sem valor");
+    prazoS = Number(o.prazo);
+    if (!(prazoS > 0)) return erroArg(`--prazo inválido: ${o.prazo}`);
+    prazoS = Math.min(prazoS, VIGIA_PRAZO_MAX_S);
+  }
+  const limite = agora() + prazoS * 1000;
+  for (;;) {
+    if (entregarPendentes(o.dir) > 0) return 0;
+    try {
+      est = carregarEstado(o.dir) || est;
+    } catch {
+      // estado no meio de uma troca: vale o último lido
+    }
+    if (est.terminal) {
+      console.log(JSON.stringify({ terminal: true, unidades: resumoDasUnidades(est) }));
+      return 0;
+    }
+    if (!vivo(est)) {
+      console.log(JSON.stringify({ condutor: "morto" }));
+      return 0;
+    }
+    if (agora() >= limite) {
+      console.log(JSON.stringify({ prazo: true }));
+      return 0;
+    }
+    await dormir(Math.min(AVISO_PASSO_VIGIA_MS, Math.max(limite - agora(), 0)));
+  }
 }
 
 // ── conduzir ────────────────────────────────────────────────────────────────
@@ -398,25 +525,61 @@ class Condutor {
   }
 
   // ─ spec ───────────────────────────────────────────────────────────────────
-  // Ordem: --spec do estado, origin/<base> (git ls-tree), checkout, <workspace>/planning.
+  // Ordem: --spec do estado; depois a linha `Specs` do CLAUDE.md de origin/<base> (#175, critério 4, pelo mesmo
+  // `lib/lugar-specs.mjs` do passo especificar): declarada fora do checkout → só `<raiz>/<n>-*/spec.md`, e a spec
+  // nunca vai para a branch; declarada dentro → a busca de sempre com o prefixo dela no lugar de `planning/`; sem a
+  // linha → origin/<base> (git ls-tree), checkout/planning, <workspace>/planning.
   localizarSpec(n) {
     const { checkout, workspace, base } = this.est;
     const dePasta = (caminho) => ({ caminho, pasta: basename(dirname(caminho)) });
     if (this.est.spec && existsSync(this.est.spec)) return { ...dePasta(this.est.spec), planejamento: this.planejamentoDe(this.est.spec) };
 
-    const tree = git(checkout, "ls-tree", "-r", "--name-only", `origin/${base}`, "planning/");
-    if (tree.status === 0) {
-      const rel = tree.stdout.split("\n").find((l) => new RegExp(`^planning/${n}-[^/]+/spec\\.md$`).test(l));
-      if (rel) return { caminho: null, rel, pasta: basename(dirname(rel)), planejamento: "repo" };
+    const lugar = (this.lugar = this.lerLugarDasSpecs());
+    if (lugar.rel === null) {
+      const fora = achar(lugar.raiz, n);
+      return fora ? { ...dePasta(fora), planejamento: "workspace" } : null;
     }
-    const emCheckout = achar(join(checkout, "planning"), n);
+    const rel = lugar.rel;
+    const tree = git(checkout, "ls-tree", "-r", "--name-only", `origin/${base}`, ...(rel ? [`${rel}/`] : []));
+    if (tree.status === 0) {
+      const re = new RegExp(`^${escaparRe(comPrefixo(rel, ""))}${n}-[^/]+/spec\\.md$`);
+      const achado = tree.stdout.split("\n").find((l) => re.test(l));
+      if (achado) return { caminho: null, rel: achado, pasta: basename(dirname(achado)), planejamento: "repo" };
+    }
+    const emCheckout = achar(join(checkout, rel), n);
     if (emCheckout) return { ...dePasta(emCheckout), planejamento: "repo" };
+    if (lugar.declarada) return null;
     const emWs = achar(join(workspace, "planning"), n);
     if (emWs) return { ...dePasta(emWs), planejamento: "workspace" };
     return null;
   }
+  // `{ declarada, raiz, rel }`: `rel` é o prefixo (posix) da raiz dentro do checkout, `null` quando ela fica fora.
+  // O CLAUDE.md do repo é o de origin/<base>, e não o do checkout principal (que pode estar noutra branch).
+  lerLugarDasSpecs() {
+    const { checkout, workspace, base } = this.est;
+    const r = lugarDasSpecs({ repo: checkout, workspace, ref: `origin/${base}` });
+    if (r.erro) throw new Parada(`Specs do CLAUDE.md sem resolução: ${r.erro}`, "c");
+    if (!r.declarada) return { declarada: false, raiz: r.raiz, rel: "planning" };
+    const co = resolve(checkout);
+    const raiz = resolve(r.raiz);
+    const dentro = raiz === co || raiz.startsWith(co + sep);
+    return { declarada: true, raiz, rel: dentro ? relative(co, raiz).split(sep).join("/") : null };
+  }
+  // O prefixo das specs dentro do repo (`planning` sem a linha `Specs`), para quem copia, commita e lê na worktree.
+  prefixoSpecs() {
+    this.lugar ??= this.lerLugarDasSpecs();
+    return this.lugar.rel ?? "planning";
+  }
+  // "repo" só para a cópia que o estacaoSpec deixa na pasta de estado e para o que mora no checkout; qualquer outro
+  // caminho (um --spec fora do repo, a raiz declarada fora) é "workspace" e nunca passa pelo copiarSpec (P7).
+  // Com a raiz declarada fora do checkout, nem a cópia em <dir>/spec (de uma rodada anterior à linha `Specs`) é
+  // "repo": a spec dessa frente nunca vai para a branch (critério 4 do #175).
   planejamentoDe(caminho) {
-    return caminho.startsWith(join(this.est.workspace, "planning") + sep) ? "workspace" : "repo";
+    const sob = (raiz) => resolve(caminho).startsWith(resolve(raiz) + sep);
+    if (sob(this.est.checkout)) return "repo";
+    if (!sob(join(this.dir, "spec"))) return "workspace";
+    this.lugar ??= this.lerLugarDasSpecs();
+    return this.lugar.rel === null ? "workspace" : "repo";
   }
 
   // ─ unidades ───────────────────────────────────────────────────────────────
@@ -572,7 +735,7 @@ class Condutor {
     return join(this.est.workspace, `${this.card.repo}-${u.card}-${slug}`);
   }
 
-  prepararWorktree(u, spec) {
+  async prepararWorktree(u, spec) {
     const { checkout, base } = this.est;
     const wt = u.worktree;
     gitOk(checkout, "fetch", "-q", "origin");
@@ -600,6 +763,21 @@ class Condutor {
       }
     }
     this.copiarSpec(u, spec);
+    await this.proverAmbiente(u, wt);
+  }
+
+  // #175, critério 2: o `node_modules` de cada lockfile versionado, antes da sessão. Assíncrono (o batimento e as
+  // outras unidades seguem durante uma instalação de minutos). O `detalhe` (pode levar stderr) fica no estado e
+  // no log; o motivo da parada, que vai à notificação e ao card, leva só o `motivoCurto`.
+  async proverAmbiente(u, wt) {
+    const r = await proverDependencias({ wt, checkout: this.est.checkout, base: `origin/${this.est.base}`, env: process.env });
+    u.ambiente = r;
+    for (const i of r) if (i.acao !== "presente") log(`#${u.card} ambiente: ${i.pasta} ${i.acao}${i.detalhe ? ` ${i.detalhe}` : ""}`);
+    const falha = r.find((i) => i.acao === "falhou");
+    if (falha) {
+      this.salvar();
+      throw new Parada(`ambiente: ${falha.pasta}: ${falha.motivoCurto || "falhou"}`, "c");
+    }
   }
 
   // createLinkedBranch a partir de origin/<base> (a mutação do passo `implementar`, `## Guarantee the branch`);
@@ -619,11 +797,13 @@ class Condutor {
     }
   }
 
-  // Planning dentro do repo e a spec não está na branch → copia spec.md e sensibilidade.json e commita.
+  // Planning dentro do repo (`planning/` ou o prefixo da linha `Specs`) e a spec não está na branch → copia
+  // spec.md e sensibilidade.json e commita.
   copiarSpec(u, spec) {
     if (!spec || spec.planejamento !== "repo") return;
     const wt = u.worktree;
-    const destino = join(wt, "planning", spec.pasta);
+    const relPasta = comPrefixo(this.prefixoSpecs(), spec.pasta);
+    const destino = join(wt, relPasta);
     if (existsSync(join(destino, "spec.md"))) return;
     mkdirSync(destino, { recursive: true });
     if (spec.caminho) {
@@ -635,9 +815,9 @@ class Condutor {
         copyFileSync(de, join(destino, f));
       }
     } else {
-      gitOk(wt, "checkout", `origin/${this.est.base}`, "--", `planning/${spec.pasta}`);
+      gitOk(wt, "checkout", `origin/${this.est.base}`, "--", relPasta);
     }
-    gitOk(wt, "add", "--", `planning/${spec.pasta}`);
+    gitOk(wt, "add", "--", relPasta);
     const pai = u.pai ?? u.card;
     gitOk(wt, "commit", "-q", "-m", `docs(planning): spec do #${pai}`, "-m", `Card: #${u.card}`);
   }
@@ -662,23 +842,43 @@ class Condutor {
     const est = this.est;
     est.pid = process.pid;
     est.terminal = false;
+    this.avisosNoInicio = (est.avisos || []).length;
     this.salvar();
-    const bateu = setInterval(() => this.salvar(), BATIMENTO_RENOVA_MS);
+    const bateu = setInterval(() => {
+      this.conferirEntregas(agora());
+      this.salvar();
+    }, BATIMENTO_RENOVA_MS);
     try {
       await this.prepararLimites();
       this.salvar();
+      this.limparTextosVelhos();
       log(`condutor ${est.card} (pid ${process.pid}, teto ${this.teto}, orçamento ${est.orcamento.reservado}/${est.orcamento.teto})`);
       this.reduzirEncerradas();
       gitOk(est.checkout, "fetch", "-q", "origin");
       let ctx = this.lerContexto();
       const specN = () => (ctx.epico ? this.card.n : ctx.pai ?? this.card.n);
-      let spec = this.localizarSpec(specN());
+      // Linha `Specs` sem resolução (#175): a frente para na unidade raiz, com caso e aviso, e não vira erro do condutor.
+      const acharSpec = () => {
+        try {
+          return this.localizarSpec(specN());
+        } catch (e) {
+          if (!(e instanceof Parada)) throw e;
+          this.parar(this.unidadeRaiz(), e.message, e.caso);
+          return false;
+        }
+      };
+      let spec = acharSpec();
+      if (spec === false) return;
       if (!spec) {
         // Estação 3: sem spec achada. A sessão do passo `especificar` roda numa worktree destacada à parte.
         if (!(await this.estacaoSpec())) return;
         ctx = this.lerContexto();
-        spec = this.localizarSpec(specN());
-        if (!spec) return this.parar(this.unidadeRaiz(), "o passo especificar fechou em PROXIMO mas não deixou planning/<n>-*/spec.md");
+        spec = acharSpec();
+        if (spec === false) return;
+        if (!spec) {
+          const onde = this.lugar?.declarada ? this.lugar.raiz : "planning/ do repo e do workspace";
+          return this.parar(this.unidadeRaiz(), `o passo especificar fechou em PROXIMO mas não deixou ${specN()}-*/spec.md em ${onde}`);
+        }
         if (ctx.epico) {
           const raiz = this.unidadeRaiz();
           raiz.resultado = "pulada";
@@ -693,21 +893,66 @@ class Condutor {
       await Promise.all(ativas.map((u) => this.conduzirUnidade(u)));
     } catch (e) {
       log(`erro do condutor: ${e.stack || e.message}`);
-      for (const u of est.unidades) if (!FINAIS.has(u.resultado)) this.parar(u, `erro do condutor: ${e.message}`);
+      // Um erro do condutor é um aviso, não um por unidade (#175).
+      const paradas = est.unidades.filter((u) => !FINAIS.has(u.resultado));
+      for (const u of paradas) this.parar(u, `erro do condutor: ${e.message}`, null, { avisar: false });
+      if (paradas.length) {
+        this.avisar(paradas[0]);
+        this.salvar();
+      }
     } finally {
       clearInterval(bateu);
-      this.fim();
+      await this.fim();
     }
   }
 
   // R9 (#113, #163): parada de unidade nunca sai sem caso. Sem caso — erro do condutor, guarda, sessão sem linha,
-  // push que falhou — é `c`: o ambiente ou o condutor não seguem sozinhos.
-  parar(u, motivo, caso = null) {
+  // push que falhou — é `c`: o ambiente ou o condutor não seguem sozinhos. Toda parada avisa (#175).
+  parar(u, motivo, caso = null, { avisar = true } = {}) {
     u.resultado = "parada";
     u.motivo = motivo;
     u.caso = caso ?? "c";
     log(`unidade #${u.card} parou em ${u.estacao || "—"} (caso ${u.caso}${caso ? "" : ", padrão"}): ${motivo}`);
+    if (avisar) this.avisar(u);
     this.salvar();
+  }
+
+  // Grava o aviso da parada e chama o notificador do sistema (#175). Nunca lança: um aviso que falha não pode
+  // derrubar a parada que ele relata; a falha fica no estado e no log.
+  avisar(u) {
+    const em = agora();
+    this.est.avisos ||= [];
+    try {
+      const aviso = gravarAviso(this.dir, { card: this.est.card, unidade: u.card, estacao: u.estacao || "condutor", caso: u.caso, motivo: u.motivo, agora: em });
+      const n = notificar(aviso);
+      const notificacao = { ok: n.ok, via: n.via, em: n.em, ...(n.erro ? { erro: n.erro } : {}) };
+      this.est.avisos.push({ id: aviso.id, unidade: u.card, caso: u.caso, em: aviso.em, notificacao, sessao: null });
+      log(`aviso ${aviso.id}: notificação ${n.ok ? "ok" : `falhou: ${n.erro}`}`);
+    } catch (e) {
+      log(`erro do condutor: aviso de #${u.card} não gravado (${e.message})`);
+      this.est.avisos.push({ id: null, unidade: u.card, caso: u.caso, em, erro: e.message, sessao: { erro: "aviso não gravado" } });
+    }
+  }
+
+  // Confere quem recebeu cada aviso ainda em aberto: `<id>.entregue` → `sessao.entregue`; passou o prazo sem
+  // ele → `sessao.erro`, e a parada sem aviso entregue vira erro do condutor, visível no estado e no log.
+  conferirEntregas(agoraMs) {
+    for (const a of this.est.avisos || []) {
+      if (!a.id || a.sessao != null) continue;
+      const e = entregaDoAviso(this.dir, a.id);
+      if (e) a.sessao = { entregue: e.em };
+      else if (agoraMs - a.em >= AVISO_ESPERA_MS) {
+        // Fecha o arquivo também: um vigia de uma partida seguinte (`iniciar --reabrir`) não entrega parada vencida.
+        // Disputa com um vigia que reivindicou ao mesmo tempo: nada se grava agora; a próxima volta lê quem ficou.
+        try {
+          if (marcarExpirado(this.dir, a.id, agoraMs).disputa) continue;
+        } catch (err) {
+          log(`erro do condutor: aviso ${a.id} não marcado como expirado (${err.message})`);
+        }
+        a.sessao = { erro: `nenhuma sessão recebeu o aviso em ${AVISO_ESPERA_MS / 1000} s` };
+        log(`erro do condutor: aviso ${a.id} sem entrega na sessão`);
+      }
+    }
   }
 
   async conduzirUnidade(u) {
@@ -724,7 +969,7 @@ class Condutor {
         if (!u.branch) return this.parar(u, "branch da unidade não declarada");
         u.worktree = this.worktreeDe(u, u.branch);
       }
-      this.prepararWorktree(u, this.spec);
+      await this.prepararWorktree(u, this.spec);
       this.salvar();
       await this.reconciliarRetomada(u);
       await this.avaliarUnidade(u);
@@ -758,7 +1003,7 @@ class Condutor {
 
   caminhoSpec(u) {
     if (!this.spec) return "ainda não escrita (esta sessão a escreve)";
-    return this.spec.planejamento === "repo" ? join(u.worktree, "planning", this.spec.pasta, "spec.md") : this.spec.caminho;
+    return this.spec.planejamento === "repo" ? join(u.worktree, this.prefixoSpecs(), this.spec.pasta, "spec.md") : this.spec.caminho;
   }
 
   // Abre uma sessão filha e espera o fim. Devolve {tipo: "PROXIMO"|"PARADA"|"FIM"|"erro", motivo, linha, caso?}.
@@ -789,6 +1034,8 @@ class Condutor {
       const arqSaida = join(this.dir, `saida-${id}.json`);
       const arqErro = join(this.dir, `erro-${id}.txt`);
       const reg = registrarIntencao(u, { id, estacao, task: taskId ?? null, prompt: arqPrompt, saida: arqSaida, erro: arqErro, agora: agora() });
+      // Onde a sessão rodou: a emenda de uma task sabe se veio da worktree da unidade ou de uma `-t<id>`.
+      reg.cwd = cwd;
       this.salvar();
       const saida = openSync(arqSaida, "w", 0o600);
       const erro = openSync(arqErro, "w", 0o600);
@@ -844,7 +1091,7 @@ class Condutor {
       }
       const res = this.julgar(id);
       this.reduzirSaida(id);
-      return res;
+      return { ...res, cwd };
     } finally {
       if (soltar) soltar();
       if (via === "ship") this.ship.liberar();
@@ -906,7 +1153,7 @@ class Condutor {
       this.salvar();
       if (travou) {
         this.reduzirSaida(s.id, { truncar: true });
-        return this.resultadoDeTrava({ id: s.id, estacao: s.estacao, task: s.task ?? null, ...travou });
+        return this.resultadoDeTrava({ id: s.id, estacao: s.estacao, task: s.task ?? null, ...travou, cwd: travou.cwd ?? s.cwd ?? null });
       }
       if (estourou) {
         this.reduzirSaida(s.id, { truncar: true });
@@ -917,7 +1164,7 @@ class Condutor {
       if (existsSync(arq) && temResultado(readFileSync(arq, "utf8"))) {
         const res = this.julgar(s.id);
         this.reduzirSaida(s.id);
-        return res;
+        return { ...res, cwd: s.cwd ?? null };
       }
     }
     return null;
@@ -1243,6 +1490,7 @@ class Condutor {
     u.caso = null;
     log(`unidade #${u.card} concluída (PR #${pr.number} mergeada)`);
     this.salvar();
+    this.limparTextosDaUnidade(u.card);
     this.resumirFinal(u, pr);
   }
 
@@ -1281,7 +1529,7 @@ class Condutor {
 
   // ─ tasks da unidade ───────────────────────────────────────────────────────
   pastaTasks(u) {
-    const base = this.spec.planejamento === "repo" ? join(u.worktree, "planning", this.spec.pasta) : dirname(this.spec.caminho);
+    const base = this.spec.planejamento === "repo" ? join(u.worktree, this.prefixoSpecs(), this.spec.pasta) : dirname(this.spec.caminho);
     const candidatas = u.fase ? [join(base, "tasks", u.fase), join(base, "tasks")] : [join(base, "tasks")];
     const tem = (d) => existsSync(d) && readdirSync(d).some((n) => /^\d+[a-z]*-.*\.md$/.test(n));
     return candidatas.find(tem) || candidatas[0];
@@ -1308,6 +1556,8 @@ class Condutor {
       const t = this.tratarTrava(u, a, { volta: guardas.volta ?? 0 });
       return t.relancar ? null : t.res;
     };
+    // Quem pode ter escrito o `gm:ata` que o `gm:resumo` aponta (os mesmos autores do portão e do `ata.mjs`).
+    this.autoresAta ||= autoresPermitidos((await this.configDoRepo(u)).autores, this.card.owner);
     for (;;) {
       // Sessões de task são adotadas por task, dentro da onda; as demais, aqui. A de QA, à parte: fechada sem
       // PARADA, ela vale para o head em que foi aberta (`u.qaPendente`) e não roda de novo.
@@ -1323,8 +1573,21 @@ class Condutor {
       // 1 e 2: a PR da branch
       const pr = this.buscarPr(u);
       if (pr?.state === "MERGED") return this.concluir(u, pr);
-      if (pr?.state === "OPEN") {
+      // Com a PR aberta, uma emenda feita pelo `entregar` (PR já aberta, item 3) deixa task com ❌ e fecha em
+      // `PROXIMO: passo:implementar`: essa task roda nas ondas (5a/5), na branch da PR, antes de outro `--merge`.
+      const dirTasksPr = pr?.state === "OPEN" ? this.pastaTasks(u) : null;
+      const pendentePr = dirTasksPr !== null &&
+        (Boolean(u.emendasPendentes?.emendas?.length) || (existsSync(dirTasksPr) && lerPasta(dirTasksPr).some((t) => t.status === "pendente")));
+      if (pr?.state === "OPEN" && !pendentePr) {
         if (++guardas.merge > 3) return this.parar(u, `a PR #${pr.number} não foi mergeada depois de 3 passadas do passo entregar --merge`);
+        // A emenda pós-PR passa pela mesma conferência da estação 6, uma vez por head.
+        const headPr = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+        if (u.emendasConferidas !== headPr) {
+          const p = await this.conferirEmendas(u);
+          if (p) return this.parar(u, p.motivo, p.caso);
+          u.emendasConferidas = headPr;
+          this.salvar();
+        }
         await this.resumirEntrega(u, pr);
         await this.esperarCi(u, pr);
         const rodada = await this.prepararEntrega(u, pasta, guardas);
@@ -1352,6 +1615,15 @@ class Condutor {
         continue;
       }
 
+      // 5a: emenda proposta por uma onda que parou (onda mista) ou que caiu antes da sessão `--emenda`: vem
+      // antes de rodar a onda de novo.
+      if (u.emendasPendentes?.emendas?.length) {
+        u.estacao = "implement";
+        this.salvar();
+        if (await this.tratarEmendas(u, pasta)) return;
+        continue;
+      }
+
       // 5: tasks com ❌ → as ondas
       const plano = validarOndas(tasks);
       if (!plano.ok) return this.parar(u, `plano de tasks inválido: ${plano.erros.join("; ")}`);
@@ -1371,6 +1643,13 @@ class Condutor {
       // portão local recusa um head sem registro do QA). Head novo → volta pelo QA e pelo painel, limitada por
       // `VOLTAS_QA`; mesmo head → para, como antes.
       const headAgora = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+      // Emenda escrita numa sessão sequencial sem passar pelo Relator não chega à PR: uma conferência por head.
+      if (u.emendasConferidas !== headAgora) {
+        const p = await this.conferirEmendas(u);
+        if (p) return this.parar(u, p.motivo, p.caso);
+        u.emendasConferidas = headAgora;
+        this.salvar();
+      }
       if (guardas.ship++ > 0 && headAgora === u.qa?.head) {
         // O caso comum é o QA não ter deixado registro verde nesse head: o motivo cita o head e o que o entregar pediu.
         const pediu = u.ultimoShip ? `; o entregar pediu: ${u.ultimoShip}` : "";
@@ -1428,12 +1707,30 @@ class Condutor {
     const iTask = termos.indexOf("--task");
     const alvo = iTask >= 0 ? termos[iTask + 1] : termos[0];
     const task = this.taskPendenteDaUnidade(u, alvo);
-    if (!task) {
-      this.parar(u, `o entregar pediu implementar sem task pendente nem --criterio: ${linha}`, "c");
-      return "parou";
+    if (task) {
+      log(`#${u.card} volta ${guardas.volta} do entregar para o implementar: task ${task.id}`);
+      return "seguir";
     }
-    log(`#${u.card} volta ${guardas.volta} do entregar para o implementar: task ${task.id}`);
-    return "seguir";
+    // A emenda que a equipe aprovou no `entregar` (#174) fecha em `PROXIMO: passo:implementar <pasta> --card <n>`, sem
+    // `--criterio` nem task nomeada: vale a task pendente que ela deixou na pasta de tasks da unidade (ou a proposta
+    // pendente), que as ondas pegam antes de outro `--merge`.
+    const dirTasks = this.pastaTasks(u);
+    const daEmenda = termos[0] === pasta &&
+      (Boolean(u.emendasPendentes?.emendas?.length) || (existsSync(dirTasks) && lerPasta(dirTasks).some((t) => t.status === "pendente")));
+    if (daEmenda) {
+      log(`#${u.card} volta ${guardas.volta} do entregar para o implementar: emenda com task pendente`);
+      return "seguir";
+    }
+    // Emenda sem task nova: a conferência das emendas (a mesma de antes do `--merge`) diz se ela tem relato aprovado.
+    if (termos[0] === pasta) {
+      const p = await this.conferirEmendas(u);
+      if (p) {
+        this.parar(u, p.motivo, p.caso);
+        return "parou";
+      }
+    }
+    this.parar(u, `o entregar pediu implementar sem task pendente nem --criterio: ${linha}`, "c");
+    return "parou";
   }
 
   // Os `k` do registro de QA do head da worktree (`<git-common-dir>/esteira/qa/<card>/<head>.json`); sem registro
@@ -1668,12 +1965,14 @@ class Condutor {
     }
     if (!existentes.some((c) => typeof c.body === "string" && c.body.includes(marcador))) {
       const o = this.est.orcamento;
+      const ata = this.ataDoCard(existentes);
       const corpo = [
         marcador,
         `**[esteira] #${u.card} — etapa ${etapa}**`,
         "",
         ...linhas.map(saneado),
         "",
+        ...(ata ? [`Decisões desta frente: ${ata}`, ""] : []),
         `Custo até aqui: ${o?.reservado ?? 0} de ${o?.teto ?? "?"} sessões do orçamento da frente.`,
         "",
       ].join("\n");
@@ -1753,13 +2052,32 @@ class Condutor {
   async executarOnda(u, pasta, tasks, ids, k, volta = 0) {
     const alvos = ids.map((id) => tasks.find((x) => x.id === id));
     const juntadas = [];
+    const emendas = [];
     let motivoParada = null;
     let casoParada = null;
 
     if (alvos.length === 1) {
       const t = alvos[0];
+      // A base da onda de uma task (#174): a task roda na própria `u.branch`, e é contra este HEAD que se confere
+      // que a sessão que propôs emenda não commitou. Numa retomada (a sessão da task ficou aberta), vale a gravada.
+      const retomando = u.sessoes.some((x) => x.task === t.id && !x.fim);
+      if (!(retomando && u.ondaUnica?.task === t.id)) {
+        u.ondaUnica = { task: t.id, base: git(u.worktree, "rev-parse", "HEAD").stdout.trim() };
+        this.salvar();
+      }
       const res = await this.rodarTask(u, pasta, t, { cwd: u.worktree, branch: u.branch }, volta);
-      if (!fechouTask(res)) {
+      const em = this.emendaDaTask(u, t, res, u.worktree);
+      if (em?.invalido) {
+        motivoParada = em.invalido;
+        casoParada = "c";
+      } else if (em) {
+        // Retomada de uma onda paralela que caiu: a sessão adotada rodou na `-t<id>`, que sai como numa paralela.
+        // Vale onde a sessão rodou, e não a existência da `-t<id>`: uma task parada numa onda paralela deixa a
+        // branch, e reaberta sozinha roda na worktree da unidade, que tem de estar limpa. Sessão de antes do
+        // #174 (sem `cwd` gravado): a branch decide, como antes.
+        const daOnda = res.cwd ? res.cwd === `${u.worktree}-t${t.id}` : git(u.worktree, "rev-parse", "--verify", "-q", `refs/heads/${u.branch}-t${t.id}`).status === 0;
+        emendas.push({ ...em, paralela: daOnda });
+      } else if (!fechouTask(res)) {
         motivoParada = res.motivo;
         casoParada = res.caso ?? null;
       } else if (!this.taskFechada(u, t.arquivo)) {
@@ -1772,19 +2090,42 @@ class Condutor {
     } else {
       const pasta_t = (t) => ({ branch: `${u.branch}-t${t.id}`, cwd: `${u.worktree}-t${t.id}` });
       git(this.est.checkout, "worktree", "prune");
+      let reaproveitada = false;
       for (const t of alvos) {
         const { branch, cwd } = pasta_t(t);
-        const listada = gitOk(this.est.checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${cwd}`);
-        if (listada && existsSync(cwd)) continue;
         const existe = git(this.est.checkout, "rev-parse", "--verify", "-q", `refs/heads/${branch}`).status === 0;
-        if (existe) gitOk(this.est.checkout, "worktree", "add", "-q", cwd, branch);
-        else gitOk(this.est.checkout, "worktree", "add", "-q", "-b", branch, cwd, u.branch);
+        reaproveitada ||= existe;
+        const listada = gitOk(this.est.checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${cwd}`);
+        if (!(listada && existsSync(cwd))) {
+          if (existe) gitOk(this.est.checkout, "worktree", "add", "-q", cwd, branch);
+          else gitOk(this.est.checkout, "worktree", "add", "-q", "-b", branch, cwd, u.branch);
+        }
+        await this.proverAmbiente(u, cwd); // criada ou reusada (#175)
+      }
+      // A base da onda (#174): é dela que as branches `-t<id>` saíram, e é contra ela que a limpeza de uma task
+      // que propôs emenda confere que a sessão não commitou. Numa retomada (alguma branch da onda já existia),
+      // vale a gravada antes da queda.
+      if (!(reaproveitada && u.ondaBase)) {
+        u.ondaBase = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+        this.salvar();
       }
       const resultados = await Promise.all(alvos.map((t) => this.rodarTask(u, pasta, t, pasta_t(t), volta)));
       for (let i = 0; i < alvos.length; i++) {
         const t = alvos[i];
         const { branch, cwd } = pasta_t(t);
         const res = resultados[i];
+        const em = this.emendaDaTask(u, t, res, cwd);
+        if (em?.invalido) {
+          if (!motivoParada) {
+            casoParada = "c";
+            motivoParada = em.invalido;
+          }
+          continue;
+        }
+        if (em) {
+          emendas.push({ ...em, paralela: true });
+          continue;
+        }
         if (!fechouTask(res)) {
           if (!motivoParada) casoParada = res.caso ?? null;
           motivoParada ||= res.motivo;
@@ -1814,11 +2155,170 @@ class Condutor {
     }
 
     const erroPush = this.depoisDaOnda(u, juntadas);
+    // A proposta de emenda é gravada antes de qualquer parada (onda mista): a retomada a consome primeiro.
+    if (emendas.length) {
+      u.emendasPendentes = { emendas, juntadas: juntadas.map((t) => t.id) };
+      this.salvar();
+    }
     if (motivoParada || erroPush) {
       this.parar(u, motivoParada || erroPush, motivoParada ? casoParada : null);
       return true;
     }
+    if (emendas.length) return this.tratarEmendas(u, pasta);
     return false;
+  }
+
+  // ─ emenda pela equipe (#174) ─────────────────────────────────────────────
+  // A sessão de task do modo task que acha um desvio não emenda a spec (escreveria fora do `Toca:` e ao mesmo
+  // tempo que as irmãs): grava a proposta em `<git-common-dir>/esteira/emendas/<n>-t<id>-<AAAAMMDDTHHMMSS>.md`
+  // e fecha `PROXIMO … --emenda <arquivo>`. Isso não é parada. O caminho é conferido aqui; inválido é `caso=c`.
+  emendaDaTask(u, t, res, cwd) {
+    const m = res?.tipo === "PROXIMO" ? /--emenda\s+(\S+)/.exec(res.linha || "") : null;
+    if (!m) return null;
+    const invalido = { invalido: `emenda com caminho inválido: ${m[1]}` };
+    const arquivo = resolve(cwd, m[1]);
+    if (!new RegExp(`^${u.card}-t${t.id}-\\d{8}T\\d{6}\\.md$`).test(basename(arquivo))) return invalido;
+    try {
+      if (lstatSync(arquivo).isSymbolicLink()) return invalido;
+      const base = realpathSync(join(this.gitCommonDir(), "esteira", "emendas"));
+      const real = realpathSync(arquivo);
+      if (!real.startsWith(base + sep)) return invalido;
+      return { arquivo: real, task: t.id };
+    } catch {
+      return invalido;
+    }
+  }
+
+  // Depois da onda: limpa a worktree e a branch `-t<id>` de cada task que propôs emenda (a próxima onda a
+  // recria da `u.branch` emendada), confere que a limpeza aconteceu, aplica as guardas (emenda repetida, teto
+  // por unidade) e abre UMA sessão sequencial `implementar … --emenda … --juntadas …` na worktree da unidade.
+  // Depois dela, o commit da pasta de planning (planejamento no repo) e a conferência dos relatos. Devolve
+  // true quando a unidade parou.
+  async tratarEmendas(u, pasta) {
+    const pend = u.emendasPendentes;
+    const parar = (motivo, caso) => (this.parar(u, motivo, caso), true);
+    const aberta = u.sessoes.some((x) => x.estacao === "implement" && x.task == null && !x.fim);
+    const arquivos = pend.emendas.map((e) => e.arquivo);
+    if (!aberta) {
+      // Uma unidade parada com proposta pendente pode ser retomada depois da retenção de 30 dias, que apaga os
+      // textos de unidade inativa: a sessão `--emenda` não recebe um caminho que já não existe.
+      const sumiu = arquivos.find((a) => !existsSync(a));
+      if (sumiu) return parar(`proposta de emenda removida pela retenção: ${sumiu}`, "c");
+      for (const e of pend.emendas) {
+        if (!e.paralela) {
+          if (git(u.worktree, "status", "--porcelain").stdout.trim()) return parar("a worktree da unidade ficou suja depois do desvio", "c");
+          const base = u.ondaUnica?.task === e.task ? u.ondaUnica.base : null;
+          const head = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+          if (base && head !== base) return parar(`a task ${e.task} commitou antes do desvio: ${head.slice(0, 12)}`, "c");
+          continue;
+        }
+        const branch = `${u.branch}-t${e.task}`;
+        const cwd = `${u.worktree}-t${e.task}`;
+        if (existsSync(cwd) && git(cwd, "status", "--porcelain").stdout.trim()) return parar(`worktree da task ${e.task} ficou suja depois do desvio: ${cwd}`, "c");
+        const ponta = git(u.worktree, "rev-parse", "--verify", "-q", `refs/heads/${branch}`);
+        if (ponta.status === 0) {
+          const sha = ponta.stdout.trim();
+          // A branch saiu da base da onda; criada numa retomada, saiu de um commit que a unidade já tem.
+          const semCommit = sha === u.ondaBase || git(u.worktree, "merge-base", "--is-ancestor", sha, "HEAD").status === 0;
+          if (!semCommit) return parar(`a task ${e.task} commitou antes do desvio: ${sha.slice(0, 12)}`, "c");
+        }
+        this.limparWorktreeDeTask(u, cwd, branch);
+        git(this.est.checkout, "worktree", "prune");
+        if (git(u.worktree, "rev-parse", "--verify", "-q", `refs/heads/${branch}`).status === 0) return parar(`a task ${e.task} deixou ${branch} depois do desvio`, "c");
+        if (gitOk(this.est.checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${cwd}`)) return parar(`a task ${e.task} deixou ${cwd} depois do desvio`, "c");
+      }
+      u.emendasTratadas ||= [];
+      const repetida = arquivos.find((a) => u.emendasTratadas.includes(a));
+      if (repetida) return parar(`emenda repetida: ${repetida}`, "c");
+      u.sessoesDeEmenda = (u.sessoesDeEmenda || 0) + 1;
+      this.salvar();
+      if (u.sessoesDeEmenda > TETO_EMENDAS) return parar(`teto de emendas da unidade (${TETO_EMENDAS})`, "d");
+    }
+    // A sessão `--emenda` que ficou no ar numa queda é adotada, não reaberta (nem contada de novo).
+    // Vigiada como toda sessão (#177): a adotada que travou relança pela sessão nova abaixo; a segunda trava para.
+    let res = null;
+    if (aberta) {
+      const t = this.tratarTrava(u, await this.adotar(u, (x) => x.estacao === "implement" && x.task == null), { volta: u.voltas ?? 0 });
+      res = t.relancar ? null : t.res;
+    }
+    if (!res) {
+      const juntadas = pend.juntadas || [];
+      const arg = `${pasta} --card ${u.card} --branch ${u.branch} --emenda ${arquivos.join(",")}${juntadas.length ? ` --juntadas ${juntadas.join(",")}` : ""}`;
+      res = await this.sessaoVigiada(u, { estacao: "implement", arg, cwd: u.worktree, branchTxt: u.branch, volta: u.voltas ?? 0 });
+    }
+    (u.emendasTratadas ||= []).push(...arquivos.filter((a) => !u.emendasTratadas.includes(a)));
+    u.emendasPendentes = null;
+    this.salvar();
+    if (this.tratar(u, res)) return true;
+    if (this.spec.planejamento === "repo") this.commitarPasta(u, join("planning", this.spec.pasta), `docs(${u.card}): emenda da spec e tasks`);
+    const p = await this.conferirEmendas(u);
+    if (p) return parar(p.motivo, p.caso);
+    return false;
+  }
+
+  // `relator.mjs --conferir-emendas`: toda `### Emenda <id>` da spec tem relato aprovado sustentado por uma
+  // rodada deste clone, e os critérios batem com a âncora do card. `1` → `caso=c`, `5` → `caso=b`. Sem âncora
+  // possível (`2` com `sem_ancora: true`), a conferência só para quando a spec traz uma emenda; outra falha, `caso=c`.
+  async conferirEmendas(u) {
+    const spec = this.caminhoSpec(u);
+    const relator = join(dirname(ESTE_ARQUIVO), "relator.mjs");
+    const r = await rodarFilho(process.execPath, [relator, "--conferir-emendas", "--card", `${this.card.repoCompleto}#${u.card}`, "--spec", spec, "--cwd", u.worktree], 120_000);
+    let saida = null;
+    try {
+      saida = JSON.parse(r.stdout);
+    } catch {}
+    if (r.status === 0) return null;
+    if (r.status === 1 && saida) return { motivo: `emenda sem relato aprovado: ${[...(saida.sem_relato || []), ...(saida.paradas || [])].join(", ")}`, caso: "c" };
+    if (r.status === 5) return { motivo: "os critérios de aceite mudaram sem o humano", caso: "b" };
+    const erro = (r.error?.message || r.stderr || "").trim().split("\n")[0];
+    const texto = existsSync(spec) ? readFileSync(spec, "utf8") : "";
+    // Só "sem âncora possível" (o relator o diz na saída) deixa seguir, e só sem emenda na spec. Qualquer outra
+    // falha (gh, âncora ilegível, spec ilegível) para: a guarda dos critérios não pode passar por falha.
+    if (r.status === 2 && saida?.sem_ancora === true && !/^### Emenda /m.test(texto)) {
+      log(`#${u.card} conferência das emendas: o card não tem âncora nem gm:spec e a spec não traz emenda, sigo`);
+      return null;
+    }
+    return { motivo: `não consegui conferir as emendas da spec (relator.mjs saiu ${r.status}): ${erro}`, caso: "c" };
+  }
+
+  // O link do `gm:ata` do card (o comentário de autor permitido), para o `gm:resumo` apontar as decisões.
+  ataDoCard(comentarios) {
+    const autores = this.autoresAta || autoresPermitidos(null, this.card.owner);
+    const ata = comentarios.find((c) => typeof c.body === "string" && c.body.startsWith("<!-- gm:ata -->") &&
+      comentarioPermitido({ ...c, authorAssociation: c.authorAssociation ?? c.author_association }, autores));
+    return ata?.html_url || null;
+  }
+
+  // Retenção (#174): o texto do humano (`esteira/pedidos/`) e as propostas de emenda (`esteira/emendas/`) não
+  // ficam no disco para sempre. Unidade concluída: saem os dela. Ao iniciar: saem os de mais de 30 dias cujo
+  // `<n>` não é de unidade ativa desta frente. Só arquivos; a pasta fica.
+  pastasDeTexto() {
+    try {
+      const comum = this.gitCommonDir();
+      return ["pedidos", "emendas"].map((p) => join(comum, "esteira", p)).filter((d) => existsSync(d));
+    } catch {
+      return [];
+    }
+  }
+  limparTextosDaUnidade(n) {
+    for (const d of this.pastasDeTexto()) {
+      for (const f of readdirSync(d)) if (f.startsWith(`${n}-`)) rmSync(join(d, f), { force: true });
+    }
+  }
+  limparTextosVelhos() {
+    const ativas = new Set(this.est.unidades.filter((u) => !FINAIS.has(u.resultado)).map((u) => String(u.card)));
+    for (const d of this.pastasDeTexto()) {
+      for (const f of readdirSync(d)) {
+        const n = /^(\d+)-/.exec(f)?.[1];
+        if (!n || ativas.has(n)) continue;
+        try {
+          const st = lstatSync(join(d, f));
+          if (st.isDirectory() || agora() - st.mtimeMs <= RETENCAO_TEXTOS_MS) continue;
+          rmSync(join(d, f), { force: true });
+          log(`retenção: ${join(d, f)} saiu (mais de 30 dias, unidade #${n} inativa)`);
+        } catch {}
+      }
+    }
   }
 
   // Depois da onda: push da branch da unidade e o checkbox de cada task juntada, uma por vez, relendo o
@@ -1853,10 +2353,15 @@ class Condutor {
 
   commitarTasks(u, dirTasks) {
     if (this.spec.planejamento !== "repo" || !existsSync(dirTasks)) return;
-    const rel = relative(u.worktree, dirTasks);
+    this.commitarPasta(u, relative(u.worktree, dirTasks), `docs(planning): tasks do #${u.card}`);
+  }
+  // Commita o que mudou numa pasta da worktree da unidade (relativa a ela), com o trailer do card.
+  commitarPasta(u, rel, mensagem) {
+    if (!existsSync(join(u.worktree, rel))) return;
+    if (git(u.worktree, "status", "--porcelain", "--", rel).stdout.trim() === "") return;
     gitOk(u.worktree, "add", "--", rel);
     if (git(u.worktree, "diff", "--cached", "--quiet", "--", rel).status === 0) return;
-    gitOk(u.worktree, "commit", "-q", "-m", `docs(planning): tasks do #${u.card}`, "-m", `Card: #${u.card}`);
+    gitOk(u.worktree, "commit", "-q", "-m", mensagem, "-m", `Card: #${u.card}`);
   }
 
   // ─ estação 3: spec ─────────────────────────────────────────────────────────
@@ -1890,19 +2395,22 @@ class Condutor {
       this.parar(raiz, res.motivo, res.caso ?? null);
       return false;
     }
-    // Planning fora do repo (o passo especificar escreveu em <workspace>/planning/): a worktree não tem planning/,
-    // e quem acha a spec depois é o localizarSpec.
-    const pasta = (existsSync(join(wt, "planning")) ? readdirSync(join(wt, "planning")) : []).sort().find((n) => n.startsWith(`${this.card.n}-`) && existsSync(join(wt, "planning", n, "spec.md")));
+    // Planning fora do repo (o passo especificar escreveu em <workspace>/planning/ ou na raiz declarada fora do
+    // checkout): a worktree não tem a pasta, e quem acha a spec depois é o localizarSpec. Dentro do repo, a pasta
+    // é `planning/` ou o prefixo da linha `Specs`.
+    const rel = this.prefixoSpecs();
+    const raizWt = this.lugar.rel === null ? null : join(wt, rel);
+    const pasta = (raizWt && existsSync(raizWt) ? readdirSync(raizWt) : []).sort().find((n) => n.startsWith(`${this.card.n}-`) && existsSync(join(raizWt, n, "spec.md")));
     if (pasta) {
       mkdirSync(join(this.dir, "spec"), { recursive: true });
       const destino = join(this.dir, "spec", pasta);
-      const origem = join(wt, "planning", pasta);
+      const origem = join(raizWt, pasta);
       rmSync(destino, { recursive: true, force: true });
       // Copiar, e não mover: num repo que guarda a spec, o passo especificar pode ter commitado a pasta numa
       // branch do card. Mover apagaria arquivo rastreado, a worktree ficaria suja, o `remove` recusaria
       // e a branch ficaria presa nela (#74, validação do #79). Só a pasta que o git não rastreia sai daqui.
       cpSync(origem, destino, { recursive: true });
-      if (git(wt, "ls-files", "--", join("planning", pasta)).stdout.trim() === "") rmSync(origem, { recursive: true, force: true });
+      if (git(wt, "ls-files", "--", comPrefixo(rel, pasta)).stdout.trim() === "") rmSync(origem, { recursive: true, force: true });
       this.est.spec = join(destino, "spec.md");
       this.salvar();
     }
@@ -1917,17 +2425,32 @@ class Condutor {
     return true;
   }
 
-  fim() {
+  async fim() {
     const est = this.est;
-    const todas = est.unidades.every((u) => FINAIS.has(u.resultado));
-    this.soltarTravas();
-    if (todas) {
-      est.terminal = true;
-      est.fim = agora();
+    // Unidade ainda sem decisão na saída (uma parada da raiz antes de conduzir as herdadas de outra partida): vira
+    // parada `c` aqui, e não saída sem `terminal` — essa o vigia leria como `condutor: morto`, e a skill relançaria o
+    // condutor em laço (achado revisor-1). Um aviso só, e nenhum se esta partida já avisou a parada que a causou.
+    const soltas = est.unidades.filter((u) => !FINAIS.has(u.resultado));
+    for (const u of soltas) this.parar(u, "o condutor saiu sem decidir a unidade", null, { avisar: false });
+    if (soltas.length && (est.avisos || []).length === (this.avisosNoInicio ?? 0)) {
+      this.avisar(soltas[0]);
+      this.salvar();
     }
+    // Antes de sair, a entrega de cada aviso é conferida (P3: sem isso, a parada da última unidade nunca teria
+    // a entrega registrada). O `salvar` a cada volta renova o batimento: o condutor segura a trava e não pode
+    // parecer morto ao vigia nem a outro `iniciar`. A conferência fecha por prazo.
+    for (;;) {
+      this.conferirEntregas(agora());
+      this.salvar();
+      if (!(est.avisos || []).some((a) => a.id && a.sessao == null)) break;
+      await dormir(AVISO_PASSO_FIM_MS);
+    }
+    this.soltarTravas();
+    est.terminal = true;
+    est.fim = agora();
     this.salvar();
     const resumo = est.unidades.map((u) => `#${u.card} ${u.resultado || u.estacao}${u.motivo ? ` (${u.motivo})` : ""}`).join("; ");
-    log(`fim${todas ? "" : " (há unidades sem decisão)"}: ${resumo}`);
+    log(`fim: ${resumo}`);
   }
 }
 
@@ -2132,7 +2655,15 @@ export function notaDeSujo(linhas) {
   ].join("\n");
 }
 
-// Acha planning/<n>-*/spec.md dentro de uma pasta planning.
+// `<rel>/<p>` em posix, sem a barra solta quando a raiz declarada é o próprio checkout (`rel` vazio).
+function comPrefixo(rel, p) {
+  return rel ? `${rel}/${p}` : p;
+}
+function escaparRe(t) {
+  return t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Acha <n>-*/spec.md dentro de uma pasta de specs (`planning/` ou a raiz da linha `Specs`).
 function achar(planning, n) {
   if (!existsSync(planning)) return null;
   for (const nome of readdirSync(planning).sort()) {
@@ -2147,6 +2678,7 @@ export async function principal(argv) {
   const o = lerOpcoes(resto);
   if (cmd === "iniciar") return iniciar(o);
   if (cmd === "estado") return estadoCmd(o);
+  if (cmd === "avisos") return avisosCmd(o);
   if (cmd === "conduzir") {
     if (!o.dir || o.dir === true) return erroArg("falta --dir");
     let c;
@@ -2158,7 +2690,7 @@ export async function principal(argv) {
     await c.conduzir();
     return 0;
   }
-  return erroArg("uso: condutor.mjs iniciar|conduzir|estado …");
+  return erroArg("uso: condutor.mjs iniciar|conduzir|estado|avisos …");
 }
 
 // Só roda como comando; importado (pelos testes) não. realpath dos dois lados.

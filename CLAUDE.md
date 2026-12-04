@@ -98,7 +98,10 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
    `plugins/gm/skills/_esteira/lib/despacho.mjs`, `scripts/claude-falso.mjs` ou `scripts/gh-falso.mjs` →
    `node scripts/condutor-teste.mjs` e `node scripts/despacho-teste.mjs`; mudou `plugins/gm/skills/_esteira/lib/` →
    `node scripts/esteira-lib-teste.mjs`, `node scripts/gm-ship-merge-teste.mjs`,
-   `node scripts/frente-estado-teste.mjs` e `node scripts/vagas-teste.mjs`; mudou o painel
+   `node scripts/frente-estado-teste.mjs`, `node scripts/vagas-teste.mjs`, `node scripts/aviso-teste.mjs`,
+   `node scripts/ambiente-teste.mjs`, `node scripts/lugar-specs-teste.mjs` e `node scripts/ata-teste.mjs`
+   (a ata, `lib/ata.mjs`, cai aqui); mudou o Relator (`plugins/gm/skills/_esteira/relator.mjs`,
+   `plugins/gm/skills/_esteira/relator.md`) → `node scripts/relator-teste.mjs`; mudou o painel
    (`plugins/gm/skills/_esteira/painel.mjs`, `plugins/gm/skills/_papeis/`) → `node scripts/painel-teste.mjs`; mudou o portão (`plugins/gm/hooks/portao-pr.js`,
    `plugins/gm/skills/_esteira/portao-pr.mjs`) → `node scripts/portao-hook-teste.mjs`, `node scripts/portao-pareceres-teste.mjs`,
    `node scripts/portao-pr-teste.mjs`, `node scripts/portao-qa-teste.mjs` e
@@ -146,8 +149,14 @@ As skills `gm-*` leem daqui o que é deste repo:
 - **Typecheck do CI**: não há CI — nenhum workflow de teste ou typecheck roda na PR; a parte local é
   o portão inteiro.
 - **Ambiente**: nenhum serviço; mínimo de disco padrão (2 GB). Numa worktree nova,
-  `packages/brain-mcp/node_modules` faltando → parar com o motivo; prover fora do passo `entregar` (junction ao
-  checkout principal ou `npm ci`).
+  `packages/brain-mcp/node_modules` faltando → o condutor provê antes do passo; fora do condutor, a sessão roda
+  `node plugins/gm/skills/_esteira/lib/ambiente.mjs --worktree . --checkout <checkout principal>` (ligação ao
+  `node_modules` do checkout quando o `package-lock.json` é idêntico, senão `npm ci` com o lockfile da `dev`), registra e
+  segue. Worktree com `node_modules` ligado nunca roda `npm install`/`npm ci` nela mesma: escreveria na árvore da
+  instalação viva. Lockfile mudado pela branch → parar com `caso=c`.
+- **Specs**: `<WS>/claude/brain-for-work-privado/planning` — fora do repo (público, e a spec cita máquinas e cards
+  reais). `<WS>` é o `prefixo` do único workspace de `brain-workspaces.json` que não contém o repo; quem resolve é
+  `plugins/gm/skills/_esteira/lib/lugar-specs.mjs`, o mesmo para o condutor e o passo `especificar`.
 - **Segundo humano**: não.
 - **Validação local**: `./install.sh --skip-build` — o `qa.mjs` já roda numa casa temporária, com `claude`,
   `codex` e `gh` bloqueados; a instalação viva nunca é tocada. O `install.sh` grava
@@ -181,8 +190,8 @@ principal — a regra e o porquê estão em `docs/esteira-gm.md`, `## Uma worktr
   Editou uma? Copie para as outras no mesmo commit: o `config-efetiva-teste` fica vermelho se divergirem, e
   o `sync pull` só traz de volta a de `plugins/brain/hooks/`
 - `docs/`, `templates/`, `install.*`, `sync.*` — o que faz o setup instalável por outra pessoa
-- Specs: **fora do repo**, em `<WS>/claude/brain-for-work-privado/planning/<n>-<slug>/spec.md` e
-  `tasks/` (o repo é público e a spec cita máquinas e cards reais). O `planning/README.md` daqui só diz
+- Specs: **fora do repo**, no lugar da linha `Specs` de `## Convenções da esteira` (`<n>-<slug>/spec.md` e
+  `tasks/`; o repo é público e a spec cita máquinas e cards reais). O `planning/README.md` daqui só diz
   isso; o exemplo público do formato é `examples/loja-exemplo/planning/`. O que sai do repo vai para essa
   pasta privada, e o `purgar.txt` dela lista o que a F6 tira do histórico
 - Diário: cofre do workspace `pessoal`, em `../claude/diario/` — o hook acha o cofre pelo `doCwd`,

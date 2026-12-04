@@ -16,8 +16,7 @@ import { CATEGORIAS } from "./classificar-parada.mjs";
 const PALAVRAS_CHAVE = [
   { palavra: "segundo revisor", id: "segundo-revisor", probabilidade: 0.93 },
   { palavra: "ambígu", id: "alvo-ambiguo", probabilidade: 0.91 },
-  { palavra: "produto", id: "escolha-de-produto", probabilidade: 0.9 },
-  { palavra: "desvio", id: "desvio-de-spec", probabilidade: 0.9 },
+  { palavra: "contradiz", id: "contradiz-pedido", probabilidade: 0.9 },
   { palavra: "vermelho", id: "teste-vermelho", probabilidade: 0.95 },
   { palavra: "spec sensível", id: "gate-aberto", probabilidade: 0.9 }, // antes de "merge": a PARADA do merge na dev
   { palavra: "merge", id: "producao", probabilidade: 0.97 },
