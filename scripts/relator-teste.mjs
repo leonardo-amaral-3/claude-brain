@@ -531,7 +531,7 @@ console.log("Âncora: --resposta-humana");
   afirmar(sr.status === 0 && sr.saida?.toca_pedido === false && sr.saida.criterios_sha256 === depois.criterios_sha256, `re-especificação depois da resposta: rodada de Spec com os critérios novos → 0 (${sr.status} ${sr.stderr.trim().slice(0, 200)})`);
 }
 
-console.log("Âncora: fase de épico usa a do pai");
+console.log("Âncora: fase de épico usa a do pai; sem âncora possível na conferência");
 {
   const doDono = (id, body) => ({ id, body, user: { login: OWNER }, author: { login: OWNER }, authorAssociation: "OWNER", updated_at: "2026-12-01T00:00:00Z" });
   const issues = {
@@ -550,6 +550,15 @@ console.log("Âncora: fase de épico usa a do pai");
   const r = m.rodada("spec-feature", { produto: [["baixa", "b"]] });
   const s = m.relatar(r, { tema: "Emenda 2026-12-03-1 · troca" });
   afirmar(s.status === 3 && s.saida?.ancora === "gm:spec-na-adocao", `fase: emenda tem âncora (a do pai) e a guarda vale (${s.status} ${s.stderr.trim().slice(0, 200)})`);
+  // Sem gm:spec-ref, o pai não conta: sem âncora possível → 2, com a saída que o diz.
+  const m2 = mundo({ issues, comentarios: { 8: comentarios[8] } });
+  const c2 = m2.rodar(["--conferir-emendas", "--card", CARD, "--spec", m2.arqSpec]);
+  afirmar(c2.status === 2 && c2.saida?.sem_ancora === true && /sem âncora possível/.test(c2.stderr), `card sem gm:spec nem gm:spec-ref → 2 com sem_ancora (${c2.status} ${c2.stdout.trim()})`);
+  // Âncora ilegível → 2 sem sem_ancora: quem chama não confunde com "sem âncora".
+  mkdirSync(m2.relatos, { recursive: true });
+  writeFileSync(m2.ancora(), "x");
+  const c3 = m2.rodar(["--conferir-emendas", "--card", CARD, "--spec", m2.arqSpec]);
+  afirmar(c3.status === 2 && c3.saida?.sem_ancora !== true && /âncora ilegível/.test(c3.stderr), "âncora ilegível → 2 sem sem_ancora");
 }
 
 console.log("uso");

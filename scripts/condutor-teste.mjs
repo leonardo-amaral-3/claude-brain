@@ -1645,7 +1645,7 @@ console.log("#174: --juntadas leva as irmãs da onda; o condutor commita o plann
   const t2 = inicios(mu, "implement", "2");
   afirmar(t2.length === 2 && t2[1].cwd === mu.wtUnidade && t2[1].emendada === true, "a task da onda seguinte (sozinha, na worktree da unidade) lê a spec emendada");
   const flog = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
-  afirmar(/conferência das emendas não rodou .*a spec não traz emenda/.test(flog), "sem âncora nem emenda na spec, a conferência não para (o log diz)");
+  afirmar(/conferência das emendas: o card não tem âncora nem gm:spec e a spec não traz emenda, sigo/.test(flog), "sem âncora nem emenda na spec, a conferência não para (o log diz)");
 }
 
 console.log("#174: guardas da limpeza da -t<id> e do caminho");
@@ -1749,6 +1749,15 @@ console.log("#174: conferência das emendas (relator.mjs --conferir-emendas)");
   mu.iniciar();
   const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
   afirmar(u.resultado === "parada" && u.caso === "b" && u.motivo === "os critérios de aceite mudaram sem o humano", `critérios mudados sem emenda → caso b (${u.caso}: ${u.motivo})`);
+}
+{
+  // Falha da conferência que não é "sem âncora possível" (aqui, âncora ilegível) para mesmo sem emenda na spec.
+  const mu = mundoEmenda({ ancora: true });
+  mkdirSync(join(mu.comum, "esteira", "relatos"), { recursive: true });
+  writeFileSync(join(mu.comum, "esteira", "relatos", "own__repo__5.ancora.json"), "não é json\n");
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /^não consegui conferir as emendas da spec \(relator\.mjs saiu 2\): âncora ilegível/.test(u.motivo || "") && inicios(mu, "qa").length === 0, `conferência que falha sem emenda na spec → caso c, antes do QA (${u.caso}: ${u.motivo})`);
 }
 
 console.log("#174: gm:resumo aponta a ata; retenção de pedidos e emendas");

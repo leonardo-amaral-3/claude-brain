@@ -994,7 +994,12 @@ export function conferirEmendas(o, { gh = ghPadrao, env = process.env } = {}) {
   const autores = autoresPermitidos(autoresDaConfig(config), card.owner);
   const agora = env.BRAIN_PAINEL_AGORA ? new Date(env.BRAIN_PAINEL_AGORA) : new Date();
   const ancora = obterAncora({ card, relatos, gh, autores, agora });
-  if (!ancora) throw new ErroDeUso("sem âncora possível: o card não tem âncora nem gm:spec de autor permitido");
+  if (!ancora) {
+    // Sem âncora possível (card sem âncora nem `gm:spec`, nem pai de fase com eles): `2`, mas com a saída que o
+    // diz, para quem chama separar isso de uma falha (gh, âncora ilegível), que nunca deixa passar.
+    const saida = { ok: false, sem_ancora: true, sem_relato, paradas, recusadas, criterios_mudaram: null };
+    return { saida, codigo: 2, avisos: ["sem âncora possível: o card não tem âncora nem gm:spec de autor permitido"] };
+  }
   const criterios_mudaram = hashCriterios(spec) !== ancora.criterios_sha256;
   const saida = { ok: !criterios_mudaram && !sem_relato.length && !paradas.length, sem_relato, paradas, recusadas, criterios_mudaram };
   const avisos = [];

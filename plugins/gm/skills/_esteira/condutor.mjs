@@ -1631,7 +1631,7 @@ class Condutor {
 
   // `relator.mjs --conferir-emendas`: toda `### Emenda <id>` da spec tem relato aprovado sustentado por uma
   // rodada deste clone, e os critérios batem com a âncora do card. `1` → `caso=c`, `5` → `caso=b`. Sem âncora
-  // possível (`2`: card sem âncora nem `gm:spec`), a conferência só para quando a spec traz uma emenda.
+  // possível (`2` com `sem_ancora: true`), a conferência só para quando a spec traz uma emenda; outra falha, `caso=c`.
   conferirEmendas(u) {
     const spec = this.caminhoSpec(u);
     const relator = join(dirname(ESTE_ARQUIVO), "relator.mjs");
@@ -1647,9 +1647,13 @@ class Condutor {
     if (r.status === 5) return { motivo: "os critérios de aceite mudaram sem o humano", caso: "b" };
     const erro = (r.error?.message || r.stderr || "").trim().split("\n")[0];
     const texto = existsSync(spec) ? readFileSync(spec, "utf8") : "";
-    if (/^### Emenda /m.test(texto)) return { motivo: `não consegui conferir as emendas da spec (relator.mjs saiu ${r.status}): ${erro}`, caso: "c" };
-    log(`#${u.card} conferência das emendas não rodou (relator.mjs saiu ${r.status}: ${erro}); a spec não traz emenda, sigo`);
-    return null;
+    // Só "sem âncora possível" (o relator o diz na saída) deixa seguir, e só sem emenda na spec. Qualquer outra
+    // falha (gh, âncora ilegível, spec ilegível) para: a guarda dos critérios não pode passar por falha.
+    if (r.status === 2 && saida?.sem_ancora === true && !/^### Emenda /m.test(texto)) {
+      log(`#${u.card} conferência das emendas: o card não tem âncora nem gm:spec e a spec não traz emenda, sigo`);
+      return null;
+    }
+    return { motivo: `não consegui conferir as emendas da spec (relator.mjs saiu ${r.status}): ${erro}`, caso: "c" };
   }
 
   // O link do `gm:ata` do card (o comentário de autor permitido), para o `gm:resumo` apontar as decisões.
