@@ -119,6 +119,15 @@ afirmar(Object.isFrozen(LOCKFILES) && Object.isFrozen(ENV_INSTALADOR), "LOCKFILE
   afirmar(!lstatSync(join(wt, "node_modules")).isSymbolicLink(), "instalado é pasta local, não ligação");
 }
 
+// 4b. Disco abaixo do mínimo (`GM_FRENTE_DISCO_MIN_MB`) → falhou sem chamar instalar.
+{
+  const { co, wt } = novoCaso();
+  writeFileSync(join(co, "package-lock.json"), LOCK_NOVO);
+  const env = { PATH: process.env.PATH, HOME: "/h", GM_FRENTE_DISCO_MIN_MB: String(2 ** 40) };
+  const r = await proverDependencias({ wt, checkout: co, base: "dev", env, instalar: nuncaInstala });
+  afirmar(r[0].acao === "falhou" && /disco abaixo do mínimo/.test(r[0].motivoCurto) && /MB livres/.test(r[0].detalhe), `disco abaixo do mínimo → falhou sem instalar (${JSON.stringify(r)})`);
+}
+
 // 5. Lockfile diferente da base → falhou sem chamar instalar.
 {
   const { co, wt } = novoCaso();

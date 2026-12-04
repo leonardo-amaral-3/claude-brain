@@ -16,7 +16,8 @@
 // CUSTO: o condutor chama isto para a worktree da unidade e para cada worktree de task, sempre com o checkout
 // principal como fonte. Com o lockfile do checkout diferente do da branch (checkout noutra branch, ou atrás da
 // base), nada liga: cada worktree roda a sua instalação, em série, e o disco gasto é N × a árvore (N = unidade +
-// tasks da onda). Não há teto de disco aqui; o mínimo de disco do item Ambiente do CLAUDE.md é o freio.
+// tasks da onda). O freio é o mínimo de disco (2 GB, ou `GM_FRENTE_DISCO_MIN_MB`): abaixo dele, antes de cada
+// instalação, `falhou` com "disco abaixo do mínimo" em vez de encher o disco no meio do `npm ci`.
 //
 // ATENÇÃO: numa worktree com `node_modules` LIGADO nunca se roda instalador (`npm install`, `npm ci`, `yarn`,
 // `pnpm`): ele escreveria na árvore do checkout principal, que pode ser a da instalação viva. A ligação só confere
@@ -28,7 +29,7 @@
 //      imprime o resultado em JSON numa linha; sai 0 sem `falhou`, 1 com algum `falhou`, 2 em erro de argumento.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, statfsSync, statSync, symlinkSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,6 +48,7 @@ export const ENV_INSTALADOR = Object.freeze({
 export const CONFIG_INSTALADOR = Object.freeze(["package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml"]);
 
 const INSTALAR_MS = 900_000;
+const DISCO_MIN_MB = 2048; // o mínimo padrão do item Ambiente do CLAUDE.md
 const MAX_STDERR = 64 * 1024; // guarda só o fim do stderr: o detalhe leva as 5 últimas linhas
 
 /** O ambiente que passa para o instalador: só os nomes e prefixos de `ENV_INSTALADOR`. */
@@ -206,6 +208,19 @@ async function proverPasta({ wt, checkout, base, env, instalar }, { pasta, lockf
   if (soltos.status !== 0) return item("falhou", `git ls-files --others: ${(soltos.stderr || "").trim()}`, "configuração do instalador ilegível: pede olho humano");
   const listaSoltos = soltos.stdout.split("\0").filter(Boolean);
   if (listaSoltos.length) return item("falhou", listaSoltos.join("\n"), "configuração do instalador fora do git na worktree: pede olho humano");
+
+  // Cada worktree instala a sua árvore (ver CUSTO no cabeçalho): sem espaço, para antes de começar.
+  const minMb = Number(env.GM_FRENTE_DISCO_MIN_MB) || DISCO_MIN_MB;
+  let livreMb = null;
+  try {
+    const f = statfsSync(join(wt, pasta));
+    livreMb = Math.floor((Number(f.bavail) * Number(f.bsize)) / 2 ** 20);
+  } catch {
+    // sem statfs (plataforma ou permissão) a guarda não mede; a instalação segue e o mínimo da sessão vale
+  }
+  if (livreMb !== null && livreMb < minMb) {
+    return item("falhou", `${livreMb} MB livres em ${join(wt, pasta)}; mínimo ${minMb} MB`, "disco abaixo do mínimo para instalar as dependências");
+  }
 
   const [cmd, args] = LOCKFILES[lockfile];
   const r = await instalar(cmd, args, {
