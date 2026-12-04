@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { montarCasa } from "./instalacao-falsa.mjs";
-import { argsClaude, julgarLinha, julgarSaida, montarPrompt } from "../plugins/gm/skills/_esteira/lib/despacho.mjs";
+import { argsClaude, julgarLinha, julgarSaida, montarPrompt, temResultado } from "../plugins/gm/skills/_esteira/lib/despacho.mjs";
 import { PROIBIDOS } from "../plugins/gm/skills/_esteira/lib/proibidos.mjs";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -51,7 +51,10 @@ t("--disallowedTools leva a lista de proibidos.mjs", () => {
   const i = a.indexOf("--disallowedTools");
   assert.ok(i > 0);
   assert.deepEqual(a.slice(i + 1, i + 1 + PROIBIDOS.length), PROIBIDOS.map((p) => `Bash(${p})`));
-  assert.ok(a.includes("--output-format") && a.includes("json"));
+  // stream-json escreve enquanto a sessão trabalha (o vigia mede); o `claude -p` o recusa sem --verbose.
+  assert.equal(a[a.indexOf("--output-format") + 1], "stream-json");
+  assert.ok(a.includes("--verbose") && a.includes("--include-partial-messages"));
+  assert.ok(!a.includes("json"));
   assert.equal(a[a.indexOf("--add-dir") + 1], "/d");
 });
 
@@ -80,6 +83,27 @@ t("saída JSON: última linha, JSON ilegível, is_error, ausente", () => {
   assert.match(julgarSaida("{não").motivo, /JSON ilegível/);
   assert.match(julgarSaida(j("FIM: ok", { is_error: true, subtype: "error_max_turns" })).motivo, /is_error verdadeiro: error_max_turns/);
   assert.match(julgarSaida(null).motivo, /ausente/);
+});
+t("saída stream-json: vale o último evento result; sem result é erro; temResultado", () => {
+  const ev = (o) => JSON.stringify(o);
+  const res = (result, extra = {}) => ev({ type: "result", is_error: false, result, ...extra });
+  const init = ev({ type: "system", subtype: "init" });
+  const parcial = ev({ type: "stream_event", event: { delta: { text: "FIM: falso" } } });
+  const s1 = [init, parcial, res("x\nFIM: ok")].join("\n") + "\n";
+  assert.equal(julgarSaida(s1).tipo, "FIM");
+  // dois result: vale o último
+  const s2 = [init, res("FIM: primeiro"), res("x\nPARADA caso=b: segundo")].join("\n");
+  assert.equal(julgarSaida(s2).caso, "b");
+  // sessão morta no meio: linha cortada, sem result
+  const s3 = [init, parcial, '{"type":"assist'].join("\n");
+  assert.match(julgarSaida(s3).motivo, /sem evento result no stream/);
+  assert.match(julgarSaida([init, res("FIM: ok", { is_error: true, subtype: "error_during_execution" })].join("\n")).motivo, /is_error verdadeiro: error_during_execution/);
+  assert.equal(temResultado(s1), true);
+  assert.equal(temResultado(s3), false);
+  assert.equal(temResultado(init + "\n"), false);
+  assert.equal(temResultado(res("FIM: ok")), true); // forma json
+  assert.equal(temResultado(""), false);
+  assert.equal(temResultado(null), false);
 });
 
 // ---- falso no formato novo

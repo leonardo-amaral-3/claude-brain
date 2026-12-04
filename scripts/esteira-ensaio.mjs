@@ -27,6 +27,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { linhaResultado } from "../plugins/gm/skills/_esteira/lib/despacho.mjs";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
@@ -66,6 +67,15 @@ function afirmar(ok, msg, prova) {
 }
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const lerJson = (arq) => JSON.parse(readFileSync(arq, "utf8"));
+// O texto do resultado de uma saida-<id>.json, nas duas formas (json ou stream-json: o último evento result).
+const resultadoDe = (arq) => {
+  try {
+    const l = linhaResultado(readFileSync(arq, "utf8"));
+    return l ? String(JSON.parse(l).result ?? "") : "";
+  } catch {
+    return "";
+  }
+};
 const escreverJson = (arq, obj) => {
   mkdirSync(dirname(arq), { recursive: true });
   writeFileSync(arq, JSON.stringify(obj, null, 2));
@@ -218,8 +228,7 @@ function registroDe(mu, estados) {
     const dir = mu.estadoDir(n);
     if (!existsSync(dir)) continue;
     for (const f of readdirSync(dir).filter((x) => /^saida-.*\.json$/.test(x))) {
-      const j = lerSeHouver(join(dir, f), {});
-      const texto = String(j.result ?? "");
+      const texto = resultadoDe(join(dir, f));
       sessoes.push({ id: f.replace(/^saida-|\.json$/g, ""), card: Number(n), texto, ultima: texto.trim().split("\n").pop() });
     }
   }
@@ -324,7 +333,7 @@ console.log("cenário 2: paradas induzidas (R9) e o cenário que não deve parar
 
   const ul = unidade(el, 9);
   afirmar(ul?.resultado === "concluida" && ul.caso == null && el.terminal === true, `não deve parar: a frente limpa chegou ao fim sem parar (${ul?.resultado}${ul?.motivo ? `: ${ul.motivo}` : ""})`, JSON.stringify(ul));
-  const saidasLimpo = readdirSync(limpo.estadoDir(9)).filter((f) => /^saida-/.test(f)).map((f) => String(lerJson(join(limpo.estadoDir(9), f)).result).trim().split("\n").pop());
+  const saidasLimpo = readdirSync(limpo.estadoDir(9)).filter((f) => /^saida-/.test(f)).map((f) => resultadoDe(join(limpo.estadoDir(9), f)).trim().split("\n").pop());
   afirmar(saidasLimpo.length > 0 && saidasLimpo.every((l) => !/^PARADA/.test(l)) && /^FIM: /.test(saidasLimpo.at(-1) ?? "") && limpo.prs().length === 1 && limpo.prs()[0].state === "MERGED", `não deve parar: nenhuma sessão devolveu PARADA, a última fechou em FIM e a PR foi mergeada (${saidasLimpo.length} sessões)`, saidasLimpo.join(" | "));
   afirmar(!limpo.comentarios(9).some((c) => /gm:parada/.test(String(c.body))), "não deve parar: nenhum marcador gm:parada no card");
 
