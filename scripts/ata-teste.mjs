@@ -410,6 +410,29 @@ try {
   }
 
   // ------------------------------------------------------------------------------------------------
+  titulo("#193 · caminho de máquina: recusa o item novo, rotula o que vem de ata antiga");
+  {
+    // (a) item novo com caminho do Windows → ErroDePublicacao antes do diário e de qualquer escrita.
+    const m = mundo();
+    const r = m.ata("--item", m.arquivo("i.json", itemSessao("win", { porque: "o arquivo em C:\\Users\\x\\spec.md" })));
+    afirmar(r.codigo === 1 && r.saida?.ok === false && /caminho de máquina no item novo win da ata \(C:\/Users\/\)/.test(r.stderr), `item novo com C:\\Users\\x → sai 1 nomeando o item e o padrão (${r.codigo} ${r.stderr.trim()})`);
+    afirmar(!r.stderr.includes("spec.md"), "a mensagem não traz o caminho casado");
+    afirmar(diarioIds(m).length === 0, "o diário não ganha linha");
+    afirmar(contar(m.chamadas(), "POST") === 0 && contar(m.chamadas(), "PATCH") === 0, "nenhum POST nem PATCH");
+  }
+  {
+    // (b) ata já publicada com caminho e item novo limpo → publica, com o rótulo no lugar do caminho antigo.
+    const velho = renderizarItem(validarItem(itemSessao("velho", { porque: "parou em /home/fulano/x/spec.md" }), `${OWNER}/${REPO}`), 1);
+    const m = mundo({ comentarios: [{ id: 40, body: `${cabecalho(N)}\n\n${velho}\n`, user: { login: OWNER }, author_association: "OWNER" }] });
+    const r = m.ata("--item", m.arquivo("i.json", itemSessao("novo")));
+    const corpo = atasDe(m.comentarios())[0]?.body ?? "";
+    const ids = lerItens(corpo).map((b) => b.id);
+    afirmar(r.codigo === 0 && ids.join(",") === "velho,novo", `publica com o item antigo e o novo (${r.codigo} ${ids.join(",")} ${r.stderr.trim()})`);
+    afirmar(corpo.includes("parou em ‹caminho local›") && !corpo.includes("/home/"), "o corpo enviado traz ‹caminho local› e nenhum /home/");
+    afirmar(contar(m.chamadas(), "PATCH") === 1, "a ata foi editada no lugar (um PATCH)");
+  }
+
+  // ------------------------------------------------------------------------------------------------
   titulo("Pin, formato e card");
   {
     const m = mundo();
