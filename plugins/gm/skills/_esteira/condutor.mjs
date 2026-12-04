@@ -785,6 +785,7 @@ class Condutor {
     const est = this.est;
     est.pid = process.pid;
     est.terminal = false;
+    this.avisosNoInicio = (est.avisos || []).length;
     this.salvar();
     const bateu = setInterval(() => {
       this.conferirEntregas(agora());
@@ -1807,6 +1808,15 @@ class Condutor {
 
   async fim() {
     const est = this.est;
+    // Unidade ainda sem decisão na saída (uma parada da raiz antes de conduzir as herdadas de outra partida): vira
+    // parada `c` aqui, e não saída sem `terminal` — essa o vigia leria como `condutor: morto`, e a skill relançaria o
+    // condutor em laço (achado revisor-1). Um aviso só, e nenhum se esta partida já avisou a parada que a causou.
+    const soltas = est.unidades.filter((u) => !FINAIS.has(u.resultado));
+    for (const u of soltas) this.parar(u, "o condutor saiu sem decidir a unidade", null, { avisar: false });
+    if (soltas.length && (est.avisos || []).length === (this.avisosNoInicio ?? 0)) {
+      this.avisar(soltas[0]);
+      this.salvar();
+    }
     // Antes de sair, a entrega de cada aviso é conferida (P3: sem isso, a parada da última unidade nunca teria
     // a entrega registrada). O `salvar` a cada volta renova o batimento: o condutor segura a trava e não pode
     // parecer morto ao vigia nem a outro `iniciar`. A conferência fecha por prazo.
@@ -1816,15 +1826,12 @@ class Condutor {
       if (!(est.avisos || []).some((a) => a.id && a.sessao == null)) break;
       await dormir(AVISO_PASSO_FIM_MS);
     }
-    const todas = est.unidades.every((u) => FINAIS.has(u.resultado));
     this.soltarTravas();
-    if (todas) {
-      est.terminal = true;
-      est.fim = agora();
-    }
+    est.terminal = true;
+    est.fim = agora();
     this.salvar();
     const resumo = est.unidades.map((u) => `#${u.card} ${u.resultado || u.estacao}${u.motivo ? ` (${u.motivo})` : ""}`).join("; ");
-    log(`fim${todas ? "" : " (há unidades sem decisão)"}: ${resumo}`);
+    log(`fim: ${resumo}`);
   }
 }
 

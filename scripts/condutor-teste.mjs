@@ -1223,6 +1223,18 @@ console.log("#175: Specs relativo dentro do repo (docs/specs) — o condutor ach
   const u = unidade(est, 6);
   afirmar(u.resultado === "parada" && u.caso === "c" && /^Specs do CLAUDE\.md sem resolução: valor de Specs não suportado/.test(u.motivo || ""), `Specs sem resolução → parada caso c na unidade raiz (${u.motivo})`);
   afirmar(mu.sessoes().length === 0 && (est.avisos || []).length === 1, "nenhuma sessão abre, e a parada avisa");
+  // Retomada com uma unidade herdada sem decisão (revisor-1): a raiz para de novo antes de conduzi-la. O condutor
+  // sai terminal, com a herdada parada sem um segundo aviso, e o vigia não lê a saída como `condutor: morto`.
+  const herdada = { ...u, card: 7, estacao: "implement", resultado: null, motivo: null, caso: null };
+  escreverJson(join(mu.estadoDir(6), "estado.json"), { ...est, terminal: false, batimento: 0, unidades: [...est.unidades, herdada] });
+  iniciarFrente(mu, 6);
+  const est2 = await esperarCondutor(mu, 6);
+  const u7 = unidade(est2, 7);
+  afirmar(est2.terminal === true && u7.resultado === "parada" && u7.caso === "c" && u7.motivo === "o condutor saiu sem decidir a unidade", `unidade herdada sem decisão → parada c, frente terminal (${JSON.stringify({ terminal: est2.terminal, u7 })})`);
+  afirmar((est2.avisos || []).length === 2 && est2.avisos[1].unidade === 6, `um aviso só nesta partida, o da raiz (${JSON.stringify(est2.avisos)})`);
+  const v = rodar("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(6), "--seguir", "--prazo", "5"], { env: mu.env });
+  const linhas = v.stdout.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  afirmar(!linhas.some((l) => l.condutor === "morto") && linhas.some((l) => l.terminal === true), `o vigia não diz morto (${v.stdout.trim()})`);
 }
 
 console.log("G4: fase concluída e fechada depois não vira pulada numa rodada nova");
