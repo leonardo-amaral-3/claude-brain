@@ -1681,6 +1681,31 @@ for (const [nome, comp, re] of [
   git(mu.checkout, "worktree", "unlock", mu.wtTask(2));
 }
 
+console.log("#174: emenda com a PR aberta: a task nova roda na branch da PR antes de outro --merge");
+{
+  const mu = mundoEmenda({ claude: { comportamento: { "ship-merge:5": { acao: "emenda", tasks: [TASK_AJUSTE], vezes: 1 } } } });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5, 90000);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida" && !u.caso, `a unidade chega à PR mergeada (${u.resultado}: ${u.motivo || ""})`);
+  const merges = sessoesDe(mu, "ship-merge").sort((a, b) => a.ini - b.ini);
+  const t4 = inicios(mu, "implement", "4");
+  afirmar(merges.length === 2 && t4.length === 1 && t4[0].cwd === mu.wtUnidade, `a task da emenda roda uma vez, na worktree da unidade (${merges.length} --merge, ${t4.length} task 4)`);
+  const t4iv = sessoesDe(mu, "implement").find((x) => x.task === "4");
+  afirmar(t4iv && t4iv.ini >= merges[0].fim && merges[1].ini >= t4iv.fim, "entre o --merge que emendou e o --merge que mergeia");
+  afirmar(existsSync(join(mu.wtUnidade, "src", "d.txt")) && t4[0].emendada === true, "a task lê a spec emendada e entrega o que toca");
+}
+
+console.log("#174: emenda com a PR aberta e sem relato → a conferência para antes do --merge");
+{
+  const mu = mundoEmenda({ claude: { comportamento: { "ship-merge:5": { acao: "emenda", cabecalho: "2026-12-04-1", vezes: 1 } } } });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5, 90000);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /^(emenda sem relato aprovado|não consegui conferir as emendas)/.test(u.motivo || ""), `caso c pela conferência (${u.caso}: ${u.motivo})`);
+  afirmar(sessoesDe(mu, "ship-merge").length === 1 && !mu.prs().some((p) => p.state === "MERGED"), "nenhum --merge depois da emenda sem relato; a PR não foi mergeada");
+}
+
 console.log("#174: emenda repetida, teto por unidade e retomada");
 {
   const mu = mundoEmenda({ claude: { comportamento: { "implement:5:2": { acao: "emenda", nome: "5-t2-20261203T000000.md", vezes: 2 } } } });

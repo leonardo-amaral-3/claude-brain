@@ -1139,8 +1139,21 @@ class Condutor {
       // 1 e 2: a PR da branch
       const pr = this.buscarPr(u);
       if (pr?.state === "MERGED") return this.concluir(u, pr);
-      if (pr?.state === "OPEN") {
+      // Com a PR aberta, uma emenda feita pelo `entregar` (PR já aberta, item 3) deixa task com ❌ e fecha em
+      // `PROXIMO: passo:implementar`: essa task roda nas ondas (5a/5), na branch da PR, antes de outro `--merge`.
+      const dirTasksPr = pr?.state === "OPEN" ? this.pastaTasks(u) : null;
+      const pendentePr = dirTasksPr !== null &&
+        (Boolean(u.emendasPendentes?.emendas?.length) || (existsSync(dirTasksPr) && lerPasta(dirTasksPr).some((t) => t.status === "pendente")));
+      if (pr?.state === "OPEN" && !pendentePr) {
         if (++guardas.merge > 3) return this.parar(u, `a PR #${pr.number} não foi mergeada depois de 3 passadas do passo entregar --merge`);
+        // A emenda pós-PR passa pela mesma conferência da estação 6, uma vez por head.
+        const headPr = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+        if (u.emendasConferidas !== headPr) {
+          const p = await this.conferirEmendas(u);
+          if (p) return this.parar(u, p.motivo, p.caso);
+          u.emendasConferidas = headPr;
+          this.salvar();
+        }
         await this.resumirEntrega(u, pr);
         await this.esperarCi(u, pr);
         const rodada = await this.prepararEntrega(u, pasta, guardas);

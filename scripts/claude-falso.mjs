@@ -33,6 +33,8 @@
 // `criterios: "<linha>"` acrescenta uma linha aos critérios de aceite; commita o que mudou (salvo
 // `semCommit: true`) e fecha `PROXIMO: passo:implementar <pasta> --card <n>`.
 // O início de cada sessão registra em sessoes.jsonl `emendada` (a spec que ela lê traz `<!-- emenda-falsa -->`).
+// `emenda` (entregar --merge, #174): desvio com a PR aberta; escreve `tasks`, emenda a spec (`cabecalho` opcional),
+// commita e fecha `PROXIMO: passo:implementar`, sem mergear.
 // `pedir-qa` (entregar): sem abrir PR, fecha em `PROXIMO: passo:qa` — com `commitar: true`, depois de commitar uma
 // correção (o head anda), como o `entregar` cujo portão recusa o head novo sem registro do QA.
 // `vezes: k` vale para as k primeiras chamadas da chave; depois ela deixa de valer e o falso segue a próxima chave, ou o de sempre.
@@ -295,6 +297,21 @@ if (estacao === "ship") {
     JSON.stringify({ number: numero, state: "OPEN", url: `https://github.com/falso/falso/pull/${numero}`, headRefName: branch, baseRefName: "dev", mergedAt: null }),
   );
   fim(`PR #${numero} aberta.\n\nPROXIMO: passo:entregar ${pasta} --card ${card} --merge`);
+}
+
+if (estacao === "ship-merge" && comportamento.acao === "emenda") {
+  // #174: desvio achado com a PR aberta. Emenda a spec (com `cabecalho`, o `### Emenda`), escreve as `tasks`,
+  // commita e fecha `PROXIMO: passo:implementar`, sem mergear.
+  await esperar(comportamento.duracaoMs ?? 200);
+  escreverTasks(comportamento.tasks);
+  const arqSpec = join(planning(), pasta, "spec.md");
+  let spec = existsSync(arqSpec) ? readFileSync(arqSpec, "utf8") : "";
+  spec = spec.includes("\n") ? spec.replace("\n", "\n<!-- emenda-falsa -->\n") : `${spec}\n<!-- emenda-falsa -->\n`;
+  if (comportamento.cabecalho) spec += `\n## Emendas\n\n### Emenda ${comportamento.cabecalho} · ajuste\n\nSem relato.\n`;
+  writeFileSync(arqSpec, spec);
+  git("add", "-A");
+  git("commit", "-q", "-m", `docs(${card}): emenda da spec com a PR aberta`, "-m", `Card: #${card}`);
+  fim(`Emenda com a PR aberta.\n\nPROXIMO: passo:implementar ${pasta} --card ${card}`);
 }
 
 if (estacao === "ship-merge") {
