@@ -1170,6 +1170,32 @@ console.log("#175: Specs fora do checkout — o especificar escreve lá e o cond
   const msgs = git(mu.checkout, "log", "origin/feat/5-solo", "--format=%s");
   afirmar(!arqs.some((f) => f.startsWith("planning/")) && !/docs\(planning\)/.test(msgs), `--spec fora do checkout não é copiado nem commitado na branch (${arqs.join(", ")})`);
 }
+{
+  // Specs fora do checkout e uma frente retomada com a cópia em <estado>/spec (de antes da linha `Specs`):
+  // a cópia é de fora, e não vai para a branch.
+  const w = temp("specs-fora-copia");
+  const raiz = join(w, "privado", "planning");
+  const mu = mundo({
+    issues: { "6": {} },
+    comentarios: { "6": ["<!-- gm:tasks -->\n- [ ] 1 — a"] },
+    claude: { duracaoMs: 200, planning: raiz, cards: { "6": { pasta: "6-novo", tasks: [{ nome: "1-a.md" }] } } },
+    claudeMd: claudeMdComSpecs(raiz),
+  });
+  git(mu.checkout, "push", "-q", "origin", "dev:refs/heads/feat/6-novo");
+  const copia = join(mu.estadoDir(6), "spec", "6-novo");
+  mkdirSync(copia, { recursive: true });
+  // O planejar falso escreve as tasks ao lado da spec da frente (a cópia), como o passo de verdade faz.
+  escreverJson(join(mu.falso, "claude.json"), { ...lerJson(join(mu.falso, "claude.json")), planning: join(mu.estadoDir(6), "spec") });
+  writeFileSync(join(copia, "spec.md"), "# spec\n\n## Execution\n- Feature branch: `feat/6-novo`\n");
+  iniciarFrente(mu, 6, ["--spec", join(copia, "spec.md")]);
+  const est = await esperarCondutor(mu, 6);
+  const u = unidade(est, 6);
+  afirmar(u.resultado === "concluida", `cópia em <estado>/spec com Specs fora: a unidade chega a concluida (${u.motivo || "concluida"})`);
+  const arqs = arquivosDaBranch(mu, "feat/6-novo");
+  // A branch local também: o commit indevido nasce na worktree antes de qualquer push.
+  const local = git(mu.checkout, "log", "feat/6-novo", "--name-only", "--format=%s");
+  afirmar(!arqs.some((f) => f.startsWith("planning/")) && !/planning\//.test(local) && !/docs\(planning\)/.test(local), `a cópia em <estado>/spec não é commitada na branch quando Specs fica fora (${arqs.join(", ")})`);
+}
 console.log("#175: Specs relativo dentro do repo (docs/specs) — o condutor acha e copia dessa pasta");
 {
   const mu = mundo({

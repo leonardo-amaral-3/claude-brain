@@ -512,9 +512,14 @@ class Condutor {
   }
   // "repo" só para a cópia que o estacaoSpec deixa na pasta de estado e para o que mora no checkout; qualquer outro
   // caminho (um --spec fora do repo, a raiz declarada fora) é "workspace" e nunca passa pelo copiarSpec (P7).
+  // Com a raiz declarada fora do checkout, nem a cópia em <dir>/spec (de uma rodada anterior à linha `Specs`) é
+  // "repo": a spec dessa frente nunca vai para a branch (critério 4 do #175).
   planejamentoDe(caminho) {
     const sob = (raiz) => resolve(caminho).startsWith(resolve(raiz) + sep);
-    return sob(join(this.dir, "spec")) || sob(this.est.checkout) ? "repo" : "workspace";
+    if (sob(this.est.checkout)) return "repo";
+    if (!sob(join(this.dir, "spec"))) return "workspace";
+    this.lugar ??= this.lerLugarDasSpecs();
+    return this.lugar.rel === null ? "workspace" : "repo";
   }
 
   // ─ unidades ───────────────────────────────────────────────────────────────
