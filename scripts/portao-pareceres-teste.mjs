@@ -98,14 +98,41 @@ console.log("escolha da rodada");
 console.log("config do portão");
 {
   const semCli = lerConfig({ cwd: "/x", existe: () => false });
-  afirmar(semCli.origem === "padrao-do-contrato" && /ainda não existe/.test(semCli.nota), "sem a CLI da F1, cai no padrão e diz isso na saída");
-  const quebrada = lerConfig({ cwd: "/x", existe: () => true, executar: () => ({ status: 3, stdout: "", stderr: "" }) });
-  afirmar(quebrada.origem === "padrao-do-contrato", "CLI que sai com erro cai no padrão");
+  afirmar(semCli.origem === "padrao-do-contrato" && /não existe/.test(semCli.nota), "sem o resolvedor da config, cai no padrão e diz isso na saída");
+  const quebrada = lerConfig({ cwd: "/x", existe: () => true, executar: () => ({ status: 1, stdout: "", stderr: "erro: sem preset não há painel\n" }) });
+  afirmar(quebrada.origem === "padrao-do-contrato" && /sem preset/.test(quebrada.nota), "resolvedor que sai com erro cai no padrão, com o motivo dele na nota");
   const lixo = lerConfig({ cwd: "/x", existe: () => true, executar: () => ({ status: 0, stdout: "oi", stderr: "" }) });
-  afirmar(lixo.origem === "padrao-do-contrato", "CLI que não responde JSON cai no padrão");
-  const viva = lerConfig({ cwd: "/x", existe: () => true, executar: () => ({ status: 0, stdout: JSON.stringify({ painel: { por_etapa: { codigo: ["revisor"] } }, autores: ["u"] }), stderr: "" }) });
-  afirmar(viva.origem === "painel" && papeisDaEtapa({ config: viva.config, sensivel: false }).papeis[0] === "revisor", "CLI que responde: a config dela vale");
+  afirmar(lixo.origem === "padrao-do-contrato", "resolvedor que não responde JSON cai no padrão");
+  let chamada = null;
+  const multilinha = JSON.stringify({ cwd: "/x", painel: { por_etapa: { codigo: ["revisor"] } }, autores: ["u"] }, null, 2);
+  const viva = lerConfig({ cwd: "/x", repo: "o/r", cli: "/r.cjs", existe: () => true, executar: (cmd, args) => ((chamada = args), { status: 0, stdout: multilinha, stderr: "" }) });
+  afirmar(chamada.join(" ") === "/r.cjs painel --cwd /x --repo o/r", "pede ao resolvedor o modo `painel`, com --cwd e --repo (não o painel.mjs sem etapa)");
+  afirmar(viva.origem === "painel" && papeisDaEtapa({ config: viva.config, sensivel: false }).papeis[0] === "revisor", "JSON indentado em várias linhas: a config dele vale");
   afirmar(autoresDaConfig(viva.config)[0] === "u" && autoresDaConfig({}) === null, "`autores` da política; ausente → o chamador usa o dono");
+  lerConfig({ cwd: "/x", cli: "/r.cjs", existe: () => true, executar: (cmd, args) => ((chamada = args), { status: 0, stdout: "{}", stderr: "" }) });
+  afirmar(!chamada.includes("--repo"), "sem repo, não passa --repo (o resolvedor usa o origin do cwd)");
+
+  // O resolvedor de verdade (o do repo), com um arquivo de workspaces temporário.
+  const tmp = mkdtempSync(join(tmpdir(), "portao-config-"));
+  const wsArq = join(tmp, "workspaces.json");
+  const antes = process.env.BRAIN_WORKSPACES;
+  try {
+    mkdirSync(join(tmp, "ws", "repo"), { recursive: true });
+    process.env.BRAIN_WORKSPACES = wsArq;
+    writeFileSync(wsArq, JSON.stringify({ workspaces: [{ nome: "t", prefixo: join(tmp, "ws"), autores: ["Pessoa-A"] }] }));
+    const real = lerConfig({ cwd: join(tmp, "ws", "repo"), repo: "Org/r" });
+    afirmar(real.origem === "painel" && real.config.autores?.join() === "Pessoa-A", "resolvedor real: os `autores` declarados no workspace chegam ao portão");
+    const permitidos = autoresPermitidos(autoresDaConfig(real.config), "Org");
+    afirmar(permitidos.has("pessoa-a") && !permitidos.has("org") && !permitidos.has("intruso"), "autor configurado passa; o dono (org) e quem é de fora, não");
+    afirmar(Array.isArray(real.config.painel?.por_etapa?.codigo) && real.config.painel.por_etapa.codigo.length > 0, "resolvedor real: os papéis da etapa vêm da config");
+    writeFileSync(wsArq, JSON.stringify({ workspaces: [{ nome: "t", prefixo: join(tmp, "ws") }] }));
+    const semAutores = lerConfig({ cwd: join(tmp, "ws", "repo"), repo: "Org/r" });
+    afirmar(semAutores.origem === "painel" && semAutores.config.autores?.join() === "Org", "sem `autores` declarados, o resolvedor devolve o dono do repo");
+  } finally {
+    if (antes === undefined) delete process.env.BRAIN_WORKSPACES;
+    else process.env.BRAIN_WORKSPACES = antes;
+    rmSync(tmp, { recursive: true, force: true });
+  }
 
   const padrao = papeisDaEtapa({ config: {}, sensivel: false });
   afirmar(padrao.papeis.join() === "revisor,arquiteto" && padrao.doPadrao, "config ausente cai no padrão do contrato (sem o `seguranca?`)");

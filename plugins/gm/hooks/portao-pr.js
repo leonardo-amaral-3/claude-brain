@@ -232,7 +232,10 @@ function montarArgumentos(inv, cwdBase) {
     if (r.status === 0 && /^[1-9][0-9]*$/.test(r.stdout.trim())) numero = r.stdout.trim();
   }
   if (!numero) return null;
-  return { cwd, argumentos: ['--so-comentarios', '--repo', repo, '--base', base, '--pr', numero] };
+  // Na maquina a config existe: os `autores` dela valem (o CI, sem ela, cai no dono do repo). So quando a PR e
+  // do repo do cwd: o resolvedor escolhe o workspace pelo cwd, e `gh -R outro/repo` nao herda os autores daqui.
+  const autoresDaConfig = repoDoCwd(cwd) === repo ? ['--autores-da-config'] : [];
+  return { cwd, argumentos: ['--so-comentarios', ...autoresDaConfig, '--repo', repo, '--base', base, '--pr', numero] };
 }
 
 function avaliar(entrada) {

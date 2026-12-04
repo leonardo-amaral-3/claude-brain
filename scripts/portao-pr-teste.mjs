@@ -626,6 +626,20 @@ try {
     const verde = ci();
     afirmar(verde.r.status === 0 && verde.saida.ok && verde.saida.rodada === RODADA, "pareceres nos comentários + tratamento válido → verde, sem ler a pasta local");
     afirmar(!existsSync(join(raiz, "nao-existe")), "não lê nem cria <CLAUDE_HOME>");
+    // Da config, o hook só leva os `autores`: um `por_etapa.codigo` mais curto não afrouxa os papéis do CI.
+    {
+      const ws = join(raiz, "workspaces-papeis.json");
+      writeFileSync(ws, JSON.stringify({ workspaces: [{ nome: "t", prefixo: raiz, autores: ["dono"], painel: { por_etapa: { codigo: ["revisor"] } } }] }));
+      const hook = () => rodar(["--so-comentarios", "--autores-da-config", "--repo", "o/r", "--base", "dev", "--pr", "7"], { BRAIN_WORKSPACES: ws });
+      afirmar(hook().r.status === 0, "--autores-da-config com todos os pareceres → verde");
+      const completo = lerEstado();
+      const soRevisor = lerEstado();
+      soRevisor.pr.comments = soRevisor.pr.comments.filter((c) => !c.body.includes("gm:parecer") || /revisor/.test(c.body.match(/gm:parecer\s+id=(\S+)/)?.[1] ?? ""));
+      writeFileSync(estado, JSON.stringify(soRevisor));
+      const curto = hook();
+      afirmar(curto.r.status === 1 && curto.saida.falhas.some((f) => /^pareceres:/.test(f)), "--autores-da-config com `por_etapa.codigo` mais curto no workspace: os papéis seguem os do CI → recusa");
+      writeFileSync(estado, JSON.stringify(completo));
+    }
     afirmar(verde.saida.notas.some((n) => /QA e falas/.test(n)) && verde.saida.condicoes.qa === undefined, "não confere QA nem falas, e a saída diz isso");
     const e = comG4(); poe(e, { ...g4, author: { login: "intruso" }, authorAssociation: "NONE" });
     afirmar(ci().r.status === 1, "gm:g4 de autor não permitido é ignorado → recusa");
@@ -639,6 +653,22 @@ try {
     afirmar(legado(g4Antigo(head, ["| a1 | x.mjs:1 | talvez |"])).r.status === 1, "transição: achado sem tratamento no gm:g4 antigo → recusa");
     afirmar(legado(g4Antigo("0".repeat(40), [])).r.status === 1, "transição: Head final que não é o head → recusa");
     afirmar(legado(g4Antigo(head, []), "NONE", "intruso").r.status === 1, "transição: gm:g4 de autor não permitido → recusa");
+
+    // O hook, na máquina: `--autores-da-config` lê os `autores` do workspace (repo de organização: o dono não é gente).
+    const wsArq = join(raiz, "workspaces.json");
+    const doHook = (corpo, login, flag = true) => {
+      novoEstado({ pr: { comments: [{ author: { login }, authorAssociation: "MEMBER", body: corpo }] } });
+      return rodar(["--so-comentarios", ...(flag ? ["--autores-da-config"] : []), "--repo", "o/r", "--base", "dev", "--pr", "7"], { BRAIN_WORKSPACES: wsArq });
+    };
+    const valido = g4Antigo(head, [`| a1 | x.mjs:1 | corrigido em ${correcao.slice(0, 9)} |`]);
+    writeFileSync(wsArq, JSON.stringify({ workspaces: [{ nome: "t", prefixo: raiz, autores: ["pessoa"] }] }));
+    afirmar(doHook(valido, "pessoa").r.status === 0, "--autores-da-config: gm:g4 de autor configurado no workspace → verde");
+    const fora = doHook(valido, "intruso");
+    afirmar(fora.r.status === 1 && fora.saida.falhas.some((f) => /autores: pessoa/.test(f)), "--autores-da-config: gm:g4 de autor de fora → recusa, e a falha diz quem pode");
+    afirmar(doHook(valido, "pessoa", false).r.status === 1, "sem a flag (o CI), a config não é lida: só o dono do repo");
+    writeFileSync(wsArq, JSON.stringify({ workspaces: [{ nome: "t", prefixo: raiz }] }));
+    const semAutores = doHook(valido, "pessoa");
+    afirmar(semAutores.r.status === 1 && semAutores.saida.falhas.some((f) => /autores: o\)/.test(f)), "workspace sem `autores`: vale o dono do repo, e a falha mostra isso");
   }
 
   console.log("uso");
