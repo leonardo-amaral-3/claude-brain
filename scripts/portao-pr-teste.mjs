@@ -774,6 +774,36 @@ try {
     commitar3("card.txt", "um\ndois\ntres\nquatro\ncinco\n");
     const novoCommit = l3();
     afirmar(novoCommit.r.status === 1 && novoCommit.saida.falhas.some((f) => f.startsWith("pareceres:")) && novoCommit.saida.falhas.some((f) => f.startsWith("qa: nenhuma validação local")), "commit novo no card depois da revisão: nem a rodada nem o QA herdam → 1");
+
+    // O fluxo real do `entregar`: rodada inteira R3 em H3 com achado, a correção vira commit (H4), rodada delta R4
+    // desde H3. O `corrigido em H4` de R3 não se prova em H3; vai como bloco no arquivo de R4 e é julgado em H4.
+    const H3 = git(c3, "rev-parse", "HEAD");
+    const R3 = "codigo-333333333333-20261204T120000";
+    const R4 = "codigo-444444444444-20261204T130000";
+    gravar3(p177(R3, "revisor", H3, { achados: [{}] }));
+    gravar3(p177(R3, "arquiteto", H3));
+    const H4 = commitar3("card.txt", "um\ndois\ntres\nquatro\ncinco\nseis\n");
+    gravar3(p177(R4, "revisor", H4, { delta: H3 }));
+    gravar3(p177(R4, "arquiteto", H4, { delta: H3 }));
+    gravarRegistro(dirGit3, { card: 177, head: H4, base: ws3, criterios: [verificado(1, H4, "ev.txt", "ok")] });
+    writeFileSync(t3, `<!-- gm:g4 rodada=${R4} -->\nPortão local: verde em ${H4}\n`);
+    const soDelta = l3();
+    afirmar(soDelta.r.status === 1 && soDelta.saida.falhas.some((f) => f.includes(`rodada ${R3} da cadeia não tem tratamento arquivado`)), "delta sem o tratamento da rodada anterior (nunca arquivável em H3) → 1");
+    const blocoR3 = `<!-- gm:g4 rodada=${R3} -->\n${R3}/revisor-1: corrigido em ${H4}\n`;
+    writeFileSync(t3, `<!-- gm:g4 rodada=${R4} -->\nPortão local: verde em ${H4}\n${blocoR3}`);
+    const comBloco = l3();
+    afirmar(comBloco.r.status === 0 && comBloco.saida.rodada === R4, "o bloco `gm:g4 rodada=<anterior>` no arquivo é julgado no head atual: `corrigido em` da correção vale → 0");
+    afirmar(existsSync(arquivo(R3)) && readFileSync(arquivo(R3), "utf8") === blocoR3, "o bloco válido do elo anterior é arquivado em rodadas/");
+    afirmar(readFileSync(arquivo(R4), "utf8") === `<!-- gm:g4 rodada=${R4} -->\nPortão local: verde em ${H4}\n`, "o arquivo da escolhida guarda só o bloco dela");
+    const ver4 = JSON.parse(readFileSync(join(dirGit3, "esteira", "vereditos", `${H4}.json`), "utf8"));
+    afirmar(ver4.extras.some((x) => x.rodada === R3 && x.tratamento_sha256 === sha(blocoR3)), "o veredito prende o tratamento do elo anterior");
+    estado3(H4);
+    const pb4 = pub3();
+    afirmar(pb4.r.status === 0 && coms().some((c) => c.body === blocoR3) && coms().at(-1).body.includes(`gm:g4 rodada=${R4}`) && !coms().at(-1).body.includes(R3), "--publicar posta o gm:g4 do elo anterior e o da escolhida, cada um com o seu bloco");
+    writeFileSync(t3, `<!-- gm:g4 rodada=${R4} -->\n<!-- gm:g4 rodada=${R3} -->\n${R3}/revisor-1: corrigido em ${"f".repeat(40)}\n`);
+    rmSync(arquivo(R3));
+    const blocoRuim = l3();
+    afirmar(blocoRuim.r.status === 1 && !existsSync(arquivo(R3)) && blocoRuim.saida.falhas.some((f) => f.includes(`(rodada ${R3})`)), "bloco do elo anterior inválido → 1, e não é arquivado");
   }
 
   console.log("uso");

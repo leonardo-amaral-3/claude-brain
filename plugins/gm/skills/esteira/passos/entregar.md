@@ -184,6 +184,11 @@ When `--local` judges a handling file valid, it copies the same bytes to
 `<git-common-dir>/esteira/card/<n>/rodadas/<rodada>.md`: that is the history the panel reads for
 `refutados_anteriores` and the chain is validated against before the PR exists.
 
+A round whose findings were fixed by commits is never archived on its own head (the fix commit is not there yet).
+On the next pass (a `codigo-delta` round over the fix), the handling file carries, after the block of the new round,
+one more block `<!-- gm:g4 rodada=<rodada anterior> -->` with the lines of that earlier round; `--local` judges it on
+the current head, archives it in `rodadas/`, and `--publicar` posts it as that round's own `gm:g4` comment.
+
 Write the whole file on each pass (never append), and delete `<git-common-dir>/esteira/card/<n>/criterios.json` when this
 pass has no `pulado`: a file left by an earlier pass or phase of the same card must not count in this one.
 

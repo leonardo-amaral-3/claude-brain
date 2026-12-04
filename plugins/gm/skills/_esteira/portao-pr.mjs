@@ -111,9 +111,33 @@ function lerArquivo(caminho, rotulo) {
 // Comentário publicado: marcador + o JSON num bloco. As crases viram \u0060 para o bloco não fechar antes.
 export const corpoDoParecer = (p) => `<!-- gm:parecer id=${p.id_parecer} -->\n\`\`\`json\n${JSON.stringify(p, null, 2).replace(/`/g, "\\u0060")}\n\`\`\`\n`;
 
-/** O corpo do comentário `gm:g4 rodada=<rodada>`: o arquivo, com o marcador da rodada quando ainda não o traz. */
+/**
+ * O corpo do comentário `gm:g4 rodada=<rodada>`: o arquivo, com o marcador da rodada quando ainda não o traz.
+ * Arquivo com blocos de mais de uma rodada (#177: o tratamento de um elo anterior da cadeia, julgado no head
+ * atual): só o bloco da rodada, com o texto de antes do primeiro marcador logo depois do marcador dela.
+ */
 export function corpoDoTratamento(corpo, rodada) {
+  const { preambulo, blocos } = blocosDoTratamento(corpo);
+  if (blocos.size > 1 && blocos.has(rodada)) {
+    const bloco = blocos.get(rodada);
+    if (preambulo.trim() === "") return bloco;
+    const quebra = bloco.indexOf("\n");
+    return quebra < 0 ? `${bloco}\n${preambulo}` : `${bloco.slice(0, quebra + 1)}${preambulo}${bloco.slice(quebra + 1)}`;
+  }
   return corpo.includes(`gm:g4 rodada=${rodada}`) ? corpo : `<!-- gm:g4 rodada=${rodada} -->\n${corpo}`;
+}
+
+/**
+ * Os blocos `<!-- gm:g4 rodada=<r> -->` de um arquivo de tratamento: cada um vai do seu marcador até o próximo.
+ * Devolve `{ preambulo, blocos: Map<rodada, texto> }` (a mesma rodada duas vezes: vale a última).
+ */
+export function blocosDoTratamento(corpo) {
+  const texto = String(corpo ?? "");
+  const marcador = /<!--\s*gm:g4\s+rodada=([A-Za-z0-9][A-Za-z0-9-]*)\s*-->/g;
+  const achados = [...texto.matchAll(marcador)];
+  const blocos = new Map();
+  achados.forEach((m, i) => blocos.set(m[1], texto.slice(m.index, i + 1 < achados.length ? achados[i + 1].index : texto.length)));
+  return { preambulo: achados.length ? texto.slice(0, achados[0].index) : texto, blocos };
 }
 
 const sha256 = (texto) => createHash("sha256").update(texto).digest("hex");
@@ -292,6 +316,7 @@ function rodar(a) {
     let ignorados = 0; // gm:g4 de autor não permitido, para a nota
     let linhasDe;
     let refutadoAntes;
+    let blocosDoArquivo = new Map(); // #177: blocos de elos anteriores no arquivo do --local
     if (a.modo === "local") {
       if (!a.tratamento && rodada.achados.length > 0) falhas.push("tratamento: há achados e falta --tratamento <arquivo>");
       // O arquivo é o corpo do futuro comentário; se faltar o marcador da rodada, ele entra aqui.
@@ -299,9 +324,14 @@ function rodar(a) {
       marcado = corpoDoTratamento(corpo, rodada.rodada);
       if (a.tratamento) tratamentoSha = sha256(marcado);
       const daEscolhida = lerTratamento({ comentarios: [{ author: { login: [...autores][0] }, authorAssociation: "OWNER", body: marcado }], rodada: rodada.rodada, autores }).linhas;
-      // Os elos anteriores da cadeia: o tratamento que o --local de cada um julgou e arquivou.
+      // Os elos anteriores da cadeia: o bloco `gm:g4 rodada=<r>` do próprio arquivo, julgado no head atual (o
+      // `corrigido em` de uma rodada só se prova depois do commit da correção, num head que ela não revisou), ou
+      // o tratamento que um --local anterior julgou e arquivou.
+      blocosDoArquivo = blocosDoTratamento(corpo).blocos;
+      blocosDoArquivo.delete(rodada.rodada);
       linhasDe = (r) => {
         if (r === rodada.rodada) return { linhas: daEscolhida, encontrado: !!a.tratamento };
+        if (blocosDoArquivo.has(r)) return { linhas: lerRodadaArquivada(blocosDoArquivo.get(r)).linhas, encontrado: true };
         const texto = lerRodadaDoArquivo({ dirComum, card: a.card, rodada: r });
         return texto === null ? { linhas: new Map(), encontrado: false } : { linhas: lerRodadaArquivada(texto).linhas, encontrado: true };
       };
@@ -339,6 +369,14 @@ function rodar(a) {
       if (a.tratamento && escolhidaOk) {
         if (a.card === null) notas.push("tratamento válido não arquivado em rodadas/: sem --card");
         else arquivarRodada({ dirComum, card: a.card, rodada: rodada.rodada, corpo: marcado });
+      }
+      // O bloco de um elo anterior, válido no head atual, vira o arquivo dele: o --publicar o publica como o
+      // `gm:g4 rodada=<r>` daquela rodada. Bloco de rodada que não é elo da cadeia: nota, nunca arquivado.
+      for (const [r, bloco] of blocosDoArquivo) {
+        if (!elos.some((e) => e.rodada === r)) notas.push(`tratamento: o bloco da rodada ${r} não é elo da cadeia; ignorado`);
+        else if (v.pendentes.some((p) => p.rodada === r)) continue;
+        else if (a.card === null) notas.push(`tratamento da rodada ${r} não arquivado em rodadas/: sem --card`);
+        else arquivarRodada({ dirComum, card: a.card, rodada: r, corpo: bloco });
       }
       const outras = new Set([...elos.slice(1).map((e) => e.rodada), ...v.citadas]);
       outras.delete(rodada.rodada);
