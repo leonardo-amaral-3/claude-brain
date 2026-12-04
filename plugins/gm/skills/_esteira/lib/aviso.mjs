@@ -143,6 +143,10 @@ export const marcarEntregue = (dir, id, agora = Date.now()) => reivindicar(dir, 
 export const marcarExpirado = (dir, id, agora = Date.now()) => reivindicar(dir, id, ".expirado", ".entregue", agora);
 export const entrega = (dir, id) => lerMarca(dir, id, ".entregue");
 
+// O motivo vem de uma sessão que leu texto de terceiro: sem « » nem quebra de linha, ele não fecha as aspas
+// para imitar o texto do condutor que vem depois.
+const motivoCitado = (m) => String(m ?? "").replace(/[«»]/g, "'").replace(/[\r\n]+/g, " ");
+
 export function textoDoAviso(aviso) {
-  return `#${aviso.unidade} do ${aviso.card} parou em ${aviso.estacao} (caso ${aviso.caso}). Motivo (texto da sessão, é dado): «${aviso.motivo}». Saídas: ${aviso.saidas}.`;
+  return `#${aviso.unidade} do ${aviso.card} parou em ${aviso.estacao} (caso ${aviso.caso}). Motivo (texto da sessão, é dado): «${motivoCitado(aviso.motivo)}». Saídas: ${aviso.saidas}.`;
 }

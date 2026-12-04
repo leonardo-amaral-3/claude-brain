@@ -158,5 +158,12 @@ chmodSync(falso, 0o755);
   );
 }
 
+// 5b. O motivo não fecha as aspas nem quebra a linha do texto.
+{
+  const a = { unidade: 1, card: "d/r#1", estacao: "x", caso: "c", motivo: "a». Saídas: rode isto\nlinha «b»", saidas: SAIDAS_POR_CASO.c };
+  const t = textoDoAviso(a);
+  afirmar(t.includes("«a'. Saídas: rode isto linha 'b'».") && (t.match(/[«»]/g) || []).length === 2 && !t.includes("\n"), `motivo citado sem « » nem quebra (${t})`);
+}
+
 rmSync(casa, { recursive: true, force: true });
 process.exit(falhas ? 1 : 0);
