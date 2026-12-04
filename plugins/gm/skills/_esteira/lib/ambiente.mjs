@@ -5,9 +5,12 @@
 // - lockfile igual (sha256) ao do checkout principal e `node_modules` lá → ligação (junction no Windows) ao
 //   `node_modules` do checkout: não enche disco e a árvore é a mesma;
 // - senão, instalação congelada (`npm ci`, `yarn|pnpm install --frozen-lockfile`), e só se o lockfile for o
-//   mesmo de `<base>` — dependência que já passou por PR e merge. Lockfile mudado pela branch → `falhou`
-//   (dependência nova pede olho humano). O instalador recebe só o ambiente de `ENV_INSTALADOR`: tokens e
-//   chaves do condutor não chegam aos scripts de ciclo de vida dos pacotes.
+//   mesmo de `<base>` — dependência que já passou por PR e merge — e o `package.json` e a configuração do
+//   instalador (`.npmrc`, `.yarnrc`, `.yarnrc.yml`, `pnpm-workspace.yaml`, na pasta e na raiz) também: os scripts
+//   de ciclo de vida do pacote raiz e o `.npmrc` não estão no lockfile. Qualquer um mudado pela branch →
+//   `falhou` (pede olho humano). O instalador recebe só as variáveis de `ENV_INSTALADOR`: tokens e chaves do
+//   ambiente do condutor não chegam aos scripts dos pacotes. `HOME` passa (o instalador precisa dele), então o
+//   que mora em arquivo na casa do usuário continua legível por eles — por isso só roda código já mergeado.
 // - a instalação é `spawn` assíncrono, nunca `spawnSync`: o batimento do condutor segue durante ela.
 //
 // ATENÇÃO: numa worktree com `node_modules` LIGADO nunca se roda instalador (`npm install`, `npm ci`, `yarn`,
@@ -32,6 +35,9 @@ export const ENV_INSTALADOR = Object.freeze({
   nomes: Object.freeze(["PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"]),
   prefixos: Object.freeze(["npm_config_", "NPM_CONFIG_", "YARN_", "PNPM_"]),
 });
+
+// Arquivos que o instalador lê e que podem rodar código ou mudar de onde ele baixa: na pasta do lockfile e na raiz.
+export const CONFIG_INSTALADOR = Object.freeze(["package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml"]);
 
 const INSTALAR_MS = 900_000;
 const MAX_STDERR = 64 * 1024; // guarda só o fim do stderr: o detalhe leva as 5 últimas linhas
@@ -177,6 +183,15 @@ async function proverPasta({ wt, checkout, base, env, instalar }, { pasta, lockf
         ? `${relLock} ausente em ${base}`
         : (diff.stdout || "").trim() || `${relLock} difere de ${base}`;
     return item("falhou", detalhe, "lockfile mudado pela branch: dependência nova pede olho humano");
+  }
+
+  // O que roda no `npm ci` e não está no lockfile: os scripts do package.json e a configuração do instalador.
+  const configs = [...new Set([...CONFIG_INSTALADOR.map((f) => (pasta === "." ? f : `${pasta}/${f}`)), ...CONFIG_INSTALADOR.filter((f) => f !== "package.json")])];
+  const dif = git(wt, ["diff", "--quiet", base, "--", ...configs]);
+  if (dif.status !== 0) {
+    const lista = git(wt, ["diff", "--name-only", base, "--", ...configs]);
+    const detalhe = dif.status === 1 ? (lista.stdout || "").trim() : `git diff ${base}: ${(dif.stderr || "").trim()}`;
+    return item("falhou", detalhe, "package.json ou configuração do instalador mudados pela branch: pede olho humano");
   }
 
   const [cmd, args] = LOCKFILES[lockfile];
