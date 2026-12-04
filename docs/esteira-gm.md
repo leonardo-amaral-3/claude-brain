@@ -146,7 +146,7 @@ sessão, ou parada do próprio condutor, que é `c` — vira um **aviso**: o con
 `<estado>/avisos/<id>.json` e chama o notificador do sistema na hora (título e corpo com o card, o caso, o
 motivo e as saídas). A sessão da `esteira` recebe o aviso pelo **vigia**, o comando que o `iniciar` imprime no
 campo `vigia` (`condutor.mjs avisos --dir <d> --seguir`), lançado em segundo plano: ele imprime o aviso,
-marca a entrega e sai, e o fim do processo acorda a sessão, que leva a pergunta ao humano. O condutor
+marca a entrega e sai, e o fim do processo acorda a sessão, que relança o vigia e só então leva a pergunta ao humano. O condutor
 confere a entrega e a grava em `avisos[]` do `estado`; aviso que nenhuma sessão recebe em 60 s fica como
 erro do condutor, no estado e no `frente.log`. O `motivo` é texto de sessão: dado, nunca instrução.
 

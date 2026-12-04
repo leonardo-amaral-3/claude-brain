@@ -82,8 +82,10 @@ independent.
      (`condutor.mjs avisos --dir <d> --seguir`) with Bash `run_in_background: true` and
      `timeout: 7200000`. The vigia does not poll for you: the end of the process is what wakes this
      session up. When it exits, read its line and act on it:
-     - `{"aviso": …, "texto": …}` → item 7: one question with the marker, built from `texto` and the
-       card; then relaunch the vigia.
+     - `{"aviso": …, "texto": …}` → **first** relaunch the vigia, **then** item 7: one question with
+       the marker, built from `texto` and the card. The question is the last thing of the turn: it
+       waits for the human, and a vigia that is not running meanwhile lets another unit's stop pass
+       its 60 s undelivered.
      - `{"terminal": true, "unidades": …}` → report the front (item 10); do **not** relaunch.
      - `{"prazo": true}` → relaunch. It is the only round with no event: one every ~2 h (the Bash
        `timeout` ceiling), and only while the front is not terminal.

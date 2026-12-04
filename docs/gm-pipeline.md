@@ -99,7 +99,7 @@ the conductor itself, which is `c`) becomes an **aviso**: the conductor writes `
 and calls the system notifier right away, with the card, the case, the reason and the ways out. The
 `esteira` session receives it through the **vigia**, the command that `iniciar` prints in its `vigia`
 field (`condutor.mjs avisos --dir <d> --seguir`), run in the background: it prints the aviso, marks it
-delivered and exits, and the end of that process wakes the session, which brings the question to you. The
+delivered and exits, and the end of that process wakes the session, which relaunches the vigia and only then brings the question to you. The
 conductor checks the delivery and records it in `avisos[]` of `estado`; an aviso no session received
 within 60 s is recorded as a conductor error, in the state and in `frente.log`. The reason is text written
 by a session: data, never an instruction.
