@@ -90,6 +90,11 @@ const agora = () => Date.now();
 // Repo sem painel `codigo`: não há rodada, e o `entregar` não recebe `rodada=` (um id que não existe em
 // `pareceres/` confundiria quem o lê como id real).
 const SEM_PAINEL = Object.freeze({ semPainel: true });
+// Rodadas do painel de código: a inteira (`codigo`) e a do delta (`codigo-delta`, #177).
+const ehCodigo = (r) => r?.etapa === "codigo" || r?.etapa === "codigo-delta";
+const rodadaOk = (r) => Object.values(r?.papeis || {}).length > 0 && Object.values(r.papeis).every((e) => e === "ok");
+// Teto de voltas do `entregar` para o `implementar` por unidade (#177, critério 8); a seguinte para com caso=c.
+const VOLTAS_IMPLEMENTAR = 2;
 const argRodada = (r) => (r === SEM_PAINEL ? "" : ` rodada=${r}`);
 // O que vai para comentário em repo público vem de sessão (que pode ecoar texto de card): sem menção que
 // notifique alguém e sem linha sem fim.
@@ -304,6 +309,8 @@ async function estadoCmd(o) {
       unidades: est.unidades.map((u) => ({
         card: u.card, estacao: u.estacao, pr: u.pr ?? null, resultado: u.resultado ?? null, motivo: u.motivo ?? null, caso: u.caso ?? null,
         travas: (u.travas || []).map((t) => ({ sessao: t.sessao, estacao: t.estacao, task: t.task ?? null, em: t.em, min: t.min, cpuS: t.cpuS })),
+        avisos: u.avisos || [],
+        voltas: u.voltas ?? 0,
       })),
     }),
   );
@@ -1289,7 +1296,9 @@ class Condutor {
   // Estações, de cima para baixo a cada volta; a primeira que casa vale. Retomar é avaliar de novo.
   async avaliarUnidade(u) {
     const pasta = this.pastaDePlanning();
-    const guardas = { plan: 0, ship: 0, merge: 0, qa: 0, painel: 0 };
+    // `volta` conta as voltas do `entregar` para o `implementar` e fica no estado (`u.voltas`): o teto vale também
+    // depois de uma retomada.
+    const guardas = { plan: 0, ship: 0, merge: 0, qa: 0, painel: 0, volta: u.voltas ?? 0 };
     const sessaoDe = (estacao, arg, extra = {}) =>
       this.sessaoVigiada(u, { estacao, arg, cwd: u.worktree, branchTxt: u.branch, volta: guardas.volta ?? 0, ...extra });
     // Adotada que travou: a primeira trava da chave segue pela avaliação (que relança a estação); a segunda para.
@@ -1322,6 +1331,9 @@ class Condutor {
         u.estacao = "ship-merge";
         this.salvar();
         const res = await sessaoDe("ship-merge", `${pasta} --card ${u.card} --merge${argRodada(rodada)}`, { via: "ship" });
+        const volta = await this.voltaDoEntregar(u, res, guardas, pasta, sessaoDe);
+        if (volta === "parou") return;
+        if (volta) continue;
         if (this.tratar(u, res)) return;
         continue;
       }
@@ -1369,8 +1381,78 @@ class Condutor {
       this.salvar();
       const res = await sessaoDe("ship", `${pasta} --card ${u.card}${argRodada(rodada)}`, { via: "ship" });
       u.ultimoShip = res.tipo === "PROXIMO" ? (res.linha ?? null) : null;
+      const volta = await this.voltaDoEntregar(u, res, guardas, pasta, sessaoDe);
+      if (volta === "parou") return;
+      if (volta) continue;
       if (this.tratar(u, res)) return;
     }
+  }
+
+  // #177 (critério 8): o `entregar` fechou em `PROXIMO: passo:implementar …`. Com `--criterio <k>` de um critério
+  // do registro de QA do head, uma sessão de correção na worktree da unidade; com uma task pendente da pasta de
+  // tasks da unidade, as ondas a pegam na volta seguinte. O laço volta pelo QA, painel e `entregar`. Até
+  // VOLTAS_IMPLEMENTAR voltas por unidade; a seguinte, ou um pedido fora disso, para com caso=c.
+  // Devolve null (não é volta), "parou" ou "seguir".
+  async voltaDoEntregar(u, res, guardas, pasta, sessaoDe) {
+    if (res?.tipo !== "PROXIMO" || res.passo !== "implementar") return null;
+    const linha = res.linha ?? `PROXIMO: passo:implementar ${res.args ?? ""}`.trim();
+    guardas.volta = (guardas.volta ?? 0) + 1;
+    u.voltas = guardas.volta;
+    this.salvar();
+    if (guardas.volta > VOLTAS_IMPLEMENTAR) {
+      this.parar(u, `o entregar pediu implementar ${guardas.volta} vezes: ${linha}`, "c");
+      return "parou";
+    }
+    const termos = String(res.args ?? "").trim().split(/\s+/).filter(Boolean);
+    const iCrit = termos.indexOf("--criterio");
+    if (iCrit >= 0) {
+      const k = termos[iCrit + 1];
+      const registrados = this.criteriosDoQa(u);
+      if (!/^\d+$/.test(k ?? "") || !registrados.includes(Number(k))) {
+        const quais = registrados.length ? registrados.join(", ") : "nenhum registro de QA no head";
+        this.parar(u, `o entregar pediu implementar com --criterio ${k ?? "(vazio)"}, que não é critério registrado do card (${quais}): ${linha}`, "c");
+        return "parou";
+      }
+      log(`#${u.card} volta ${guardas.volta} do entregar para o implementar: critério ${k}`);
+      u.estacao = "implement";
+      this.salvar();
+      const r = await sessaoDe("implement", `${pasta} --card ${u.card} --criterio ${Number(k)}`);
+      return this.tratar(u, r) ? "parou" : "seguir";
+    }
+    const iTask = termos.indexOf("--task");
+    const alvo = iTask >= 0 ? termos[iTask + 1] : termos[0];
+    const task = this.taskPendenteDaUnidade(u, alvo);
+    if (!task) {
+      this.parar(u, `o entregar pediu implementar sem task pendente nem --criterio: ${linha}`, "c");
+      return "parou";
+    }
+    log(`#${u.card} volta ${guardas.volta} do entregar para o implementar: task ${task.id}`);
+    return "seguir";
+  }
+
+  // Os `k` do registro de QA do head da worktree (`<git-common-dir>/esteira/qa/<card>/<head>.json`); sem registro
+  // legível, nenhum.
+  criteriosDoQa(u) {
+    try {
+      const dirComum = gitOk(u.worktree, "rev-parse", "--path-format=absolute", "--git-common-dir").trim();
+      const head = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+      const reg = JSON.parse(readFileSync(join(dirComum, "esteira", "qa", String(u.card), `${head}.json`), "utf8"));
+      if (reg?.head !== head || !Array.isArray(reg.criterios)) return [];
+      return reg.criterios.map((c) => c?.k).filter((k) => Number.isInteger(k));
+    } catch {
+      return [];
+    }
+  }
+
+  // A task que o `entregar` nomeou, só se for um arquivo da pasta de tasks da unidade (nada de `..`, caminho
+  // normalizado) com status pendente. Senão null.
+  taskPendenteDaUnidade(u, alvo) {
+    if (!alvo || alvo.startsWith("-") || alvo.split(/[\\/]/).includes("..")) return null;
+    const dirTasks = resolve(this.pastaTasks(u));
+    const arquivo = resolve(u.worktree, alvo);
+    if (dirname(arquivo) !== dirTasks || !existsSync(arquivo)) return null;
+    const t = lerPasta(dirTasks).find((x) => resolve(x.arquivo) === arquivo);
+    return t?.status === "pendente" ? t : null;
   }
 
   // ─ reta final (task 7) ─────────────────────────────────────────────────────
@@ -1396,13 +1478,24 @@ class Condutor {
     const h = head();
     // Rodada válida do head: todos os papéis `ok` (um `falhou` nunca vale como sem achados). Vale também a
     // rodada que a retomada achou em disco (`reconciliarPareceres`).
-    const pronta = (u.rodadas || []).find((r) => r.etapa === "codigo" && r.head === h && Object.values(r.papeis || {}).length > 0 && Object.values(r.papeis).every((e) => e === "ok"));
+    const pronta = (u.rodadas || []).find((r) => ehCodigo(r) && r.head === h && rodadaOk(r));
     if (pronta) return pronta.rodada;
     if (!(config.painel?.por_etapa?.codigo || []).length) return SEM_PAINEL;
     if (++guardas.painel > VOLTAS_PAINEL) return this.parar(u, `o painel codigo não fechou uma rodada válida em ${VOLTAS_PAINEL} voltas`), null;
     u.estacao = "painel";
     this.salvar();
-    const r = await this.rodarPainel(u, h);
+    // #177 (critério 3): da segunda rodada em diante, o painel revisa só o delta desde a última rodada válida
+    // da unidade cujo head é ancestral do atual; senão a branch inteira, como antes. Commit novo depois de uma
+    // rodada sem `alta` não para nada: vira aviso (critério 5), para o desvio da regra ficar visível.
+    const anterior = (u.rodadas || []).filter((r) => ehCodigo(r) && rodadaOk(r) && r.head && r.head !== h).at(-1) ?? null;
+    if (anterior && (await this.teveAlta(u, anterior.rodada)) === false) {
+      const frase = "rodada codigo nova sem achado alta na anterior";
+      log(`#${u.card} aviso: ${frase}`);
+      (u.avisos ||= []).push(`${frase} (${anterior.rodada} → head ${h.slice(0, 12)})`);
+      this.salvar();
+    }
+    const delta = anterior && git(u.worktree, "merge-base", "--is-ancestor", anterior.head, h).status === 0 ? anterior.head : null;
+    const r = await this.rodarPainel(u, h, delta);
     if (r.parada) return this.parar(u, r.parada.motivo, r.parada.caso ?? null), null;
     (u.rodadas ||= []).push(r.registro);
     this.salvar();
@@ -1412,7 +1505,7 @@ class Condutor {
       ? s.divergencias.map((d) => `\`${d.achado_id}\`: a favor ${d.papeis_a_favor.join(", ")}, contra ${d.papeis_contra.join(", ")}`)
       : ["nenhuma"];
     this.resumir(u, "painel", s.rodada, [
-      `Painel \`codigo\`, rodada \`${s.rodada}\`, head \`${h.slice(0, 12)}\`: ${papeis.join("; ")}.`,
+      `Painel \`${s.etapa ?? "codigo"}\`, rodada \`${s.rodada}\`, head \`${h.slice(0, 12)}\`${delta ? ` (delta desde \`${delta.slice(0, 12)}\`)` : ""}: ${papeis.join("; ")}.`,
       `Divergências: ${divergencias.join("; ")}.`,
     ]);
     if (!s.ok) return this.prepararEntrega(u, pasta, guardas); // papel falhou: "falhou" nunca vale como sem achados
@@ -1433,7 +1526,20 @@ class Condutor {
 
   // O painel da F1, no próprio processo (E4): cada papel reserva uma unidade do orçamento (gravada antes do
   // disparo) e uma vaga do semáforo global; estouro do orçamento → PARADA caso=d.
-  async rodarPainel(u, head) {
+  // Rodada anterior com achado `alta`? Lido dos pareceres gravados; ilegível → null (não sei: sem aviso).
+  async teveAlta(u, rodada) {
+    try {
+      const painel = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "painel.mjs")).href);
+      const pareceres = painel.lerRodada(join(painel.pastaDePareceres(u.worktree), rodada));
+      return pareceres.some((p) => (p.achados || []).some((a) => a?.severidade === "alta"));
+    } catch (e) {
+      log(`#${u.card} não li os pareceres da rodada ${rodada} (${e.message}); sem aviso`);
+      return null;
+    }
+  }
+
+  // `delta` (sha do head da rodada anterior): etapa `codigo-delta`, `--range <delta>..HEAD` e `--base-ref origin/<base>`.
+  async rodarPainel(u, head, delta = null) {
     const painel = await import(pathToFileURL(join(dirname(ESTE_ARQUIVO), "painel.mjs")).href);
     let estouro = null;
     let ativos = 0;
@@ -1463,10 +1569,11 @@ class Condutor {
     };
     try {
       const { saida } = await painel.executarPainel({
-        etapa: "codigo",
+        etapa: delta ? "codigo-delta" : "codigo",
         cardTexto: `${this.card.repoCompleto}#${u.card}`,
         artefato: this.caminhoSpec(u),
-        range: `origin/${this.est.base}..HEAD`,
+        range: delta ? `${delta}..HEAD` : `origin/${this.est.base}..HEAD`,
+        ...(delta ? { baseRef: `origin/${this.est.base}` } : {}),
         cwd: u.worktree,
         env: { ...process.env, [MARCA_PAINEL]: this.marcaPainel(u) },
         reservar,
@@ -1476,9 +1583,9 @@ class Condutor {
         if (p.executor_pedido === "gpt" && p.executor === "claude") registrarGasto(this.est, `${u.card}-painel-${p.papel}-fallback`);
       }
       this.salvar();
-      log(`#${u.card} painel codigo: rodada ${saida.rodada} (${saida.ok ? "ok" : "com papel falho"})`);
+      log(`#${u.card} painel ${saida.etapa ?? "codigo"}: rodada ${saida.rodada}${delta ? ` (range ${delta.slice(0, 12)}..HEAD)` : ""} (${saida.ok ? "ok" : "com papel falho"})`);
       const registro = {
-        rodada: saida.rodada, etapa: "codigo", head, atual: true, ok: saida.ok,
+        rodada: saida.rodada, etapa: saida.etapa ?? (delta ? "codigo-delta" : "codigo"), head, atual: true, ok: saida.ok,
         papeis: Object.fromEntries(saida.pareceres.map((p) => [p.papel, p.estado])),
       };
       return { saida, registro };
@@ -1585,7 +1692,7 @@ class Condutor {
   // Etapa entregar: a PR abriu (uma vez por PR).
   async resumirEntrega(u, pr) {
     if ((u.resumos || []).includes(`entregar:pr-${pr.number}`)) return;
-    const ultima = (u.rodadas || []).filter((r) => r.etapa === "codigo").at(-1)?.rodada ?? null;
+    const ultima = (u.rodadas || []).filter(ehCodigo).at(-1)?.rodada ?? null;
     const ship = [...u.sessoes].reverse().find((s) => s.estacao === "ship" && s.fim);
     const linha = ship ? this.julgar(ship.id).linha : null;
     const refut = await this.refutados(u, pr.number, ultima);
@@ -1598,12 +1705,13 @@ class Condutor {
 
   // Resumo final, na PR (R10): etapas, rodadas, o que foi refutado e o custo total.
   resumirFinal(u, pr) {
-    const rodadas = (u.rodadas || []).filter((r) => r.etapa === "codigo").map((r) => `\`${r.rodada}\``);
+    const rodadas = (u.rodadas || []).filter(ehCodigo).map((r) => `\`${r.rodada}\``);
     this.resumir(u, "final", `pr-${pr.number}`, [
       `Unidade #${u.card} concluída com a PR #${pr.number} mergeada.`,
       `Etapas resumidas no card: ${(u.resumos || []).map((x) => x.split(":")[0]).filter((x, i, a) => a.indexOf(x) === i).join(", ") || "nenhuma"}.`,
       `Rodadas do painel \`codigo\`: ${rodadas.join(", ") || "nenhuma"}.`,
       `Sessões desta unidade: ${u.sessoes.length}.`,
+      `Travas de sessão: ${(u.travas || []).length}; voltas do entregar para o implementar: ${u.voltas ?? 0}; avisos: ${(u.avisos || []).length}.`,
     ], pr.number);
   }
 

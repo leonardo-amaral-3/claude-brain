@@ -12,14 +12,20 @@
 //   especificar  `#n`                      escreve planning/<pasta>/spec.md e sensibilidade.json (sem commit)
 //   planejar     `<pasta> --card n`        escreve as tasks de cards[n].tasks (sem commit)
 //   implementar  `… --task <arq>`          cria o arquivo do Toca:, vira o ✅ da task (salvo nas ações `*-sem-check`) e commita (Card: #n)
+//   implementar  `<pasta> --card n --criterio k`  commita uma correção (correcao-criterio-<k>.txt) e fecha em `PROXIMO: passo:qa`
 //   entregar     `… --card n`              abre a PR (estado em prs/)
 //   entregar     `… --card n --merge`      mergeia a PR (estado em prs/) e fecha em FIM
-//   qa           `<pasta> --card n [--superficie cli]`  fecha em FIM (o argumento fica no prompt gravado)
+//   qa           `<pasta> --card n [--superficie cli]`  fecha em FIM (o argumento fica no prompt gravado); com
+//                `cards[n].criterios` ([k, …]) grava antes o registro de QA do head em
+//                `<git-common-dir>/esteira/qa/<n>/<head>.json`, todos `verificado`
 //
 // Estado: $FALSO_DIR/claude.json
-//   {duracaoMs, planning, cards: {"<n>": {pasta, fase, tasks: [{nome, onda, dep, toca}]}},
-//    comportamento: {"<chave>": {acao: "parada"|"semlinha"|"dormir"|"trabalhar"|"fora"|"pedir-qa"|"fim"|"fim-sem-check"|"proximo-sem-check",
-//                                 motivo, caminho, duracaoMs, commitar, vezes}}}
+//   {duracaoMs, planning, cards: {"<n>": {pasta, fase, criterios, tasks: [{nome, onda, dep, toca}]}},
+//    comportamento: {"<chave>": {acao: "parada"|"semlinha"|"proximo"|"dormir"|"trabalhar"|"fora"|"pedir-qa"|"fim"|"fim-sem-check"|"proximo-sem-check",
+//                                 motivo, linha, caminho, duracaoMs, commitar, vezes}}}
+// `proximo`: em qualquer estação, não faz nada (com `commitar: true`, commita antes uma correção; com `criarTask:
+// <caminho>`, escreve e commita essa task pendente) e fecha com a `linha` dada, tal qual (ex.:
+// `PROXIMO: passo:implementar <pasta> --card 5 --criterio 1`).
 // `dormir`: fica parado sem escrever nada por `duracaoMs` (padrão 10 min) e depois segue normal; `sujar: <arquivo>`
 // deixa esse arquivo não commitado antes, e `travarIndex: true` deixa um index.lock no git-dir da worktree.
 // `trabalhar`: laço de CPU por `duracaoMs` sem escrever nada (o vigia não pode matá-lo) e depois segue normal.
@@ -136,9 +142,33 @@ if (comportamento.acao === "parada") {
   fim(`Parei.\n\nPARADA caso=${comportamento.caso || "b"}: ${motivo}`);
 }
 if (comportamento.acao === "semlinha") fim("Terminei, mas esqueci a linha de despacho.");
+if (comportamento.acao === "proximo") {
+  await esperar(comportamento.duracaoMs ?? 100);
+  if (comportamento.commitar) {
+    writeFileSync(join(process.cwd(), "correcao.txt"), `correção ${Date.now()} ${process.pid}\n`);
+    git("add", "correcao.txt");
+    git("commit", "-q", "-m", "fix: correção pedida ao entregar", "-m", `Card: #${card}`);
+  }
+  if (comportamento.criarTask) {
+    const alvo = join(process.cwd(), comportamento.criarTask);
+    mkdirSync(dirname(alvo), { recursive: true });
+    writeFileSync(alvo, `❌ Status: Not Started\n\n# Task ${comportamento.criarTask.split("/").pop()}\n`);
+    git("add", comportamento.criarTask);
+    git("commit", "-q", "-m", "docs: task nova pedida ao entregar", "-m", `Card: #${card}`);
+  }
+  fim(`Pedido o próximo passo.\n\n${comportamento.linha || `PROXIMO: passo:qa ${pasta ?? ""} --card ${card}`}`);
+}
 
 if (estacao === "qa") {
   await esperar(comportamento.duracaoMs ?? 100);
+  if (Array.isArray(cfgCard.criterios)) {
+    const head = git("rev-parse", "HEAD").stdout.trim();
+    const comum = git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.trim();
+    const d = join(comum, "esteira", "qa", String(card));
+    mkdirSync(d, { recursive: true });
+    const criterios = cfgCard.criterios.map((k) => ({ k, texto: `critério ${k}`, estado: "verificado", motivo: null, evidencia: null }));
+    writeFileSync(join(d, `${head}.json`), JSON.stringify({ versao: 1, card: Number(card), head, base: process.cwd(), criterios_sha256: null, atualizado: new Date().toISOString(), criterios }));
+  }
   fim(`QA feito.\n\nFIM: qa aprovado`);
 }
 
@@ -176,6 +206,14 @@ if (estacao === "implement") {
   const atual = git("branch", "--show-current").stdout.trim();
   if (branch && atual !== branch) fim(`Branch errada.\n\nPARADA caso=b: a worktree está em ${atual}, esperava ${branch}`);
   await esperar(comportamento.duracaoMs ?? config.duracaoMs ?? 1000);
+  const criterio = opcao(arg, "--criterio");
+  if (criterio !== undefined) {
+    writeFileSync(join(process.cwd(), `correcao-criterio-${criterio}.txt`), `critério ${criterio} corrigido ${Date.now()}\n`);
+    git("add", "-A");
+    const c = git("commit", "-q", "-m", `fix: critério ${criterio} (#${card})`, "-m", `Card: #${card}`);
+    if (c.status !== 0) fim(`Commit falhou.\n\nPARADA caso=c: ${c.stderr.trim()}`);
+    fim(`Critério ${criterio} corrigido.\n\nPROXIMO: passo:qa ${pasta} --card ${card}`);
+  }
 
   const arquivo = resolve(process.cwd(), task); // relativo à raiz, ou absoluto (planning no workspace)
   const texto = readFileSync(arquivo, "utf8");
