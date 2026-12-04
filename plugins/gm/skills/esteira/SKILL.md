@@ -88,8 +88,9 @@ independent.
    without a card is a defect; the PR gate refuses it.
 
 7. **Stops are only R9's.** A `PARADA caso=<a-e>` from a step is shown to the human as one question
-   with its marker, in pt-BR, context before jargon. How the stopping rows map: spec deviation, or a
-   product choice that neither card, spec nor recorded decisions answer → `caso=b`; red test, broken environment,
+   with its marker, in pt-BR, context before jargon. How the stopping rows map: a team decision that
+   contradicts the request (the Relator's exit `3`), an amendment the team refuses twice, or an ambiguous
+   target → `caso=b`; red test, broken environment,
    panel that failed, QA that cannot run → `caso=c`; budget or front ceiling → `caso=d`; release,
    hotfix → `caso=a`; deletion, credential, cloud cost, private data leaving the machine → `caso=e`.
    Anything else the step decides by itself, and you do not ask.

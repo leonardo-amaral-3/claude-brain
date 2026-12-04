@@ -32,7 +32,8 @@ Right after each `painel.mjs` that exits `0`: write the argument file (below) an
   finding is `corrigido`); `nao-aplicar` does not (in `codigo`, it is `refutado` with the evidence of
   the `porque`, and the `concorda:` comes from the panel's divergence). A relato with `atalho: true`:
   treat each finding as before, with evidence — the shortcut never orders a false positive fixed.
-  Then `node "<skills>/_esteira/lib/ata.mjs" --relato <relato>`.
+  Then `node "<skills>/_esteira/lib/ata.mjs" --card <owner>/<repo>#<n> --relato <relato>`, where
+  `<relato>` is the file `relator.mjs` wrote, `<git-common-dir>/esteira/relatos/<rodada>.json`.
 - `3` → record the ata (`ata.mjs --relato`, which marks the item `aguarda-humano`) and close
   `PARADA caso=b: <decisão> contradiz o pedido — <o trecho na forma que o relato permite publicar>`,
   with `<!-- gm:parada caso=b -->` on the card question, context before jargon, and both exits.
@@ -56,7 +57,7 @@ mode `0600` — never inside the working tree: `relator.mjs` refuses it. No huma
 
 When the session decides by itself one of the front's decision rows (route, depth, slicing), write
 the item (`fechamento: sessao`, `regra: "<skill> · <linha da tabela>"`, `votos: []`) and run
-`node "<skills>/_esteira/lib/ata.mjs" --item <arquivo>`. Exit `1` does not stop the front: say in the
+`node "<skills>/_esteira/lib/ata.mjs" --card <owner>/<repo>#<n> --item <arquivo>`. Exit `1` does not stop the front: say in the
 final report that the ata is pending; the journal publishes it on the next call. The ata does not
 replace `lembrar`: both are done.
 

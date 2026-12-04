@@ -21,7 +21,8 @@ Right after each `painel.mjs` that exits `0`: write the argument file (below) an
   finding is `corrigido`); `nao-aplicar` does not (in `codigo`, it is `refutado` with the evidence of
   the `porque`, and the `concorda:` comes from the panel's divergence). A relato with `atalho: true`:
   treat each finding as before, with evidence — the shortcut never orders a false positive fixed.
-  Then `node "<skills>/_esteira/lib/ata.mjs" --relato <relato>`.
+  Then `node "<skills>/_esteira/lib/ata.mjs" --card <owner>/<repo>#<n> --relato <relato>`, where
+  `<relato>` is the file `relator.mjs` wrote, `<git-common-dir>/esteira/relatos/<rodada>.json`.
 - `3` → record the ata (`ata.mjs --relato`, which marks the item `aguarda-humano`) and close
   `PARADA caso=b: <decisão> contradiz o pedido — <o trecho na forma que o relato permite publicar>`,
   with `<!-- gm:parada caso=b -->` on the card question, context before jargon, and both exits.
@@ -45,7 +46,7 @@ mode `0600` — never inside the working tree: `relator.mjs` refuses it. No huma
 
 When the session decides by itself one of the front's decision rows (route, depth, slicing), write
 the item (`fechamento: sessao`, `regra: "<skill> · <linha da tabela>"`, `votos: []`) and run
-`node "<skills>/_esteira/lib/ata.mjs" --item <arquivo>`. Exit `1` does not stop the front: say in the
+`node "<skills>/_esteira/lib/ata.mjs" --card <owner>/<repo>#<n> --item <arquivo>`. Exit `1` does not stop the front: say in the
 final report that the ata is pending; the journal publishes it on the next call. The ata does not
 replace `lembrar`: both are done.
 
@@ -149,8 +150,9 @@ task stops halfway on a deviation. Which path applies depends on who could have 
   here: rewriting an approved contract is what the `especificar` step refuses on a phase. Instead measure here, in this
   session, each premise the tasks depend on, list them with proof and result in the summary of the breakdown, and open
   that summary with one line: `Contrato aprovado sem ## Premissas medidas — as premissas das tasks foram medidas aqui.`
-  A premise that fails its measurement is a deviation from the contract → `PARADA caso=b: premissa <x> falhou, a spec
-  precisa de emenda`, with the output that proves it.
+  A premise that fails its measurement is a deviation from the contract: amend it as a team (`## Relator e ata` ›
+  *Amend as a team*, with the output that proves it as *what the measurement showed*) and carry on planning under the
+  amended spec. `PARADA caso=b` only on the Relator's exit `3` or a second refused amendment.
 
 Each task's `Context` names the premise lines it leans on — from the spec's section or from the breakdown summary.
 
@@ -275,9 +277,11 @@ Epic: the comment goes on the **child** card, never the parent.
 3. **The panel over the plan.** Concatenate the task files (or the breakdown summary) into one artifact file outside the
    tree and run `node "<skills>/_esteira/painel.mjs" plano --card <repo>#<n> --artefato <arquivo>`. The `plano` stage runs
    `arquiteto` and `dev-dominio`; it exits `0` only when every opinion is `ok` (a `falhou` is never "no findings": run it
-   again, or `PARADA caso=c` with the output). Every `alta` finding changes the plan (and the plan is validated again) or
-   is refuted with evidence in the report; a divergence between roles goes to the report as it is. The opinions are
-   recorded by the panel itself — do not transcribe them.
+   again, or `PARADA caso=c` with the output). Then **close the round with the Relator** (`## Relator e ata` › *Close
+   every round*), `--tema "Plano"`: a divergence between roles goes to the second round and the Relator decides it. Every
+   `aplicar` changes the plan (and the plan is validated again); every `nao-aplicar` stays out with the relato's reason in
+   the report; in a relato with `atalho: true`, every `alta` finding changes the plan or is refuted with evidence. The
+   opinions are recorded by the panel itself and the decisions by `ata.mjs` — do not transcribe them.
 4. **Mirror and record.** Create or update the `<!-- gm:tasks -->` comment, then `mcp__brain__lembrar` with the durable
    decisions of the breakdown (why this cut, what was discarded). One comment on the card per stage.
 
@@ -287,7 +291,8 @@ The last line of the final answer is the protocol line of `## Convenções de sa
 
 - `PROXIMO: passo:implementar <pasta> --card <n> --task <primeira task da onda 1>` — plan written, validated, mirrored.
 - `PARADA caso=<a-e>: <motivo em uma frase>` — only the stops of `## Modo despachado` (above all `caso=b` for a spec that
-  needs an amendment or a card that exceeds the ceiling, `caso=c` for a panel that failed or a missing environment),
+  contradicts the request (Relator exit `3`), an amendment refused twice or a card that exceeds the ceiling, `caso=c` for a
+  panel or a Relator that failed or a missing environment),
   with `<!-- gm:parada caso=<a-e> -->` on any question that reaches the card.
 - `FIM: <resumo>` — only when there is nothing left to implement.
 

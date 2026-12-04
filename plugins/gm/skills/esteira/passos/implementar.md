@@ -8,7 +8,8 @@ blocks below, `<Base directory for this skill>` means `<skills>/esteira` (absolu
 
 The argument names the task file (relative to the repo root), either alone or as `<pasta> --task <task file>`;
 `<pasta>` without `--task` leaves the choice to step 3 of `## Entrada`. The dispatcher may add `--card <n>` and
-`--branch <b>`. No human is in the session: the dispatch hands the front over, so `## Modo despachado` decides the
+`--branch <b>`, and after a wave it may open the **amendment mode**, `<pasta> --emenda <arquivo>[,<arquivo>…]
+[--juntadas <ids>]` (`## Entrada`, item 6). No human is in the session: the dispatch hands the front over, so `## Modo despachado` decides the
 commit and the artifacts of the card, and stops only at the cases of R9 (`gm:parada`).
 
 ## Entrada
@@ -27,6 +28,16 @@ commit and the artifacts of the card, and stops only at the cases of R9 (`gm:par
    joined them into the branch). Pending → `PARADA caso=c: dependência <id> não está ✅`.
 5. **Board.** Card not yet in 🔨 Implementação or beyond → move it (ids from the workspace `CLAUDE.md` `## Board`;
    card off the board → `gh project item-add` first). Missing `project` scope → say so in the card summary, don't block.
+6. **Amendment mode** (`--emenda <arquivo>[,<arquivo>…] [--juntadas <ids>]`). Only the sequential session the conductor
+   opens after a wave in which task sessions proposed amendments; it runs no task, so items 3 and 4 do not apply. Read
+   every proposal file (they live in `<git-common-dir>/esteira/emendas/`, written by item 4 of `## Relator e ata` ›
+   *Amend as a team*). Each task in `--juntadas` was joined into the branch by the same wave, under the decision the
+   amendment changes: read its diff against the proposals and, when the amendment affects it, include in the amendment
+   the adjustment task it needs. Then run *Amend as a team* items 1–3 with **all** the proposals as one amendment, in
+   **one** round (one panel, one Relator); `--tema "Emenda <AAAA-MM-DD>-<k> · <título>"`. Exit `0` → commit on the card's
+   branch what changed inside the repo (`spec.md` and `tasks/` when the planning lives in it), trailer `Card: #<n>`,
+   push it, and close `PROXIMO: passo:implementar <pasta> --card <n>` — the new or adjusted task enters the next wave.
+   Exit `3`, a second `4`, or a Relator that fails twice → the `PARADA` that *Amend as a team* names.
 
 ## Política do workspace
 
@@ -62,9 +73,11 @@ The task file is your prompt: implement only its `## Scope`, following the spec 
 changed**: the decision (desvio), the slicing (fatiamento), or nothing in this task at all (achado).
 
 **Deviation protocol — the spec's decision was wrong.** Reality in the code contradicts it (wrong assumption, missing
-case, a better path that changes a decision). Stop implementing that part. The dispatched session does not decide the
-spec: `PARADA caso=b: desvio da spec — <o que a spec decidiu · o que o código mostrou · a emenda proposta>`. Never
-deviate silently: the spec must never become historical fiction.
+case, a better path that changes a decision). Stop implementing that part and undo your own draft of it (*Amend as a
+team*, item 4, last sentence). The session does not decide the spec alone, and it does not stop either: it amends as a
+team (`## Relator e ata` › *Amend as a team*) and, with exit `0`, carries on the task under the amended spec.
+`PARADA caso=b` only on the Relator's exit `3` or a second refused amendment. Never deviate silently: the spec must
+never become historical fiction.
 
 **Slicing protocol — the spec is right, the task is too big.** The scope holds 2+ independent parts, each with its own
 test; or the diff is growing into something nobody can review as one unit. Stop **before** writing more code. The spec
@@ -75,8 +88,11 @@ card's `<!-- gm:tasks -->` comment, and close with `PROXIMO: passo:implementar <
 a split that pushes the card past **6–8 tasks total** means it is an epic in disguise → `PARADA caso=b: card grande
 demais para tasks — fatiar em cards`.
 
-**Task mode** (the argument carries `--task`): a deviation, a slicing or an amendment write `spec.md` or new task files
-outside `Toca:`, so they are a stop: `PARADA caso=b: desvio em modo task, o condutor não fatia nem emenda`.
+**Task mode** (the argument carries `--task`): the session never writes `spec.md` nor task files outside `Toca:`.
+A deviation follows item 4 of *Amend as a team*: the proposal goes to `<git-common-dir>/esteira/emendas/`, the task stays
+`❌`, the session undoes only what it wrote, and closes `PROXIMO: passo:implementar <pasta> --card <n> --emenda <arquivo>`;
+the conductor opens the amendment session after the wave. A slicing in task mode is still a stop:
+`PARADA caso=b: fatiamento em modo task, o condutor não fatia`.
 
 **Findings protocol — it is real, and it is not this task.** A pre-existing bug, adjacent debt, a second front the spec
 never saw. Do not fix it, not even "já que estou aqui". Sort it:
@@ -92,8 +108,10 @@ never saw. Do not fix it, not even "já que estou aqui". Sort it:
 ## Fim da fila
 
 Every task `✅` and no spec decision fell → the work is done: close with `PROXIMO: passo:entregar <pasta> --card <n>`. A decision
-fell after the last task → it is a deviation: `PARADA caso=b: decisão caiu depois da última task — <qual · evidência ·
-nota proposta>`. The dispatched session never writes the amendment by itself.
+fell after the last task → it is a deviation: amend as a team (`## Relator e ata` › *Amend as a team*, with the task the
+amendment calls for) and close `PROXIMO: passo:implementar <pasta> --card <n>`, so the new task gets its own session.
+The session never writes the amendment without the panel and the Relator; `PARADA caso=b` only on exit `3` or a second
+refused amendment.
 
 ## Conferir o Toca: antes do commit
 
@@ -117,14 +135,16 @@ never commit red. With no human in the session the commit and the push are decid
 
 The last line of the final answer is the protocol line of `## Convenções de saída` below, exactly one of:
 
-- `PROXIMO: passo:implementar <próxima task>` — tasks remain (one task per session; the next one gets its own);
+- `PROXIMO: passo:implementar <próxima task>` — tasks remain (one task per session; the next one gets its own), or an
+  amendment created one (`## Fim da fila`, amendment mode);
 - `PROXIMO: passo:entregar <pasta> --card <n>` — every task is `✅`: the next step opens the PR;
 - `PARADA caso=<a-e>: <motivo em uma frase>` — with the `<!-- gm:parada caso=<a-e> -->` marker in the card comment;
 - `FIM: <resumo>` — only when there is nothing left to deliver, and never in task mode.
 
 In **task mode** (`--task`) the task is one piece of a wave, never the whole delivery: close with a `PROXIMO` —
 `PROXIMO: passo:implementar <pasta> --card <n>` while tasks remain, `PROXIMO: passo:entregar <pasta> --card <n>` when every task
-is `✅` (`## Fim da fila`). Either way the dispatcher joins the task and decides what comes next. The dispatcher accepts
+is `✅` (`## Fim da fila`), and `PROXIMO: passo:implementar <pasta> --card <n> --emenda <arquivo>` when the task found a
+deviation (the task stays `❌`). Either way the dispatcher joins the task and decides what comes next. The dispatcher accepts
 `FIM` only when the task is `✅` in the last commit, and stops the front with `caso=c` otherwise.
 
 Before it, one short summary in the card (prefix the dispatch gives): the verification result first, then a risk-ranked
@@ -146,7 +166,8 @@ Right after each `painel.mjs` that exits `0`: write the argument file (below) an
   finding is `corrigido`); `nao-aplicar` does not (in `codigo`, it is `refutado` with the evidence of
   the `porque`, and the `concorda:` comes from the panel's divergence). A relato with `atalho: true`:
   treat each finding as before, with evidence — the shortcut never orders a false positive fixed.
-  Then `node "<skills>/_esteira/lib/ata.mjs" --relato <relato>`.
+  Then `node "<skills>/_esteira/lib/ata.mjs" --card <owner>/<repo>#<n> --relato <relato>`, where
+  `<relato>` is the file `relator.mjs` wrote, `<git-common-dir>/esteira/relatos/<rodada>.json`.
 - `3` → record the ata (`ata.mjs --relato`, which marks the item `aguarda-humano`) and close
   `PARADA caso=b: <decisão> contradiz o pedido — <o trecho na forma que o relato permite publicar>`,
   with `<!-- gm:parada caso=b -->` on the card question, context before jargon, and both exits.
@@ -170,7 +191,7 @@ mode `0600` — never inside the working tree: `relator.mjs` refuses it. No huma
 
 When the session decides by itself one of the front's decision rows (route, depth, slicing), write
 the item (`fechamento: sessao`, `regra: "<skill> · <linha da tabela>"`, `votos: []`) and run
-`node "<skills>/_esteira/lib/ata.mjs" --item <arquivo>`. Exit `1` does not stop the front: say in the
+`node "<skills>/_esteira/lib/ata.mjs" --card <owner>/<repo>#<n> --item <arquivo>`. Exit `1` does not stop the front: say in the
 final report that the ata is pending; the journal publishes it on the next call. The ata does not
 replace `lembrar`: both are done.
 
