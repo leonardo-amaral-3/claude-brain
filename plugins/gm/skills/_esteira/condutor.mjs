@@ -365,6 +365,8 @@ async function avisosCmd(o) {
   }
   let prazoS = VIGIA_PRAZO_MAX_S;
   if (o.prazo !== undefined) {
+    // `--prazo` sem valor chega como `true`, e `Number(true)` é 1: um vigia de 1 s relançado em laço.
+    if (o.prazo === true) return erroArg("--prazo sem valor");
     prazoS = Number(o.prazo);
     if (!(prazoS > 0)) return erroArg(`--prazo inválido: ${o.prazo}`);
     prazoS = Math.min(prazoS, VIGIA_PRAZO_MAX_S);

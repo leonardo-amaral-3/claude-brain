@@ -1725,6 +1725,7 @@ console.log("#175 aviso: sem vigia, a parada sem entrega é erro do condutor; do
   afirmar(dois.every((x) => x.codigo === 0) && dois.reduce((s, x) => s + x.linhas.length, 0) === 1, `dois vigias ao mesmo tempo → o aviso sai em um só (${dois.map((x) => x.linhas.length)})`);
   const terminal = await vigia(mu, 5).fim;
   afirmar(terminal.codigo === 0 && terminal.linhas.length === 1 && terminal.linhas[0].terminal === true && terminal.linhas[0].unidades[0].card === 5, "avisos --seguir com estado terminal e nada pendente → terminal, código 0");
+  afirmar(rodar("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(5), "--seguir", "--prazo"], { env: mu.env }).status === 2, "avisos --prazo sem valor → 2 (e não um vigia de 1 s)");
   afirmar(rodar("node", [CONDUTOR, "avisos"], { env: mu.env }).status === 2 && rodar("node", [CONDUTOR, "avisos", "--dir", join(mu.w, "nada")], { env: mu.env }).status === 2, "avisos sem --dir ou sem estado → 2");
 }
 
