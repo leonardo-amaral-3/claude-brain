@@ -178,6 +178,9 @@ export function avaliarAchado(achado, linha, ctx) {
   if (m) {
     // `cardDaPr === null`: quem chama não achou o card da PR (sem `Card: #n` na primeira linha, nem `--card`):
     // sem ele não há como saber se o card é o da própria PR, e a recusa fecha. `undefined` = não se aplica.
+    // Achado do `seguranca` nunca vai a card (#177): o repo pode ser público, e o card publicaria título e
+    // arquivo:linha. Só `corrigido` ou `refutado`.
+    if (achado.papel === "seguranca") return recusa(`card #${m[1]}: achado do seguranca não vai a card (repo pode ser público); só corrigido ou refutado`);
     if (ctx.cardDaPr === null) return recusa(`card #${m[1]}: o card da PR não é conhecido (\`Card: #n\` na primeira linha do corpo, ou --card)`);
     if (ctx.cardDaPr !== undefined && Number(m[1]) === Number(ctx.cardDaPr)) return recusa(`card #${m[1]} é o card da própria PR: não adia nada`);
     const card = ctx.card(Number(m[1]));

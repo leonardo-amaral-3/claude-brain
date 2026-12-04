@@ -86,6 +86,7 @@ afirmar(/não cita a PR/.test(julga(media, "card #12").motivo ?? ""), "card que 
 afirmar(/não existe/.test(julga(media, "card #99").motivo ?? ""), "card inexistente é recusado");
 afirmar(/card da própria PR/.test(avaliarAchado(media, "card #10", { ...ctx, cardDaPr: 10 }).motivo ?? ""), "card #n com o card da própria PR é recusado: não adia nada");
 afirmar(avaliarAchado(media, "card #10", { ...ctx, cardDaPr: 117 }).ok, "outro card, com o card da PR conhecido, vale");
+afirmar(/achado do seguranca não vai a card/.test(julga({ ...media, papel: "seguranca" }, "card #10").motivo ?? ""), "achado do seguranca em card # é recusado, mesmo com o card aberto e citando a PR");
 {
   const { cardDaIssue, cardDoCorpoDaPr } = await import(join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "tratamento.mjs"));
   const aut = new Set(["dono"]);
