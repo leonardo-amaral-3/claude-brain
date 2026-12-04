@@ -1675,7 +1675,14 @@ console.log("#175 aviso: PARADA caso=b com o vigia rodando — notificado, entre
   const mu = mundoSolo({ claude: { comportamento: { "implement:5:1": { acao: "parada", motivo: "escolha de produto sem consenso", caso: "b" } } } });
   mu.env = { ...mu.env, GM_FRENTE_AVISO_ESPERA_MS: "20000" };
   const ini = mu.iniciar();
-  afirmar(ini.json && ini.json.vigia === `node ${CONDUTOR} avisos --dir ${mu.estadoDir(5)} --seguir`, `iniciar imprime vigia com o caminho absoluto (${ini.json && ini.json.vigia})`);
+  afirmar(ini.json && ini.json.vigia === `node '${CONDUTOR}' avisos --dir '${mu.estadoDir(5)}' --seguir`, `iniciar imprime vigia com o caminho absoluto entre aspas (${ini.json && ini.json.vigia})`);
+  if (process.platform !== "win32") {
+    // O shell devolve os caminhos intactos, mesmo com espaço e aspas simples (o vigia é rodado no Bash pela sessão).
+    const esquisito = "/tmp/com espaço/it's $HOME";
+    const cmd = ini.json.vigia.replace(`'${mu.estadoDir(5)}'`, `'${esquisito.replace(/'/g, `'\\''`)}'`).replace(/^node /, "printf '%s\\n' ");
+    const r = rodar("sh", ["-c", cmd]);
+    afirmar(r.stdout.split("\n")[3] === esquisito, `aspas do vigia sobrevivem ao shell (${JSON.stringify(r.stdout)})`);
+  }
   const t0 = Date.now();
   const v = vigia(mu, 5);
   const r = await Promise.race([v.fim, dormir(60000).then(() => null)]);

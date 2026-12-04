@@ -279,7 +279,10 @@ function iniciar(o) {
 }
 
 // O comando que a sessão orquestradora lança em segundo plano logo depois do `iniciar` (#175).
-const comandoDoVigia = (dir) => `node ${ESTE_ARQUIVO} avisos --dir ${dir} --seguir`;
+// A sessão roda essa string no Bash: cada caminho vai entre aspas simples, para espaço ou metacaractere no caminho
+// da instalação ou no CLAUDE_CONFIG_DIR não quebrar o comando nem mudar o que ele faz.
+const aspasShell = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const comandoDoVigia = (dir) => `node ${aspasShell(ESTE_ARQUIVO)} avisos --dir ${aspasShell(dir)} --seguir`;
 
 // ── estado ──────────────────────────────────────────────────────────────────
 const resumoDasUnidades = (est) =>
