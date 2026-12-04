@@ -3,7 +3,7 @@
 // avisos de parada. O notificador é um script falso em pasta temporária (`GM_ESTEIRA_NOTIFICADOR`), que grava
 // os argumentos que recebeu: nenhum `notify-send` de verdade, sem rede, sem `claude`, sem `gh`.
 // Uso: node scripts/aviso-teste.mjs — sai 0 se tudo passa, 1 se algo falha, 2 se o teste não pôde rodar.
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -87,6 +87,21 @@ chmodSync(falso, 0o755);
   delete env.GM_ESTEIRA_NOTIFICADOR;
   const w = notificar(a, { env, plataforma: "win32" });
   afirmar(w.ok === false && w.via === null && w.erro === "sem notificador para win32; defina GM_ESTEIRA_NOTIFICADOR", `plataforma sem notificador → ok:false com o erro (${w.erro})`);
+
+  // notify-send no Linux: o motivo é texto de sessão; um que comece com `--` não pode virar opção.
+  if (posix) {
+    const bin = join(casa, "bin");
+    mkdirSync(bin, { recursive: true });
+    const ns = join(bin, "notify-send");
+    writeFileSync(ns, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(falso)} "$@"\n`);
+    chmodSync(ns, 0o755);
+    rmSync(registro, { force: true });
+    const perigoso = gravarAviso(dir, { card: "dono/repo#175", unidade: 175, estacao: "qa", caso: "b", motivo: "--icon=/tmp/x", agora: 6 });
+    const n = notificar(perigoso, { env: { ...env, PATH: `${bin}:${env.PATH}` }, plataforma: "linux" });
+    const recebidos = existsSync(registro) ? JSON.parse(readFileSync(registro, "utf8")) : [];
+    afirmar(n.ok === true && n.via === "notify-send", `notify-send falso chamado (${JSON.stringify(n)})`);
+    afirmar(recebidos[0] === "-a" && recebidos[1] === "esteira" && recebidos[2] === "--" && recebidos[4].startsWith("--icon"), `notify-send recebe \`--\` antes do título e do corpo (${JSON.stringify(recebidos)})`);
+  }
 }
 
 // 3. marcarEntregue / entrega: `wx`, a segunda não reescreve.

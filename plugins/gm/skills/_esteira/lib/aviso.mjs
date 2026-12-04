@@ -67,7 +67,7 @@ export function notificar(aviso, { env = process.env, plataforma = process.platf
   if (env.GM_ESTEIRA_NOTIFICADOR) {
     [cmd, args, via] = [env.GM_ESTEIRA_NOTIFICADOR, [titulo, corpo], "GM_ESTEIRA_NOTIFICADOR"];
   } else if (plataforma === "linux") {
-    [cmd, args, via] = ["notify-send", ["-a", "esteira", titulo, corpo], "notify-send"];
+    [cmd, args, via] = ["notify-send", ["-a", "esteira", "--", titulo, corpo], "notify-send"];
   } else if (plataforma === "darwin") {
     args = ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", titulo, corpo];
     [cmd, via] = ["osascript", "osascript"];
