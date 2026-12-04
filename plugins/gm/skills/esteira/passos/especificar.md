@@ -62,8 +62,13 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
    Stop only when zero decisions remain for the implementer.
 5. **Acceptance criteria come first.** If the card lacks `## Critérios de aceite`, derive 1–3 verifiable *pronto quando…*
    bullets from the *Direção*; they seed `## Requisitos & critérios de aceite` and are what the QA step runs as a user.
-6. **Write `planning/<n>-<slug>/spec.md`** (short kebab slug from the title; reuse the folder if it exists; the spec of an epic
-   lives in the epic's folder), with the exact section names of `## Modelo da spec` — downstream steps machine-read them:
+6. **Write `<specs>/<n>-<slug>/spec.md`** (short kebab slug from the title; reuse the folder if it exists; the spec of an epic
+   lives in the epic's folder), with the exact section names of `## Modelo da spec` — downstream steps machine-read them.
+   `<specs>` is the `raiz` printed by `node "<skills>/_esteira/lib/lugar-specs.mjs" --repo <root of the session's repo>
+   --ref origin/<base>` (60 s timeout; the same script and the same `ref` the conductor uses to find the spec afterwards, so
+   the two never disagree): the `Specs` line of `## Convenções da esteira` in the repo `CLAUDE.md`, else the workspace one,
+   else `<repo>/planning`. Exit `2` → `PARADA caso=c: <stderr>`. Every later mention of the written `spec.md`, its
+   `sensibilidade.json` and its `tasks/` in this step means that folder under `<specs>`.
 
    (the template is `## Modelo da spec`, below.)
 
