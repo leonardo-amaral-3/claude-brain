@@ -190,12 +190,15 @@ export function avaliar({ pr, checks, atualizada, g4, g4Novo = null, sensivel, d
 /**
  * A dispensa da condição `sensivel` (#177, critério 1). Só se aplica com `soFailClosed === true` (ausente ou de
  * outro tipo é `false`: recusa como antes, fail-closed). Devolve null quando não se aplica; senão
- * `{ok, nota, motivo}`, com o primeiro motivo de recusa na ordem: segundo humano, portão novo, `alta` do
+ * `{ok, nota, motivo}`, com o primeiro motivo de recusa na ordem: base da PR, segundo humano, portão novo, `alta` do
  * `seguranca` no código, rodada de código, elo da cadeia sem parecer `ok` do `seguranca`, rodada da spec. A nota leva rótulos, nunca caminho (o repo pode ser público).
  */
-export function avaliarDispensa({ sensivel, humano, g4Novo, spec, base }) {
+export function avaliarDispensa({ sensivel, humano, g4Novo, spec, base, baseDaPr = base, motivoDaBase = false }) {
   if (sensivel?.sensivel !== true || sensivel.soFailClosed !== true) return null;
   const nega = (motivo) => ({ ok: false, nota: null, motivo });
+  // A dispensa vale só para a PR cuja base é a `--base` (decisão 16): o `Segundo humano` é lido de
+  // origin/<base>, e uma PR empilhada por `Motivo da base` deixaria quem chama escolher essa ref.
+  if (motivoDaBase || baseDaPr !== base) return nega("PR fora da base (empilhada por Motivo da base ou base diferente da --base)");
   if (humano?.valor !== "nao") return nega("sem segundo humano não declarado");
   if (!g4Novo) return nega("regra antiga (sem gm:parecer) nunca dispensa");
   if (g4Novo.altaDeSegurancaNoCodigo) return nega(`alta do seguranca no código (${g4Novo.altaDeSegurancaNoCodigo})`);
@@ -449,6 +452,8 @@ function ler(argv) {
       ? lerRodadaDaSpec({ cwd: process.cwd(), card: cardDaPrConferido(pr.body, pr.headRefName), repo, textoDaSpec })
       : null,
     base,
+    baseDaPr: pr.baseRefName,
+    motivoDaBase: temMotivoDaBase(textoDaSpec),
   });
 
   const veredito = avaliar({

@@ -469,8 +469,8 @@ try {
     const limpos = [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), cp(parecerCod("seguranca")), g4()];
     const cfg = join(raiz, "config-177.json");
     writeFileSync(cfg, JSON.stringify({ autores: ["dono"] }));
-    const pr177 = ({ comentarios = limpos, head = hy, branch = "feat/81-y", base = "dev", spec = spec2, issues = {}, extra = [] } = {}) => {
-      writeFileSync(arquivoCenario, JSON.stringify({ pr: { state: "OPEN", baseRefName: base, mergeable: "MERGEABLE", headRefOid: head, headRefName: branch, body: "Card: #81\nx", comments: comentarios }, checks: [], issues }));
+    const pr177 = ({ comentarios = limpos, head = hy, branch = "feat/81-y", base = "dev", basePr = base, spec = spec2, issues = {}, extra = [] } = {}) => {
+      writeFileSync(arquivoCenario, JSON.stringify({ pr: { state: "OPEN", baseRefName: basePr, mergeable: "MERGEABLE", headRefOid: head, headRefName: branch, body: "Card: #81\nx", comments: comentarios }, checks: [], issues }));
       const r = spawnSync(process.execPath, [script, "--repo", "o/r", "--pr", "7", "--spec", spec, "--base", base, "--ci", "nao", "--config", cfg, ...extra], { cwd: c2, encoding: "utf8", timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: arquivoCenario, ...ambienteGit } });
       try { return JSON.parse(r.stdout.trim()); } catch { return { erro: r.stderr }; }
     };
@@ -491,6 +491,19 @@ try {
     registrar({ ...soFail, deploy: ["confianca-baixa"] });
     afirmar(pr177()?.pode === true, "`confianca-baixa` conta como fail-closed");
     registrar(soFail);
+
+    // A dispensa vale só para a PR cuja base é a --base: empilhada por `Motivo da base`, o --base escolheria de
+    // onde o `Segundo humano` é lido.
+    const specMotivo = join(raiz, "spec-motivo", "spec.md");
+    mkdirSync(dirname(specMotivo), { recursive: true });
+    const textoMotivo = texto2.replace(/^## Execution\n/m, "## Execution\n- Motivo da base: depende de outra PR\n");
+    writeFileSync(specMotivo, textoMotivo);
+    const regMotivo = JSON.parse(readFileSync(reg2, "utf8"));
+    regMotivo.rodadas[0].sha256 = createHash("sha256").update(textoMotivo).digest("hex");
+    writeFileSync(join(dirname(specMotivo), "sensibilidade.json"), JSON.stringify(regMotivo));
+    afirmar(/Motivo da base/.test(readFileSync(specMotivo, "utf8")), "(a spec do caso traz `Motivo da base` no ## Execution)");
+    saida = pr177({ basePr: "outra", spec: specMotivo });
+    afirmar(saida?.condicoes.base === true && saida.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("dispensa negada: PR fora da base")), "PR empilhada por Motivo da base, --base com o \"não\" → a dispensa é negada");
 
     saida = pr177({ base: "base-sem" });
     afirmar(saida?.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("dispensa negada: sem segundo humano não declarado")), "CLAUDE.md da base sem a linha → recusa, com o motivo");
