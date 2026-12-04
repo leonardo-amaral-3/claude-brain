@@ -193,6 +193,12 @@ async function proverPasta({ wt, checkout, base, env, instalar }, { pasta, lockf
     const detalhe = dif.status === 1 ? (lista.stdout || "").trim() : `git diff ${base}: ${(dif.stderr || "").trim()}`;
     return item("falhou", detalhe, "package.json ou configuração do instalador mudados pela branch: pede olho humano");
   }
+  // O `git diff <base>` só vê arquivo versionado: um `.npmrc` não versionado (ignorado ou não), deixado numa
+  // worktree reaproveitada, mudaria o registry ou os scripts do `npm ci` sem passar pela guarda acima.
+  const soltos = git(wt, ["ls-files", "--others", "-z", "--", ...configs]);
+  if (soltos.status !== 0) return item("falhou", `git ls-files --others: ${(soltos.stderr || "").trim()}`, "configuração do instalador ilegível: pede olho humano");
+  const listaSoltos = soltos.stdout.split("\0").filter(Boolean);
+  if (listaSoltos.length) return item("falhou", listaSoltos.join("\n"), "configuração do instalador fora do git na worktree: pede olho humano");
 
   const [cmd, args] = LOCKFILES[lockfile];
   const r = await instalar(cmd, args, {

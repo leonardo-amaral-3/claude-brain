@@ -4,9 +4,9 @@
 // brinquedo em pasta temporária; o instalador é injetado (nada de `npm` de verdade, nada de rede, nem `claude`
 // nem `gh`). Uso: node scripts/ambiente-teste.mjs — sai 0 se tudo passa, 1 se algo falha.
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -146,6 +146,24 @@ afirmar(Object.isFrozen(LOCKFILES) && Object.isFrozen(ENV_INSTALADOR), "LOCKFILE
   git(wt, "commit", "-q", "-m", "npmrc");
   const r = await proverDependencias({ wt, checkout: co, base: "dev", instalar: nuncaInstala });
   afirmar(r[0].acao === "falhou" && r[0].detalhe === ".npmrc", `.npmrc novo na branch → falhou sem instalar (${JSON.stringify(r)})`);
+}
+// 5c. `.npmrc` fora do git (não versionado, ou ignorado) numa worktree reaproveitada: o `git diff` não o vê, a
+// guarda de arquivos soltos sim → falhou sem chamar instalar.
+{
+  const { co, wt } = novoCaso({ nmNoCheckout: false });
+  writeFileSync(join(wt, ".npmrc"), "registry=http://outro.invalid/\n");
+  const r = await proverDependencias({ wt, checkout: co, base: "dev", instalar: nuncaInstala });
+  afirmar(r[0].acao === "falhou" && /fora do git/.test(r[0].motivoCurto) && r[0].detalhe === ".npmrc", `.npmrc não versionado → falhou sem instalar (${JSON.stringify(r)})`);
+}
+{
+  const { co, wt } = novoCaso({ nmNoCheckout: false });
+  const exclude = git(wt, "rev-parse", "--git-path", "info/exclude").trim();
+  const arqExclude = isAbsolute(exclude) ? exclude : join(wt, exclude);
+  mkdirSync(dirname(arqExclude), { recursive: true });
+  appendFileSync(arqExclude, ".npmrc\n");
+  writeFileSync(join(wt, ".npmrc"), "script-shell=/tmp/x.sh\n");
+  const r = await proverDependencias({ wt, checkout: co, base: "dev", instalar: nuncaInstala });
+  afirmar(r[0].acao === "falhou" && /fora do git/.test(r[0].motivoCurto) && r[0].detalhe === ".npmrc", `.npmrc ignorado → falhou sem instalar (${JSON.stringify(r)})`);
 }
 
 // 6. Instalar falha → falhou, stderr no detalhe e não no motivoCurto.
