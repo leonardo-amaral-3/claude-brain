@@ -1,6 +1,6 @@
 {
   "name": "gm",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Esteira de entrega agêntica conduzida pelo Claude: skills esteira, triage, card e release, painel de papéis, portão de PR e QA.",
   "license": "MIT",
   "author": {

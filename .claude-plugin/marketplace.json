@@ -9,13 +9,13 @@
       "name": "brain",
       "source": "./plugins/brain",
       "description": "Memória e contexto do produto para o Claude Code",
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "name": "gm",
       "source": "./plugins/gm",
       "description": "Esteira de entrega agêntica conduzida pelo Claude",
-      "version": "0.2.0"
+      "version": "0.3.0"
     }
   ],
   "description": "Brain for Work: product memory for Claude Code (local hybrid index over specs, code, cards, PRs and decisions) plus an agentic delivery pipeline with a reviewer-role panel, handled findings and QA."
