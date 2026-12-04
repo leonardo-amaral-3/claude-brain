@@ -2,13 +2,16 @@
 // O ensaio de ponta a ponta da esteira (F4c do #113, task 7): roda o condutor de verdade
 // (`skills/_esteira/condutor.mjs`, o mesmo que a skill `esteira` lança) sobre um repo de brinquedo, com `gh`
 // falso com estado (`scripts/gh-falso.mjs`) e `claude` falso (`scripts/claude-falso.mjs`, envolvido por
-// `scripts/fixtures/esteira-ensaio/claude-ensaio.mjs`), e prova três coisas:
+// `scripts/fixtures/esteira-ensaio/claude-ensaio.mjs`), e prova quatro coisas:
 //   R1  nenhuma pergunta ao humano sem `<!-- gm:parada caso=<a-e> -->`, e todo marcador num caso da R9
 //       (o `release` fica fora: é manual por desenho e o ensaio não o roda);
 //   R8  duas frentes andam ao mesmo tempo (as sessões se sobrepõem no tempo, sob o mesmo semáforo de vagas) e as
 //       tasks de uma onda rodam em worktrees distintas, ao mesmo tempo;
-//   R9  as paradas induzidas, `caso=b` (escolha de produto sem consenso) e `caso=d` (orçamento estourado),
-//       param de fato; e uma frente que não deve parar não para.
+//   R9  as paradas induzidas, `caso=b` (decisão da equipe que contradiz o pedido do humano) e `caso=d` (orçamento
+//       estourado), param de fato; e uma frente que não deve parar não para;
+//   CA1 do #174: a emenda pela equipe não para. Uma task da onda acha um desvio e fecha com `--emenda`; o condutor
+//       abre a sessão de emenda, que roda o painel (falso) e o `relator.mjs` de verdade; a conferência das emendas
+//       aceita o relato, a task nova entra na onda seguinte e a frente chega à PR mergeada, sem `gm:parada`.
 // Tudo numa pasta temporária, com CLAUDE_CONFIG_DIR temporário. Nenhum `claude`, `gh`, `codex` ou rede de verdade:
 // a rodada com o `claude` real é do braço direito, depois da F4c (Emenda F4c-3), e fica fora do portão local.
 //
@@ -101,7 +104,9 @@ const git = (cwd, ...a) => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // O mundo de um cenário: origin nua, checkout principal, `claude` e `gh` falsos à frente do PATH, estado do
-// falso e CLAUDE_CONFIG_DIR próprios. `cards`: {"<n>": {slug, tasks: [{nome, onda, dep, toca}]}}.
+// falso e CLAUDE_CONFIG_DIR próprios. `cards`: {"<n>": {slug, tasks: [{nome, onda, dep, toca}], criterios}}.
+// `criterios` (texto): a seção de critérios de aceite da spec e o `gm:spec` do dono com ela, que é de onde o
+// `relator.mjs` tira a âncora dos critérios na primeira emenda (#174).
 function mundo(nome, { cards, claude = {}, ordem = [] }) {
   const w = join(raizTmp, nome);
   const origem = join(w, "origin.git");
@@ -130,10 +135,14 @@ function mundo(nome, { cards, claude = {}, ordem = [] }) {
   const issues = {};
   for (const [n, c] of Object.entries(cards)) {
     issues[n] = { number: Number(n), state: "OPEN", labels: [], parent: null, subs: [], body: "", title: `card ${n} do ensaio` };
-    escreverJson(join(falso, "comentarios", `${n}.json`), [{ id: 5000 + Number(n), body: `<!-- gm:tasks -->\n${c.tasks.map((t, i) => `- [ ] ${i + 1} — ${t.nome}`).join("\n")}`, author_association: "OWNER", user: { login: OWNER } }]);
+    const doDono = (id, body) => ({ id, body, author_association: "OWNER", user: { login: OWNER } });
+    escreverJson(join(falso, "comentarios", `${n}.json`), [
+      doDono(5000 + Number(n), `<!-- gm:tasks -->\n${c.tasks.map((t, i) => `- [ ] ${i + 1} — ${t.nome}`).join("\n")}`),
+      ...(c.criterios ? [doDono(6000 + Number(n), `<!-- gm:spec -->\n# spec do #${n}\n\n${c.criterios}`)] : []),
+    ]);
     // A spec já escrita, com a branch declarada: o condutor segue direto para o planejamento.
     mkdirSync(join(checkout, "planning", `${n}-${c.slug}`), { recursive: true });
-    writeFileSync(join(checkout, "planning", `${n}-${c.slug}`, "spec.md"), `# spec do #${n}\n\n## Execution\n- Feature branch: \`feat/${n}-${c.slug}\`\n`);
+    writeFileSync(join(checkout, "planning", `${n}-${c.slug}`, "spec.md"), `# spec do #${n}\n\n## Execution\n- Feature branch: \`feat/${n}-${c.slug}\`\n${c.criterios ? `\n${c.criterios}` : ""}`);
   }
   escreverJson(join(falso, "issues.json"), issues);
   escreverJson(join(falso, "config.json"), { owner: OWNER, repo: REPO, origin: origem, projeto: 7, bloqueado: {} });
@@ -300,7 +309,7 @@ console.log("cenário 2: paradas induzidas (R9) e o cenário que não deve parar
 {
   const b = mundo("caso-b", {
     cards: { 7: { slug: "produto", tasks: [{ nome: "1-a.md", onda: 1, dep: [], toca: ["src/a7.txt"] }] } },
-    claude: { duracaoMs: 300, comportamento: { "ship:7": { acao: "parada", caso: "b", motivo: "escolha de produto sem consenso: o arquiteto e o produto discordam e a segunda rodada não fechou" } } },
+    claude: { duracaoMs: 300, comportamento: { "ship:7": { acao: "parada", caso: "b", motivo: "decisão da equipe contradiz o pedido do humano: o relator.mjs saiu 3 com o trecho do card citado" } } },
   });
   const d = mundo("caso-d", {
     cards: { 8: { slug: "orcamento", tasks: [{ nome: "1-a.md", onda: 1, dep: [], toca: ["src/a8.txt"] }, { nome: "2-b.md", onda: 1, dep: [], toca: ["src/b8.txt"] }] } },
@@ -313,7 +322,7 @@ console.log("cenário 2: paradas induzidas (R9) e o cenário que não deve parar
   const [eb, ed, el] = [await esperar(b, 7), await esperar(d, 8), await esperar(limpo, 9)];
 
   const ub = unidade(eb, 7);
-  afirmar(ub?.resultado === "parada" && ub.caso === "b" && ub.estacao === "ship", `R9 caso=b: a frente da escolha de produto sem consenso parou (${ub?.resultado} caso=${ub?.caso} em ${ub?.estacao})`, JSON.stringify(ub));
+  afirmar(ub?.resultado === "parada" && ub.caso === "b" && ub.estacao === "ship", `R9 caso=b: a frente cuja decisão da equipe contradiz o pedido parou (${ub?.resultado} caso=${ub?.caso} em ${ub?.estacao})`, JSON.stringify(ub));
   afirmar(eb.terminal === true && b.prs().every((p) => p.state !== "MERGED"), "R9 caso=b: o condutor terminou parado e nada foi mergeado");
   afirmar(b.comentarios(7).some((c) => /<!--\s*gm:parada caso=b\s*-->/.test(String(c.body))), "R9 caso=b: a pergunta no card carrega <!-- gm:parada caso=b -->");
 
@@ -333,6 +342,49 @@ console.log("cenário 2: paradas induzidas (R9) e o cenário que não deve parar
     const v = provarR1(reg);
     afirmar(v.length === 0, `R1: ${nome}: nenhuma pergunta sem marcador, todo marcador num caso da R9 (${reg.sessoes.length} sessões, ${reg.comentarios.length} comentários)`, v.join(" | "));
   }
+}
+
+console.log("cenário 3: a emenda pela equipe não para (CA1 do #174, ponta a ponta)");
+{
+  // A task 2 da onda 1 acha um desvio (uma vez): grava a proposta e fecha com `--emenda`. A sessão de emenda
+  // escreve a task de ajuste, emenda a spec e fecha a rodada com o painel falso (sem achados) e o `relator.mjs`
+  // de verdade, que toma o atalho (sem divergência nem `alta`) e não chama executor. A âncora sai do `gm:spec`.
+  const CRITERIOS = "## Requisitos & critérios de aceite\n\n### Critérios de aceite\n1. A frente chega à PR mergeada.\n";
+  const em = mundo("emenda", {
+    cards: { 10: { slug: "emenda", criterios: CRITERIOS, tasks: tasksDeOnda(10) } },
+    claude: {
+      duracaoMs: 300,
+      comportamento: {
+        "implement:10:2": { acao: "emenda", vezes: 1 },
+        "emenda:10": { tasks: [{ nome: "3-ajuste.md", onda: 2, dep: ["2"], toca: ["src/c10.txt"] }], cabecalho: "2026-12-03-1", relato: true },
+      },
+    },
+  });
+  iniciar(em, 10);
+  const ee = await esperar(em, 10);
+  const ue = unidade(ee, 10);
+  afirmar(ue?.resultado === "concluida" && ue.caso == null && ee.terminal === true, `CA1: a frente com emenda chegou ao fim sem parar (${ue?.resultado}${ue?.motivo ? `: ${ue.motivo}` : ""})`, JSON.stringify(ue));
+  afirmar(em.prs().length === 1 && em.prs()[0].state === "MERGED", "CA1: a PR da frente com emenda foi mergeada", JSON.stringify(em.prs()));
+  afirmar(!em.comentarios(10).some((c) => /gm:parada/.test(String(c.body))), "CA1: nenhum marcador gm:parada no card");
+  const iv = intervalos(em);
+  const sessoesEmenda = iv.filter((x) => x.estacao === "emenda");
+  const impl = iv.filter((x) => x.estacao === "implement");
+  const t1 = impl.filter((x) => x.task === "1").sort((x, y) => x.ini - y.ini);
+  const t2 = impl.filter((x) => x.task === "2").sort((x, y) => x.ini - y.ini);
+  const t3 = impl.filter((x) => x.task === "3");
+  const fimOnda1 = Math.max(t1[0]?.fim ?? Infinity, t2[0]?.fim ?? Infinity);
+  afirmar(sessoesEmenda.length === 1 && sessoesEmenda[0].ini >= fimOnda1 && sessoesEmenda[0].cwd === join(em.ws, `${REPO}-10-emenda`), `CA1: uma sessão de emenda só, na worktree da unidade, depois da onda inteira (${sessoesEmenda.length})`, JSON.stringify(iv.map((x) => [x.estacao, x.task, x.cwd.split("/").pop(), x.ini % 100000, x.fim % 100000])));
+  afirmar(t2.length === 2 && t3.length === 1 && sessoesEmenda.length === 1 && t2[1].ini >= sessoesEmenda[0].fim && t3[0].ini >= sessoesEmenda[0].fim && em.sessoes().filter((x) => x.evento === "inicio" && x.estacao === "implement" && x.task === "2").map((x) => x.emendada).join() === "false,true", "CA1: a task que desviou roda de novo sob a spec emendada, e a task nova da emenda entra numa onda seguinte");
+  const comum = join(em.checkout, ".git", "esteira", "relatos");
+  const relatos = existsSync(comum) ? readdirSync(comum).filter((f) => f.endsWith(".json") && !f.includes(".ancora.")).map((f) => lerJson(join(comum, f))) : [];
+  afirmar(relatos.length === 1 && /^Emenda 2026-12-03-1 /.test(relatos[0].tema) && relatos[0].artefato?.aprovado === true && relatos[0].toca_pedido === false && relatos[0].atalho === true, "CA1: a emenda tem o relato do relator.mjs, aprovado, sem tocar o pedido e pelo atalho (nenhum executor)", JSON.stringify(relatos.map((r) => [r.tema, r.artefato?.aprovado, r.toca_pedido, r.atalho])));
+  afirmar(existsSync(join(comum, `${OWNER}__${REPO}__10.ancora.json`)), "CA1: a âncora dos critérios nasceu do gm:spec do dono");
+  // A spec emendada traz `### Emenda`: com ela, o condutor só segue quando `relator.mjs --conferir-emendas` sai 0.
+  const specFinal = spawnSync("git", ["show", "dev:planning/10-emenda/spec.md"], { cwd: em.origem, encoding: "utf8" }).stdout || spawnSync("git", ["show", "feat/10-emenda:planning/10-emenda/spec.md"], { cwd: em.origem, encoding: "utf8" }).stdout;
+  afirmar(/^### Emenda 2026-12-03-1 · /m.test(specFinal), "CA1: a spec emendada está na branch da frente, e a conferência das emendas a aceitou (sem ela a frente pararia)", specFinal.slice(0, 300));
+  const reg = registroDe(em, [ee]);
+  const v = provarR1(reg);
+  afirmar(v.length === 0, `R1: frente com emenda: nenhuma pergunta sem marcador (${reg.sessoes.length} sessões, ${reg.comentarios.length} comentários)`, v.join(" | "));
 }
 
 console.log("contraprova da R1: o verificador pega os defeitos que ele existe para pegar");
@@ -355,5 +407,5 @@ if (DEFEITO) {
     process.exit(1);
   }
 }
-console.log(falhas === 0 ? "\ntudo certo: R1, R8, R9 (caso=b, caso=d) e o cenário que não para provados" : `\n${falhas} prova(s) falharam`);
+console.log(falhas === 0 ? "\ntudo certo: R1, R8, R9 (caso=b, caso=d), o cenário que não para e a emenda pela equipe (CA1 do #174) provados" : `\n${falhas} prova(s) falharam`);
 process.exit(falhas === 0 ? 0 : 1);
