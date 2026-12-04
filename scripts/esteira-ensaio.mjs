@@ -384,7 +384,7 @@ console.log("cenário 3 (#175): toda parada avisa, e o ambiente das worktrees se
   // longa aqui: quem o deixa sair é a entrega, e não o prazo.
   const av = mundo("aviso", { cards: { 11: { slug: "avisada", tasks: umaTask(11) } }, claude: paraNoShip(11) });
   const ini = iniciar(av, 11, [], { ...av.env, GM_FRENTE_AVISO_ESPERA_MS: "30000" });
-  afirmar(ini.vigia === `node ${CONDUTOR} avisos --dir ${av.estadoDir(11)} --seguir`, "aviso: o iniciar imprime o comando do vigia", ini.vigia);
+  afirmar(ini.vigia === `node '${CONDUTOR}' avisos --dir '${av.estadoDir(11)}' --seguir`, "aviso: o iniciar imprime o comando do vigia", ini.vigia);
   const t0 = Date.now();
   const vigia = spawn(process.execPath, [CONDUTOR, "avisos", "--dir", av.estadoDir(11), "--seguir"], { env: av.env });
   let saida = "";
