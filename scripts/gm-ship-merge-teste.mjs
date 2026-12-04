@@ -108,7 +108,7 @@ try {
   {
     const { r, saida } = rodar(cenarioBase());
     afirmar(r.status === 0 && saida?.pode === true && saida.acao === "merge" && saida.head === head, "CI verde, atualizada, G4 tratado, spec limpa → pode true, merge, head do gh");
-    afirmar(saida && Object.values(saida.condicoes).every((v) => v === true) && Object.keys(saida.condicoes).join() === "base,mergeavel,atualizada,ci,g4,sensivel" && saida.falhas.length === 0, "as seis condições true e nenhuma falha");
+    afirmar(saida && Object.values(saida.condicoes).every((v) => v === true) && Object.keys(saida.condicoes).join() === "base,mergeavel,atualizada,ci,g4,sensivel,segundo-humano" && saida.falhas.length === 0 && Array.isArray(saida.notas) && saida.notas.length === 0, "as sete condições true, nenhuma falha e notas vazia");
     const sem = rodar(cenarioBase(), { ci: "nao" });
     afirmar(sem.saida?.pode === true && sem.saida.acao === "merge", "--ci nao com o Portão local verde no head atual → pode");
     const chamadas = readFileSync(arquivoCenario + ".chamadas", "utf8");
@@ -302,7 +302,7 @@ try {
 
     let saida = novo(ok2);
     afirmar(saida?.pode === true && saida.acao === "merge" && saida.condicoes.g4 === true, "pareceres ok no head, nada a tratar e Portão local verde → pode");
-    afirmar(Object.keys(saida.condicoes).join() === "base,mergeavel,atualizada,ci,g4,sensivel", "sem `qa` na política não entra condição nova (a forma da saída não muda)");
+    afirmar(Object.keys(saida.condicoes).join() === "base,mergeavel,atualizada,ci,g4,sensivel,segundo-humano", "sem `qa` na política não entra condição nova (a forma da saída não muda)");
     saida = novo(ok2, { ci: "sim" });
     afirmar(saida?.pode === true, "com --ci sim e checks verdes também passa");
 
@@ -383,6 +383,142 @@ try {
     x = noCi([cp(parecerDe("revisor", [achado])), cp(parecerDe("arquiteto")), dono(`<!-- gm:g4 rodada=${RODADA} -->\n${RODADA}/revisor-1: corrigido em ${head.slice(0, 9)}\n`)]);
     afirmar(x.r.status === 0, "achado corrigido por sha da branch, pelo dono → sai 0");
     afirmar(!existsSync(join(raiz, "ci-sem-claude-home")), "o check do CI não toca <CLAUDE_HOME>");
+  }
+
+  console.log("#177 critério 1: sensível só pelo fail-closed, sem segundo humano, com o painel de IA");
+  {
+    // Repositório próprio: a dev declara `Segundo humano: não` no CLAUDE.md, e as bases `base-sem` (sem a
+    // linha) e `base-sim` saem dela. A PR é a `feat/81-y`.
+    const origin2 = join(raiz, "origin2.git");
+    const c2 = join(raiz, "clone2");
+    git(raiz, "init", "-q", "--bare", "-b", "dev", origin2);
+    git(raiz, "clone", "-q", origin2, c2);
+    const commitar2 = (arquivo, texto) => {
+      mkdirSync(dirname(join(c2, arquivo)), { recursive: true });
+      writeFileSync(join(c2, arquivo), texto);
+      git(c2, "add", "-A");
+      git(c2, "commit", "-q", "-m", arquivo);
+      return git(c2, "rev-parse", "HEAD");
+    };
+    const claudeMd = (valor) => `# repo\n\n## Convenções da esteira\n\n${valor === null ? "" : `- **Segundo humano**: ${valor}\n`}- **Ambiente**: nada.\n`;
+    git(c2, "checkout", "-q", "-b", "dev");
+    commitar2("CLAUDE.md", claudeMd("não."));
+    git(c2, "push", "-q", "origin", "dev");
+    git(c2, "checkout", "-q", "-b", "base-sem");
+    commitar2("CLAUDE.md", claudeMd(null));
+    git(c2, "push", "-q", "origin", "base-sem");
+    git(c2, "checkout", "-q", "dev");
+    git(c2, "checkout", "-q", "-b", "base-sim");
+    commitar2("CLAUDE.md", claudeMd("sim"));
+    git(c2, "push", "-q", "origin", "base-sim");
+    git(c2, "checkout", "-q", "-b", "feat/81-z"); // muda a linha para "não" sobre uma base que diz "sim"
+    const hz = commitar2("CLAUDE.md", claudeMd("não"));
+    git(c2, "push", "-q", "origin", "feat/81-z");
+    git(c2, "checkout", "-q", "dev");
+    git(c2, "checkout", "-q", "-b", "feat/81-y");
+    const corrigido = commitar2("feature.txt", "feature\n");
+    const hy = commitar2("feature.txt", "feature 2\n");
+    git(c2, "push", "-q", "origin", "feat/81-y");
+
+    // A spec, fora da árvore versionada, com o registro: o autor disse "não" nas quatro e o Jev não rodou.
+    const pasta2 = join(raiz, "planning2", "y");
+    mkdirSync(pasta2, { recursive: true });
+    const spec2 = join(pasta2, "spec.md");
+    const reg2 = join(pasta2, "sensibilidade.json");
+    const texto2 = "# Spec\n\n## Execution\n- Base branch: dev\n\n## Pareceres do painel\n\nrodada 1\n";
+    writeFileSync(spec2, texto2);
+    const cats = ["dado", "precificacao", "deploy", "migration"];
+    const registrar = (uniao) => {
+      const jev = { estado: "indisponivel", motivo: "desligado" };
+      const rodada = { sha256: createHash("sha256").update(texto2).digest("hex"), autor: Object.fromEntries(cats.map((c) => [c, "nao"])), politica: { preset: "p", pack: null, categorias: cats }, categorias: Object.fromEntries(cats.map((c) => [c, { motivos: uniao[c], jev }])) };
+      writeFileSync(reg2, JSON.stringify({ rodadas: [rodada], uniao }));
+    };
+    const soFail = Object.fromEntries(cats.map((c) => [c, ["jev-indisponivel"]]));
+    registrar(soFail);
+
+    // A rodada do painel da spec, nos pareceres locais do diretório comum do git (o `sha256_corpo` é o da spec
+    // sem a seção de pareceres).
+    const corpo = "# Spec\n\n## Execution\n- Base branch: dev\n\n";
+    const shaCorpo = createHash("sha256").update(corpo).digest("hex");
+    const dirPareceres = join(c2, ".git", "esteira", "pareceres");
+    const RSPEC = "spec-feature-bbbbbbbbbbbb-20261204T100000";
+    const parecerSpec = (papel, extra = {}) => ({
+      versao: 1, rodada: RSPEC, id_parecer: `${RSPEC}/${papel}`, papel, etapa: "spec-feature", card: "o/r#81", executor: "claude", modelo: "m",
+      artefato: { caminho: "spec.md", sha256: "x", sha256_corpo: shaCorpo }, head_revisado: null, estado: "ok", achados: [], divergencias: [], resumo: "r", ...extra,
+    });
+    const gravarRodadaSpec = (pareceres, rodada = RSPEC) => {
+      rmSync(dirPareceres, { recursive: true, force: true });
+      mkdirSync(join(dirPareceres, rodada), { recursive: true });
+      for (const p of pareceres) writeFileSync(join(dirPareceres, rodada, `${p.papel}.json`), JSON.stringify({ ...p, rodada, id_parecer: `${rodada}/${p.papel}`, achados: p.achados.map((a) => ({ ...a, id: `${rodada}/${p.papel}-1` })) }));
+    };
+    const altaSpec = { id: `${RSPEC}/seguranca-1`, severidade: "alta", arquivo: "spec.md", linha: 1, titulo: "t", evidencia: "e", sugestao: "s" };
+    gravarRodadaSpec([parecerSpec("seguranca"), parecerSpec("produto")]);
+
+    // A rodada de código na PR, com os três papéis (o `seguranca` entra porque a spec é sensível).
+    const RC = "codigo-cccccccccccc-20261204T110000";
+    const parecerCod = (papel, achados = []) => ({ versao: 1, rodada: RC, id_parecer: `${RC}/${papel}`, papel, etapa: "codigo", executor: "claude", executor_pedido: "claude", modelo: "m", head_revisado: hy, estado: "ok", motivo: null, envio_sha256: null, achados, divergencias: [], resumo: "r", ms: 1 });
+    const dono = (body) => ({ author: { login: "dono" }, authorAssociation: "OWNER", body });
+    const cp = (p) => dono(`<!-- gm:parecer id=${p.id_parecer} -->\n\`\`\`json\n${JSON.stringify(p)}\n\`\`\`\n`);
+    const g4 = (linhas = "", head = hy) => dono(`<!-- gm:g4 rodada=${RC} -->\nPortão local: verde em ${head}\n${linhas}\n`);
+    const limpos = [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), cp(parecerCod("seguranca")), g4()];
+    const cfg = join(raiz, "config-177.json");
+    writeFileSync(cfg, JSON.stringify({ autores: ["dono"] }));
+    const pr177 = ({ comentarios = limpos, head = hy, branch = "feat/81-y", base = "dev", spec = spec2 } = {}) => {
+      writeFileSync(arquivoCenario, JSON.stringify({ pr: { state: "OPEN", baseRefName: base, mergeable: "MERGEABLE", headRefOid: head, headRefName: branch, body: "Card: #81\nx", comments: comentarios }, checks: [] }));
+      const r = spawnSync(process.execPath, [script, "--repo", "o/r", "--pr", "7", "--spec", spec, "--base", base, "--ci", "nao", "--config", cfg], { cwd: c2, encoding: "utf8", timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: arquivoCenario, ...ambienteGit } });
+      try { return JSON.parse(r.stdout.trim()); } catch { return { erro: r.stderr }; }
+    };
+
+    let saida = pr177();
+    afirmar(saida?.pode === true && saida.acao === "merge" && saida.condicoes.sensivel === true && saida.condicoes["segundo-humano"] === true, "fail-closed + \"não\" na base + portão novo limpo + spec revisada → pode, sensivel true");
+    const nota = saida?.notas?.[0] ?? "";
+    afirmar(saida?.notas?.length === 1 && nota.startsWith("sensivel: só por fail-closed (Spec sensível: ") && nota.includes("sem segundo humano (CLAUDE.md do repo em origin/dev)")
+      && nota.includes(`aceito com o painel de IA independente (rodada ${RC})`) && nota.includes("Jev: desligado") && nota.includes(`painel da spec: rodada ${RSPEC} (`), "a nota traz a linha do --consultar, o rótulo da fonte, a rodada, o motivo do Jev e a rodada da spec");
+    afirmar(/seguranca [0-9a-f]{12}/.test(nota) && !nota.includes(raiz), "a nota leva os 12 primeiros do sha256 de cada parecer da spec, e nenhum caminho");
+
+    registrar({ ...soFail, dado: ["autor", "jev-indisponivel"] });
+    saida = pr177();
+    afirmar(saida?.pode === false && saida.condicoes.sensivel === false && saida.acao === "parar" && saida.notas.length === 0, "`autor` numa categoria → recusa como hoje");
+    registrar({ ...soFail, deploy: ["jev-sim"] });
+    saida = pr177();
+    afirmar(saida?.pode === false && saida.condicoes.sensivel === false && saida.acao === "parar", "`jev-sim` numa categoria → recusa");
+    registrar({ ...soFail, deploy: ["confianca-baixa"] });
+    afirmar(pr177()?.pode === true, "`confianca-baixa` conta como fail-closed");
+    registrar(soFail);
+
+    saida = pr177({ base: "base-sem" });
+    afirmar(saida?.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("dispensa negada: sem segundo humano não declarado")), "CLAUDE.md da base sem a linha → recusa, com o motivo");
+    saida = pr177({ comentarios: [dono(g4Corpo({ headFinal: hy, portao: hy, tabela: [] }))] });
+    afirmar(saida?.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes("regra antiga")), "regra antiga (sem gm:parecer) → recusa");
+
+    saida = pr177({ head: hz, branch: "feat/81-z", base: "base-sim", comentarios: [cp({ ...parecerCod("revisor"), head_revisado: hz }), cp({ ...parecerCod("arquiteto"), head_revisado: hz }), cp({ ...parecerCod("seguranca"), head_revisado: hz }), g4("", hz)] });
+    afirmar(saida?.pode === false && saida.condicoes["segundo-humano"] === false && saida.condicoes.sensivel === false && saida.acao === "parar", "PR que muda a linha para \"não\" com a base dizendo \"sim\" → recusa (segundo-humano e sensivel)");
+    registrar(Object.fromEntries(cats.map((c) => [c, []])));
+    saida = pr177({ head: hz, branch: "feat/81-z", base: "base-sim", comentarios: [cp({ ...parecerCod("revisor"), head_revisado: hz }), cp({ ...parecerCod("arquiteto"), head_revisado: hz }), g4("", hz)] });
+    afirmar(saida?.pode === false && saida.condicoes.sensivel === true && saida.condicoes["segundo-humano"] === false && saida.acao === "parar" && saida.falhas.some((f) => f.startsWith("segundo-humano:")), "PR não sensível que muda a linha → recusa (segundo-humano), parar");
+    registrar(soFail);
+
+    gravarRodadaSpec([parecerSpec("seguranca", { achados: [altaSpec] }), parecerSpec("produto")]);
+    saida = pr177();
+    afirmar(saida?.pode === false && saida.condicoes.sensivel === false && saida.falhas.some((f) => f.includes("alta do seguranca na spec")), "`alta` do seguranca na rodada da spec → recusa");
+    gravarRodadaSpec([parecerSpec("seguranca", { estado: "falhou" }), parecerSpec("produto")]);
+    afirmar(pr177()?.condicoes.sensivel === false, "seguranca que falhou na rodada da spec → recusa");
+    gravarRodadaSpec([parecerSpec("seguranca", { artefato: { caminho: "spec.md", sha256: "x", sha256_corpo: "0".repeat(64) } })]);
+    saida = pr177();
+    afirmar(saida?.condicoes.sensivel === false && saida.falhas.some((f) => f.includes("sem rodada do painel da spec na versão atual")), "rodada da spec de outra versão → recusa");
+    gravarRodadaSpec([parecerSpec("seguranca", { card: "o/r#82" })]);
+    afirmar(pr177()?.condicoes.sensivel === false, "rodada da spec de outro card → recusa");
+    gravarRodadaSpec([parecerSpec("seguranca", { achados: [altaSpec] })], "spec-feature-bbbbbbbbbbbb-20261204T090000");
+    mkdirSync(join(dirPareceres, RSPEC), { recursive: true });
+    writeFileSync(join(dirPareceres, RSPEC, "seguranca.json"), JSON.stringify(parecerSpec("seguranca")));
+    afirmar(pr177()?.pode === true, "duas rodadas da versão atual → vale a mais recente");
+    gravarRodadaSpec([parecerSpec("seguranca"), parecerSpec("produto")]);
+
+    const altaCod = { id: `${RC}/seguranca-1`, severidade: "alta", arquivo: "feature.txt", linha: 1, titulo: "t", evidencia: "e", sugestao: "s" };
+    saida = pr177({ comentarios: [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), cp(parecerCod("seguranca", [altaCod])), g4(`${RC}/seguranca-1: corrigido em ${corrigido.slice(0, 9)}`)] });
+    afirmar(saida?.condicoes.g4 === true && saida.condicoes.sensivel === false && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${RC}/seguranca-1)`)), "`alta` do seguranca no código, mesmo tratado → recusa");
+    saida = pr177({ comentarios: [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), g4()] });
+    afirmar(saida?.condicoes.g4 === false && saida.pode === false, "sem o parecer do seguranca no código → g4 falha (o papel é exigido com spec sensível)");
   }
 
   console.log("só leitura");

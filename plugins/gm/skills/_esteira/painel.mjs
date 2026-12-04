@@ -34,6 +34,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { acharConfigEfetiva } from "./lib/caminhos.mjs";
+import { sha256Corpo } from "./lib/segundo-humano.mjs";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 export const CAMINHO_RESOLVEDOR = acharConfigEfetiva(aqui, 2);
@@ -665,7 +666,9 @@ export async function rodarPapel(ctx) {
     card: card.texto,
     repo,
     range: range || null,
-    artefato,
+    // `sha256_corpo` (#177): o artefato sem a seção `## Pareceres do painel`, que é o que o `merge-dev` compara
+    // para achar a rodada que revisou a versão atual da spec. Só no parecer: o envelope do papel não muda.
+    artefato: { ...artefato, sha256_corpo: ctx.shaCorpo ?? (typeof ctx.textoArtefato === "string" ? sha256Corpo(ctx.textoArtefato) : artefato.sha256) },
     executor: "claude",
     executor_pedido: escolha.pedido,
     modelo: null,
@@ -892,6 +895,7 @@ export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, s
     papel, rodada, etapa, card, repo, repoGpt, range: rangeObj, headRevisado, cwd, env, timeoutMs, config, contextoBrain,
     falso: env.BRAIN_PAINEL_FALSO || null,
     artefato: { caminho: artefato, sha256: shaArtefato },
+    shaCorpo: sha256Corpo(bytes),
     textoArtefato: bytes.toString("utf8"),
   });
   const umPapel = async (p) => {

@@ -2,7 +2,8 @@
 // As condições do merge na dev do passo `entregar` da esteira (antes /gm-ship; card #81, F3 do épico #78), em script: o que é mecânico
 // fica aqui, testável sem cota e sem a Validação em dev; a skill só decide o que fazer com a `acao`.
 //
-// Só lê: `gh pr view`, `gh pr checks`, `git fetch`, `git merge-base` e `sensivel.mjs --consultar`.
+// Só lê: `gh pr view`, `gh pr checks`, `git fetch`, `git merge-base`, `git show origin/<base>:CLAUDE.md`,
+// `git diff`, os pareceres locais do `<git-common-dir>` e `sensivel.mjs --consultar`.
 // Nunca faz merge, push nem escreve em arquivo.
 //
 // Uso (no cwd da worktree da PR):
@@ -11,17 +12,24 @@
 // PR com algum `gm:parecer`: a condição `g4` usa o portão da F2 (autor permitido, pareceres `ok` da etapa
 // `codigo` no head, tratamento do R3) e entra a condição `qa` (R5/R6) quando a política declara `qa`.
 // PR sem nenhum `gm:parecer` segue a regra antiga (`lerG4`) até a F4c (transição).
+// Spec sensível só pelo fail-closed (#177): a condição `sensivel` é dispensada quando o `--consultar` diz
+// `soFailClosed`, o `CLAUDE.md` do repo em `origin/<base>` declara `Segundo humano: não`, a PR está no
+// portão novo sem `alta` do `seguranca` em nenhuma rodada da cadeia de código, e a rodada do painel da spec
+// que revisou a versão atual (por `artefato.sha256_corpo`) tem o `seguranca` `ok` e sem `alta`. A dispensa
+// vai em `notas`. Toda PR cujo diff muda a linha `Segundo humano` de um `CLAUDE.md` para (`segundo-humano`).
 // Saída: uma linha JSON
-//   {pode, head, condicoes:{base, mergeavel, atualizada, ci, g4, sensivel}, falhas:[..], acao}
+//   {pode, head, condicoes:{base, mergeavel, atualizada, ci, g4, sensivel, segundo-humano}, falhas:[..], notas:[..], acao}
 // com `acao` em "merge" | "atualizar" | "esperar-ci" | "parar". Código 0 sempre que conseguiu ler;
 // código 2 para argumento ou leitura (mensagem em pt-BR no stderr); outro código é falha do script.
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { escolherRodada, gitPadrao, lerPareceresDeComentarios } from "./pareceres.mjs";
+import { createHash } from "node:crypto";
+import { escolherRodada, gitPadrao, lerPareceresDeComentarios, lerPareceresLocais } from "./pareceres.mjs";
 import { autoresDaConfig, lerConfig, papeisDaEtapa, qaDaConfig } from "./portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, lerFalas } from "./qa-evidencia.mjs";
+import { mexeNaLinha, rodadaDaSpec, segundoHumano, sha256Corpo } from "./segundo-humano.mjs";
 import { autoresPermitidos, cardDaIssue, cardDaPrConferido, comentarioPermitido, lerTratamento, validarTratamento } from "./tratamento.mjs";
 
 export const ACOES = ["merge", "atualizar", "esperar-ci", "parar"];
@@ -126,7 +134,9 @@ const mesmoSha = (curto, longo) => typeof curto === "string" && typeof longo ===
 
 // `g4Novo` (PR com `gm:parecer`): `{falhas[], portaoVerdeEm, qa: {aplica, ok, motivos[]}}`; com ele, `g4` e (se
 // a política declara `qa`) `qa` vêm do portão da F2, e `g4` (o comentário antigo) fica de lado.
-export function avaliar({ pr, checks, atualizada, g4, g4Novo = null, sensivel, motivoDaBase, base, ci }) {
+// `dispensa` (de `avaliarDispensa`): `{ok, nota, motivo}` ou null; `mexeNaLinha`: a PR muda `Segundo humano`.
+export function avaliar({ pr, checks, atualizada, g4, g4Novo = null, sensivel, dispensa = null, mexeNaLinha = false, motivoDaBase, base, ci }) {
+  const notas = [];
   const falhas = [];
   const condicoes = {};
   const fixa = (nome, ok, falha) => {
@@ -158,16 +168,44 @@ export function avaliar({ pr, checks, atualizada, g4, g4Novo = null, sensivel, m
   else if (g4.semTratamento.length > 0) fixa("g4", false, `achado sem tratamento: ${g4.semTratamento.join("; ")}`);
   else fixa("g4", mesmoSha(g4.headFinal, pr.headRefOid), `Head final do gm:g4 (${g4.headFinal ?? "ausente"}) não é o head atual`);
 
-  fixa("sensivel", sensivel.sensivel === false, `spec sensível: ${sensivel.motivo}`);
+  const dispensou = sensivel.sensivel === true && dispensa?.ok === true;
+  fixa("sensivel", sensivel.sensivel === false || dispensou,
+    `spec sensível: ${sensivel.motivo}${dispensa && !dispensa.ok && dispensa.motivo ? `; dispensa negada: ${dispensa.motivo}` : ""}`);
+  if (dispensou) notas.push(dispensa.nota);
+  fixa("segundo-humano", !mexeNaLinha, "a PR muda a linha Segundo humano de um CLAUDE.md: passa por humano");
   if (g4Novo?.qa?.aplica) fixa("qa", g4Novo.qa.ok, g4Novo.qa.motivos.join("; "));
 
   const pode = falhas.length === 0;
   // `parar` ganha de tudo que a sessão não conserta sozinha; depois atualizar (muda o head e o CI recomeça,
   // esperar antes seria esperar o head errado); só então esperar o CI.
-  const duras = ["base", "mergeavel", "g4", "sensivel", "qa"].some((n) => condicoes[n] === false) || (ci === "nao" && !condicoes.ci) || ciRuim;
+  const duras = ["base", "mergeavel", "g4", "sensivel", "segundo-humano", "qa"].some((n) => condicoes[n] === false) || (ci === "nao" && !condicoes.ci) || ciRuim;
   let acao = "merge";
   if (!pode) acao = duras ? "parar" : !condicoes.atualizada ? "atualizar" : "esperar-ci";
-  return { pode, condicoes, falhas, acao };
+  return { pode, condicoes, falhas, notas, acao };
+}
+
+/**
+ * A dispensa da condição `sensivel` (#177, critério 1). Só se aplica com `soFailClosed === true` (ausente ou de
+ * outro tipo é `false`: recusa como antes, fail-closed). Devolve null quando não se aplica; senão
+ * `{ok, nota, motivo}`, com o primeiro motivo de recusa na ordem: segundo humano, portão novo, `alta` do
+ * `seguranca` no código, rodada da spec. A nota leva rótulos, nunca caminho (o repo pode ser público).
+ */
+export function avaliarDispensa({ sensivel, humano, g4Novo, spec, base }) {
+  if (sensivel?.sensivel !== true || sensivel.soFailClosed !== true) return null;
+  const nega = (motivo) => ({ ok: false, nota: null, motivo });
+  if (humano?.valor !== "nao") return nega("sem segundo humano não declarado");
+  if (!g4Novo) return nega("regra antiga (sem gm:parecer) nunca dispensa");
+  if (g4Novo.altaDeSegurancaNoCodigo) return nega(`alta do seguranca no código (${g4Novo.altaDeSegurancaNoCodigo})`);
+  if (!g4Novo.rodada) return nega("sem rodada do painel de código no head");
+  if (!spec?.ok) return nega(spec?.motivo ?? "sem rodada do painel da spec na versão atual");
+  const rastro = spec.pareceres.map((p) => `${p.papel} ${p.sha12 ?? "?"}`).join(", ");
+  return {
+    ok: true,
+    motivo: null,
+    nota: `sensivel: só por fail-closed (${sensivel.linha}); sem segundo humano (CLAUDE.md do repo em origin/${base}); ` +
+      `aceito com o painel de IA independente (rodada ${g4Novo.rodada}); Jev: ${sensivel.jev ?? "desconhecido"}; ` +
+      `painel da spec: rodada ${spec.rodada} (${rastro})`,
+  };
 }
 
 // O portão da F2 aplicado à PR (R3, R5, R6, R11), só com o que o `gh pr view` já trouxe, o git e, para o
@@ -180,6 +218,10 @@ function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base
   const git = gitPadrao(cwd);
   const rodada = escolherRodada({ pareceres, papeis, head: pr.headRefOid, ehAncestral: git.ehAncestral, diffVazio: git.diffVazio });
   falhas.push(...rodada.motivos.map((m) => `pareceres: ${m}`));
+  // `seguranca` sem `alta` em nenhuma rodada da cadeia (a cadeia de rodadas delta vem do #177, task 5; até lá,
+  // a rodada escolhida é a cadeia inteira). Um `alta` tratado conta igual: a dispensa pede que ele não exista.
+  const elos = rodada.rodada ? (rodada.cadeia ?? [rodada]) : [];
+  const altaDeSegurancaNoCodigo = elos.flatMap((e) => e.achados ?? []).find((x) => x.papel === "seguranca" && x.severidade === "alta")?.id ?? null;
   let portaoVerdeEm = null;
   if (rodada.rodada) {
     const t = lerTratamento({ comentarios, rodada: rodada.rodada, autores });
@@ -203,7 +245,29 @@ function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base
   const qaCfg = qaDaConfig(config);
   const criterios = a.criterios ? jsonDe(lerDoDisco(a.criterios, "--criterios"), "--criterios") : null;
   const qa = avaliarQa({ criterios, head: pr.headRefOid, qa: qaCfg, falas: lerFalas({ caminho: caminhoDoLogDeFalas() }), base: cwd });
-  return { falhas, portaoVerdeEm, qa };
+  return { falhas, portaoVerdeEm, qa, rodada: rodada.rodada, altaDeSegurancaNoCodigo };
+}
+
+// A rodada do painel da spec, dos pareceres locais do `<git-common-dir>` do cwd (o passo `especificar` roda o
+// painel numa worktree do mesmo repo). Com o sha256 dos 12 primeiros de cada parecer lido, para o rastro.
+function lerRodadaDaSpec({ cwd, card, repo, textoDaSpec }) {
+  let dir;
+  try {
+    dir = gitPadrao(cwd).dirDePareceres();
+  } catch {
+    return { ok: false, rodada: null, motivo: "sem rodada do painel da spec na versão atual", pareceres: [] };
+  }
+  const brutos = new Map();
+  const lidos = lerPareceresLocais({
+    dir,
+    ler: (f) => {
+      const t = readFileSync(f, "utf8");
+      brutos.set(f.slice(dir.length + 1), createHash("sha256").update(t).digest("hex").slice(0, 12));
+      return t;
+    },
+  });
+  const pareceres = lidos.filter((l) => l.parecer).map((l) => ({ ...l.parecer, sha12: brutos.get(l.origem) ?? null }));
+  return rodadaDaSpec({ pareceres, card, repo, shaCorpo: sha256Corpo(textoDaSpec) });
 }
 
 function lerDoDisco(caminho, rotulo) {
@@ -219,7 +283,8 @@ function consultarSensivel(spec) {
   if (r.status !== 0) throw new ErroDeUso(`sensivel.mjs --consultar saiu com código ${r.status}: ${r.stderr.trim()}`);
   const saida = jsonDe(r.stdout.trim().split("\n").at(-1) ?? "", "sensivel.mjs --consultar");
   if (typeof saida?.sensivel !== "boolean") throw new ErroDeUso("sensivel.mjs --consultar: saída fora da forma");
-  return saida;
+  // `soFailClosed` que não é `true` vale `false`: um `--consultar` antigo ou fora da forma nunca dispensa.
+  return { ...saida, soFailClosed: saida.soFailClosed === true };
 }
 
 function ler(argv) {
@@ -266,6 +331,16 @@ function ler(argv) {
     const autores = autoresPermitidos(a.autores ?? autoresDaConfig(config), repo.split("/")[0]);
     g4Novo = avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base, cwd: process.cwd() });
   }
+  const gitBruto = (argumentos) => git(argumentos);
+  const dispensa = avaliarDispensa({
+    sensivel,
+    humano: segundoHumano({ base, git: gitBruto }),
+    g4Novo,
+    spec: g4Novo && sensivel.soFailClosed
+      ? lerRodadaDaSpec({ cwd: process.cwd(), card: cardDaPrConferido(pr.body, pr.headRefName), repo, textoDaSpec })
+      : null,
+    base,
+  });
 
   const veredito = avaliar({
     pr,
@@ -274,11 +349,13 @@ function ler(argv) {
     g4: portaoNovo ? null : lerG4(comentarios),
     g4Novo,
     sensivel,
+    dispensa,
+    mexeNaLinha: mexeNaLinha({ base, head: pr.headRefOid, git: gitBruto }),
     motivoDaBase: temMotivoDaBase(textoDaSpec),
     base,
     ci,
   });
-  return { pode: veredito.pode, head: pr.headRefOid, condicoes: veredito.condicoes, falhas: veredito.falhas, acao: veredito.acao };
+  return { pode: veredito.pode, head: pr.headRefOid, condicoes: veredito.condicoes, falhas: veredito.falhas, notas: veredito.notas, acao: veredito.acao };
 }
 
 // Exportada para quem roda a mesma CLI de dentro de outro script.
