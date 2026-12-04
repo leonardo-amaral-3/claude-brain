@@ -4,30 +4,39 @@
 // O teste cria um shim executável chamado `gh` (na pasta temporária, à frente do PATH) que roda este arquivo.
 //
 // Estado: a pasta $FALSO_DIR, escrita pelo teste e alterada por este arquivo e pelo claude-falso.mjs:
-//   config.json              {owner, repo, origin, projeto, bloqueado: {"<n>": "texto"}}   (só leitura)
+//   config.json              {owner, repo, origin, projeto, bloqueado: {"<n>": "texto"},
+//                             severidade: {"<n>": "S1 …"}, foraDoBoard: [n]}               (só leitura)
+//                            severidade: a opção do campo Severidade do card no board (ausente → sem valor);
+//                            foraDoBoard: cards sem item em projeto nenhum (projectItems vazio)
 //   issues.json              {"<n>": {number, title, state, labels: [nomes], body, parent, subs: [n],
-//                             author, authorAssociation}}; `parent` é <n> (mesmo repo) ou {repo, number};
+//                             author, authorAssociation, autor}}; `parent` é <n> (mesmo repo) ou {repo, number};
 //                             a issue de outro repo mora na chave "<owner>/<repo>#<n>" (só leitura)
+//                            autor: o author_association da issue no REST (padrão "OWNER")
 //   comentarios/<n>.json     [{id, body, user, author, authorAssociation}]                  (mutável)
 //   fixados.json             [node_id]   os comentários fixados por pinIssueComment         (mutável)
 //   prs/<pr>.json            {number, state, url, headRefName, baseRefName, mergedAt}       (mutável)
 //   checks/<pr>.json         [{bucket}]   (ausente → "no checks reported")                  (só leitura)
+//   falhas-post.json         {"<n>": k}   os próximos k POSTs de comentário no <n> falham      (mutável)
+//   status.json              [{item, opcao}]   (criado pelo project item-edit; uma entrada por chamada)
 //   gh-chamadas.log          uma linha JSON por chamada
 //
 // A superfície é a que o condutor usa:
 //   issue view <n> --repo R --json …   (com `author`, `authorAssociation` e `parent` {number, url} além do resto)
+//   api repos/R/issues/<n>     → {number, state, author_association}
 //   api repos/R/issues/<n>/sub_issues | /parent | /comments
 //   api -X POST repos/R/issues/<n>/comments -F body=@arquivo   (o ensaio: resumos do condutor, paradas com marcador)
 //   api -X PATCH repos/R/issues/comments/<id> -F body=@arquivo
-//   api graphql -f query=…   (projectItems / ids da base e da issue / createLinkedBranch)
+//   api graphql -f query=…   (projectItems com id e, se pedido, sev:fieldValueByName(name:"Severidade") /
+//                             ids da base e da issue / createLinkedBranch)
 //   api graphql -f query=mutation…pinIssueComment… -f id=<node_id>   (a ata do #174: fixar o comentário)
-// A listagem de comentários devolve também `author_association`, `node_id` e `html_url`, como o REST de verdade.
+//   project item-edit --id <item> --single-select-option-id <opt> …   (acrescenta {item, opcao} a status.json)
 //   pr list --repo R --head B --state all --json …
 //   pr checks <pr> --repo R --json bucket
-// e a do `entregar` do ensaio (scripts/esteira-ensaio.mjs, cenário 3), que roda o `merge-dev.mjs` de verdade:
+// e a do `entregar` do ensaio (scripts/esteira-ensaio.mjs, cenário 5), que roda o `merge-dev.mjs` de verdade:
 //   pr view <pr> --repo R --json …   (headRefOid lido da origin; corpo `Card: #n` da branch; comentários da PR)
 //   pr update-branch <pr> --repo R   (merge da base na branch da PR, direto na origin, como o botão do GitHub)
 //   issue create --repo R --title T --body-file F   (o card de follow-up; entra em issues.json)
+// A listagem de comentários devolve também `author_association`, `node_id` e `html_url`, como o REST de verdade.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -198,11 +207,22 @@ if (cmd === "api") {
     if (q.includes("projectItems")) {
       issue(numero);
       const texto = (config.bloqueado || {})[numero];
-      saida({
-        data: { repository: { issue: { projectItems: { nodes: [{ project: { number: config.projeto }, fieldValueByName: texto ? { text: texto } : null }] } } } },
-      });
+      const no = { id: `PVTI_${numero}`, project: { number: config.projeto }, fieldValueByName: texto ? { text: texto } : null };
+      if (/\bsev:\s*fieldValueByName\(name:\s*"Severidade"\)/.test(q)) {
+        const sev = (config.severidade || {})[numero];
+        no.sev = sev ? { name: sev } : null;
+      }
+      const fora = (config.foraDoBoard || []).map(String).includes(String(numero));
+      saida({ data: { repository: { issue: { projectItems: { nodes: fora ? [] : [no] } } } } });
     }
     falha("gh-falso: graphql que o frente.mjs não usa");
+  }
+
+  // A issue em si (a varredura de achados: estado e author_association do card anunciado).
+  const sozinha = /^repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(alvo || "");
+  if (sozinha && metodo === "GET") {
+    const i = issue(sozinha[1]);
+    saida({ number: i.number, state: i.state === "closed" || i.state === "CLOSED" ? "closed" : "open", author_association: i.autor || "OWNER" });
   }
 
   const m = /^repos\/[^/]+\/[^/]+\/issues\/(\d+)\/(sub_issues|parent|comments)$/.exec(alvo || "");
@@ -219,6 +239,16 @@ if (cmd === "api") {
   const mPr = /^repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(alvo || "");
   if (mPr && metodo === "GET") saida(comentarios(mPr[1]).map(comoRest(mPr[1])));
   if (mPr && metodo === "POST") {
+    // falhas-post.json {"<n>": k}: os próximos k POSTs de comentário no <n> falham (o teste da queda entre os dois comentários).
+    const arqFalhas = join(dir, "falhas-post.json");
+    const cai = existsSync(arqFalhas) && comTrava(arqFalhas, () => {
+      const falhas = lerJson("falhas-post.json", {});
+      if (!(falhas[mPr[1]] > 0)) return false;
+      falhas[mPr[1]]--;
+      gravarAtomico(arqFalhas, JSON.stringify(falhas));
+      return true;
+    });
+    if (cai) falha("gh: Server Error (HTTP 502)");
     const campo = valorDe("-F") || valorDe("-f") || "";
     const corpo = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
     mkdirSync(join(dir, "comentarios"), { recursive: true });
@@ -266,6 +296,19 @@ if (cmd === "api") {
     }
     falha(`gh-falso: comentário ${p[1]} não existe (HTTP 404)`);
   }
+}
+
+if (cmd === "project" && sub === "item-edit") {
+  const item = valorDe("--id");
+  const opcao = valorDe("--single-select-option-id");
+  if (!item || !opcao) falha("gh-falso: project item-edit sem --id ou --single-select-option-id");
+  const arqStatus = join(dir, "status.json");
+  comTrava(arqStatus, () => {
+    const status = lerJson("status.json", []);
+    status.push({ item, opcao });
+    gravarAtomico(arqStatus, JSON.stringify(status));
+  });
+  process.exit(0);
 }
 
 falha(`gh-falso: comando fora da superfície do condutor: ${args.join(" ")}`, 3);
