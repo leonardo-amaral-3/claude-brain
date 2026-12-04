@@ -9,6 +9,13 @@
 //       tasks de uma onda rodam em worktrees distintas, ao mesmo tempo;
 //   R9  as paradas induzidas, `caso=b` (escolha de produto sem consenso) e `caso=d` (orçamento estourado),
 //       param de fato; e uma frente que não deve parar não para.
+// E o cenário 3, "sem trava" (#177): cinco frentes que chegam à `dev` sem parar, cada uma pelo motivo que antes a
+// travava — A: spec sensível só pelo fail-closed com `Segundo humano: não`; B: sessão sem progresso (o vigia mata
+// e relança uma vez); C: o `entregar` pede `implementar --criterio 1`; D: `gh pr update-branch` (merge da `dev`)
+// sem rodada nova; E: rodada 2 só com `media`, que vai a um card de follow-up que cita a PR, sem rodada 3. Ali o
+// `entregar --merge` do ensaio publica a cadeia de rodadas e roda o `merge-dev.mjs` de verdade: só mergeia com
+// `pode: true` (o mesmo arquivo faz o papel desse `claude` e do painel falso, por `--ensaio-claude` e pelo
+// `BRAIN_PAINEL_FALSO`).
 // Tudo numa pasta temporária, com CLAUDE_CONFIG_DIR temporário. Nenhum `claude`, `gh`, `codex` ou rede de verdade:
 // a rodada com o `claude` real é do braço direito, depois da F4c (Emenda F4c-3), e fica fora do portão local.
 //
@@ -21,23 +28,204 @@
 //
 // Uso: node scripts/esteira-ensaio.mjs [--defeito pergunta-sem-marcador]
 //   --defeito  injeta de propósito uma pergunta sem marcador: o ensaio tem de sair 1.
+//   ENSAIO_SKILLS=<CLAUDE_CONFIG_DIR temporário>/skills  roda as peças instaladas, não as do checkout.
 // Sai 0 se tudo passa, 1 se uma prova falha (com a prova que falhou), 2 se não conseguiu medir (ambiente).
-import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { linhaResultado } from "../plugins/gm/skills/_esteira/lib/despacho.mjs";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
-const CONDUTOR = join(raiz, "plugins", "gm", "skills", "_esteira", "condutor.mjs");
+const ESTE = fileURLToPath(import.meta.url);
+// `ENSAIO_SKILLS=<pasta skills>`: o ensaio roda contra uma instalação (o `install.sh` numa casa temporária, a
+// validação local do #154) em vez das peças deste checkout. Os falsos continuam os do checkout.
+const SKILLS = process.env.ENSAIO_SKILLS || join(raiz, "plugins", "gm", "skills");
+const CONDUTOR = join(SKILLS, "_esteira", "condutor.mjs");
+const PAINEL = join(SKILLS, "_esteira", "painel.mjs");
+const MERGE_DEV = join(SKILLS, "_esteira", "lib", "merge-dev.mjs");
 const GH_FALSO = join(aqui, "gh-falso.mjs");
 const CLAUDE_ENSAIO = join(aqui, "fixtures", "esteira-ensaio", "claude-ensaio.mjs");
 const PAINEL_FALSO = join(aqui, "fixtures", "esteira-ensaio", "painel-falso.mjs");
 const OWNER = "own";
 const REPO = "repo";
 const CASOS_R9 = ["a", "b", "c", "d", "e"];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Os dois papéis deste arquivo no cenário 3, antes de qualquer cenário rodar (cada um encerra o processo).
+if (process.argv[2] === "--ensaio-claude") await papelClaude();
+if (process.env.ENSAIO_CENARIO3 === "1" && ["claude", "codex"].includes(process.argv[2])) await papelPainel();
+
+// O painel falso do cenário 3 (`BRAIN_PAINEL_FALSO`, chamado como `node <este> <binário> <args>`, prompt no stdin).
+// Responde pelo papel com a fila de `$FALSO_DIR/painel-<papel>.json` ([resposta, …]; vazia → ok sem achados), um
+// arquivo por papel porque os papéis rodam em paralelo, e registra papel, etapa e a base do range em `painel.jsonl`.
+async function papelPainel() {
+  const dir = process.env.FALSO_DIR;
+  let stdin = "";
+  for await (const c of process.stdin) stdin += c;
+  const cab = stdin.split("\n")[0];
+  const papel = (/papel=([a-z0-9-]+)/.exec(cab) || [])[1] || "?";
+  const etapa = (/etapa=([a-z0-9-]+)/.exec(cab) || [])[1] || null;
+  const rangeBase = (/"range":\s*\{\s*"base":\s*"([^"]+)"/.exec(stdin) || [])[1] || null;
+  const arq = join(dir, `painel-${papel}.json`);
+  const fila = existsSync(arq) ? JSON.parse(readFileSync(arq, "utf8")) : [];
+  const resposta = fila.shift() || { estado: "ok", motivo: null, resumo: "sem achados", achados: [] };
+  writeFileSync(arq, JSON.stringify(fila));
+  await new Promise((r) => setTimeout(r, 100));
+  appendFileSync(join(dir, "painel.jsonl"), JSON.stringify({ papel, etapa, rangeBase, t: Date.now() }) + "\n");
+  process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(resposta), modelUsage: { "modelo-falso": { inputTokens: 1 } } }));
+  process.exit(0);
+}
+
+// O `claude` do cenário 3: na frente do `claude` do ensaio (fixtures/esteira-ensaio/claude-ensaio.mjs), faz o que o
+// `entregar` real faz e o falso não faz:
+//   - `entregar` sem `--merge`: achado `alta` na rodada que recebeu (ou qualquer achado na primeira) vira um commit
+//     de correção antes de a PR abrir; da segunda rodada em diante, `media`/`baixa` não reabrem nada;
+//   - `entregar --merge`: publica a branch, a cadeia de rodadas `codigo`/`codigo-delta` da unidade como
+//     `gm:parecer` e um `gm:g4 rodada=` por rodada (alta → `corrigido em <sha>`; `media`/`baixa` da segunda rodada
+//     em diante → `card #<f>`, um card de follow-up único que cita a PR), roda o `merge-dev.mjs` de verdade e só
+//     então deixa o falso mergear. `acao: "atualizar"` → `gh pr update-branch`, puxa a branch, reescreve o
+//     `Portão local` do head novo (a suíte roda de novo; a revisão não) e consulta outra vez. Recusa → PARADA
+//     caso=c com o marcador no card. Cada consulta vai a `$FALSO_DIR/merge-dev.jsonl`.
+// `$FALSO_DIR/ensaio.json` {"<card>": {devAvanca: true}}: antes do merge, outra frente chega à `dev` (um commit
+// que não toca arquivo do card), para o `update-branch` ter o que juntar.
+async function papelClaude() {
+  const dir = process.env.FALSO_DIR;
+  const argv = process.argv.slice(3);
+  const prompt = argv[argv.indexOf("-p") + 1] || "";
+  const cab = /^\[esteira passo=([a-z-]+) card=(\S+?)#(\d+)/.exec(prompt.split("\n")[0]);
+  const arg = [...prompt.matchAll(/^Argumento: (.*)$/gm)].pop()?.[1] ?? "";
+  const g = (...a) => spawnSync("git", ["-c", "user.name=falso", "-c", "user.email=falso@falso", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8" });
+  const gOk = (...a) => {
+    const r = g(...a);
+    if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr.trim()}`);
+    return r.stdout.trim();
+  };
+  // Uma linha de saída logo no início: a sessão do entregar trabalha (git, gh, merge-dev) antes de o falso escrever.
+  if (argv.includes("stream-json")) process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: `ensaio-${process.pid}` }) + "\n");
+  if (cab && cab[1] === "entregar") {
+    try {
+      const card = cab[3];
+      const repo = cab[2];
+      const pasta = arg.split(/\s+/)[0];
+      const rodadaArg = /(?:^|\s)rodada=(\S+)/.exec(arg)?.[1] ?? null;
+      const comum = gOk("rev-parse", "--path-format=absolute", "--git-common-dir");
+      const dirPareceres = join(comum, "esteira", "pareceres");
+      const instante = (r) => /-(\d{8}T\d{6})/.exec(r)?.[1] ?? "";
+      const lerRodada = (r) => readdirSync(join(dirPareceres, r)).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(dirPareceres, r, f), "utf8")));
+      // A cadeia da unidade: as rodadas de código desta pasta comum até a que o condutor passou (um card por mundo).
+      const rodadas = (existsSync(dirPareceres) ? readdirSync(dirPareceres) : [])
+        .map((r) => ({ id: r, pareceres: lerRodada(r) }))
+        .filter((r) => r.pareceres.length > 0 && r.pareceres.every((p) => p.etapa === "codigo" || p.etapa === "codigo-delta"))
+        .sort((a, b) => instante(a.id).localeCompare(instante(b.id)) || a.id.localeCompare(b.id));
+      const ate = rodadaArg ? rodadas.findIndex((r) => r.id === rodadaArg) : rodadas.length - 1;
+      const cadeia = rodadas.slice(0, ate + 1);
+      const achados = (r) => r.pareceres.flatMap((p) => (p.achados || []).map((a) => ({ ...a, papel: p.papel })));
+
+      if (!/--merge/.test(arg)) {
+        const atual = cadeia.at(-1);
+        const reabre = atual ? achados(atual).filter((a) => a.severidade === "alta" || cadeia.length === 1) : [];
+        if (reabre.length > 0) {
+          writeFileSync(join(process.cwd(), `correcao-${atual.id}.txt`), `${reabre.map((a) => a.id).join("\n")}\n`);
+          gOk("add", "-A");
+          gOk("commit", "-q", "-m", `fix: achados da rodada ${atual.id}`, "-m", `Card: #${card}`);
+        }
+      } else {
+        const ens = (existsSync(join(dir, "ensaio.json")) ? JSON.parse(readFileSync(join(dir, "ensaio.json"), "utf8")) : {})[card] || {};
+        const branch = gOk("branch", "--show-current");
+        gOk("push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+        const pr = readdirSync(join(dir, "prs")).map((f) => JSON.parse(readFileSync(join(dir, "prs", f), "utf8"))).find((p) => p.headRefName === branch && p.state === "OPEN");
+        if (!pr) throw new Error(`sem PR aberta da branch ${branch}`);
+        const gh = (...a) => {
+          const r = spawnSync("gh", a, { encoding: "utf8" });
+          if (r.status !== 0) throw new Error(`gh ${a.slice(0, 3).join(" ")}: ${r.stderr.trim()}`);
+          return r.stdout.trim();
+        };
+        const comentar = (corpo) => {
+          const f = join(dir, `corpo-${process.pid}.md`);
+          writeFileSync(f, corpo);
+          const id = JSON.parse(gh("api", "-X", "POST", `repos/${repo}/issues/${pr.number}/comments`, "-F", `body=@${f}`)).id;
+          rmSync(f, { force: true });
+          return id;
+        };
+        if (ens.devAvanca) {
+          const outra = mkdtempSync(join(dir, "outra-frente-"));
+          gOk("clone", "-q", "--branch", "dev", gOk("remote", "get-url", "origin"), outra);
+          writeFileSync(join(outra, "outra-frente.txt"), "outra frente chegou à dev\n");
+          for (const a of [["add", "-A"], ["commit", "-q", "-m", "feat: outra frente"], ["push", "-q", "origin", "dev"]]) {
+            const r = spawnSync("git", ["-c", "user.name=falso", "-c", "user.email=falso@falso", "-c", "commit.gpgsign=false", ...a], { cwd: outra, encoding: "utf8" });
+            if (r.status !== 0) throw new Error(`git ${a[0]} na outra frente: ${r.stderr.trim()}`);
+          }
+          rmSync(outra, { recursive: true, force: true });
+        }
+        // Os pareceres e um gm:g4 por rodada da cadeia. O `Portão local` do último elo é o do head atual.
+        const head = gOk("rev-parse", "HEAD");
+        let followUp = null;
+        let idUltimoG4 = null;
+        const g4De = (r, i, portao) => {
+          const linhas = achados(r).map((a) => {
+            if (a.severidade === "alta" || i === 0) {
+              const corr = g("rev-list", "--reverse", `${r.pareceres[0].head_revisado}..HEAD`).stdout.trim().split("\n")[0];
+              return `${a.id}: corrigido em ${corr.slice(0, 9)}`;
+            }
+            if (followUp === null) {
+              const f = join(dir, `follow-up-${process.pid}.md`);
+              writeFileSync(f, `Follow-up da entrega do #${card}\n\nPR: #${pr.number}\n\nAchados media/baixa da segunda rodada em diante (só alta reabre o ciclo).\n`);
+              followUp = gh("issue", "create", "--repo", repo, "--title", `follow-up do #${card}`, "--body-file", f).split("/").pop();
+              rmSync(f, { force: true });
+            }
+            return `${a.id}: card #${followUp}`;
+          });
+          return `<!-- gm:g4 rodada=${r.id} -->\nPortão local: verde em ${portao}\n${linhas.join("\n")}\n`;
+        };
+        cadeia.forEach((r) => {
+          for (const p of r.pareceres) comentar(`<!-- gm:parecer id=${p.id_parecer} -->\n\`\`\`json\n${JSON.stringify(p)}\n\`\`\`\n`);
+        });
+        cadeia.forEach((r, i) => {
+          const id = comentar(g4De(r, i, i === cadeia.length - 1 ? head : r.pareceres[0].head_revisado));
+          if (i === cadeia.length - 1) idUltimoG4 = id;
+        });
+        const cfg = join(dir, "merge-config.json");
+        if (!existsSync(cfg)) writeFileSync(cfg, JSON.stringify({ autores: ["own"] }));
+        const consultar = () => {
+          const r = spawnSync(process.execPath, [MERGE_DEV, "--repo", repo, "--pr", String(pr.number), "--spec", join(process.cwd(), "planning", pasta, "spec.md"), "--base", "dev", "--ci", "nao", "--config", cfg], { encoding: "utf8" });
+          let saida = null;
+          try {
+            saida = JSON.parse(r.stdout.trim());
+          } catch {}
+          appendFileSync(join(dir, "merge-dev.jsonl"), JSON.stringify({ card: Number(card), pr: pr.number, codigo: r.status, saida, erro: r.stderr.trim().slice(0, 300) }) + "\n");
+          return saida;
+        };
+        let v = consultar();
+        if (v?.acao === "atualizar") {
+          gh("pr", "update-branch", String(pr.number), "--repo", repo);
+          gOk("pull", "-q", "--no-edit", "--ff-only", "origin", branch);
+          const novo = gOk("rev-parse", "HEAD");
+          const r = cadeia.at(-1);
+          const f = join(dir, `g4-${process.pid}.md`);
+          writeFileSync(f, g4De(r, cadeia.length - 1, novo));
+          gh("api", "-X", "PATCH", `repos/${repo}/issues/comments/${idUltimoG4}`, "-F", `body=@${f}`);
+          rmSync(f, { force: true });
+          v = consultar();
+        }
+        if (v?.pode !== true) throw new Error(`merge-dev recusou: ${(v?.falhas || ["sem saída"]).join("; ")}`);
+      }
+    } catch (e) {
+      const motivo = String(e.message).replace(/\s+/g, " ").slice(0, 300);
+      const f = join(dir, `parada-${process.pid}.md`);
+      writeFileSync(f, `<!-- gm:parada caso=c -->\n**[esteira] o entregar do ensaio parou**: ${motivo}\n`);
+      spawnSync("gh", ["api", "-X", "POST", `repos/${cab[2]}/issues/${cab[3]}/comments`, "-F", `body=@${f}`], { encoding: "utf8" });
+      rmSync(f, { force: true });
+      process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: `Parei.\n\nPARADA caso=c: ${motivo}` }) + "\n");
+      process.exit(0);
+    }
+  }
+  await import(pathToFileURL(CLAUDE_ENSAIO).href);
+  process.exit(0);
+}
 
 const args = process.argv.slice(2);
 const iDefeito = args.indexOf("--defeito");
@@ -51,7 +239,7 @@ const ambiente = (msg) => {
   console.error(`ambiente: ${msg}`);
   process.exit(2);
 };
-for (const [arq, nome] of [[CONDUTOR, "o condutor"], [GH_FALSO, "o gh-falso"], [join(aqui, "claude-falso.mjs"), "o claude-falso"], [CLAUDE_ENSAIO, "o claude do ensaio"], [PAINEL_FALSO, "o painel falso"]]) {
+for (const [arq, nome] of [[CONDUTOR, "o condutor"], [PAINEL, "o painel"], [MERGE_DEV, "o merge-dev"], [GH_FALSO, "o gh-falso"], [join(aqui, "claude-falso.mjs"), "o claude-falso"], [CLAUDE_ENSAIO, "o claude do ensaio"], [PAINEL_FALSO, "o painel falso"]]) {
   if (!existsSync(arq)) ambiente(`${nome} não existe: ${arq}`);
 }
 if (Number(process.versions.node.split(".")[0]) < 20) ambiente(`Node ${process.versions.node} é velho demais (condutor: Node >= 20)`);
@@ -109,10 +297,26 @@ const git = (cwd, ...a) => {
   return r.stdout;
 };
 
+// O registro de sensibilidade da spec (`sensibilidade.json`, o que o passo `especificar` grava): o autor disse
+// "não" nas quatro categorias; `uniao` diz o que sobrou (só fail-closed: `jev-indisponivel`, com o Jev desligado).
+const CATEGORIAS = ["dado", "precificacao", "deploy", "migration"];
+function registroSensivel(texto, uniao = Object.fromEntries(CATEGORIAS.map((c) => [c, []]))) {
+  const jev = { estado: "indisponivel", motivo: "desligado" };
+  const rodada = {
+    sha256: createHash("sha256").update(texto).digest("hex"),
+    autor: Object.fromEntries(CATEGORIAS.map((c) => [c, "nao"])),
+    politica: { preset: "p", pack: null, categorias: CATEGORIAS },
+    categorias: Object.fromEntries(CATEGORIAS.map((c) => [c, { motivos: uniao[c], jev }])),
+  };
+  return { rodadas: [rodada], uniao };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // O mundo de um cenário: origin nua, checkout principal, `claude` e `gh` falsos à frente do PATH, estado do
-// falso e CLAUDE_CONFIG_DIR próprios. `cards`: {"<n>": {slug, tasks: [{nome, onda, dep, toca}]}}.
-function mundo(nome, { cards, claude = {}, ordem = [] }) {
+// falso e CLAUDE_CONFIG_DIR próprios. `cards`: {"<n>": {slug, tasks: [{nome, onda, dep, toca}], uniao}}.
+// `cenario3`: o `claude` é o papel deste arquivo (`--ensaio-claude`) e o painel falso também; o CLAUDE.md declara
+// `Segundo humano: não`; cada spec leva o registro de sensibilidade (`uniao`, padrão vazia: não sensível).
+function mundo(nome, { cards, claude = {}, ordem = [], cenario3 = false, env: envExtra = {}, ensaio = {} }) {
   const w = join(raizTmp, nome);
   const origem = join(w, "origin.git");
   const ws = join(w, "ws");
@@ -127,13 +331,13 @@ function mundo(nome, { cards, claude = {}, ordem = [] }) {
   writeFileSync(join(checkout, "README.md"), "repo de brinquedo do ensaio\n");
   writeFileSync(
     join(checkout, "CLAUDE.md"),
-    "# repo\n\n## Convenções da esteira\n\n- **Paralelo**: 3\n\n## Board\n\n- Project: number `7` (\"Ensaio\"), owner `own`\n\n## Branches\n\n`dev` é a base de integração e `main` é produção.\n",
+    `# repo\n\n## Convenções da esteira\n\n- **Paralelo**: 3\n${cenario3 ? "- **Segundo humano**: não.\n" : ""}\n## Board\n\n- Project: number \`7\` ("Ensaio"), owner \`own\`\n\n## Branches\n\n\`dev\` é a base de integração e \`main\` é produção.\n`,
   );
   git(checkout, "add", "-A");
   git(checkout, "commit", "-q", "-m", "base");
   git(checkout, "push", "-q", "origin", "dev");
 
-  for (const [exe, alvo] of [["claude", CLAUDE_ENSAIO], ["gh", GH_FALSO]]) {
+  for (const [exe, alvo] of [["claude", cenario3 ? `${ESTE}" "--ensaio-claude` : CLAUDE_ENSAIO], ["gh", GH_FALSO]]) {
     writeFileSync(join(bin, exe), `#!/bin/sh\nexec "${process.execPath}" "${alvo}" "$@"\n`);
     chmodSync(join(bin, exe), 0o755);
   }
@@ -143,10 +347,13 @@ function mundo(nome, { cards, claude = {}, ordem = [] }) {
     escreverJson(join(falso, "comentarios", `${n}.json`), [{ id: 5000 + Number(n), body: `<!-- gm:tasks -->\n${c.tasks.map((t, i) => `- [ ] ${i + 1} — ${t.nome}`).join("\n")}`, author_association: "OWNER", user: { login: OWNER } }]);
     // A spec já escrita, com a branch declarada: o condutor segue direto para o planejamento.
     mkdirSync(join(checkout, "planning", `${n}-${c.slug}`), { recursive: true });
-    writeFileSync(join(checkout, "planning", `${n}-${c.slug}`, "spec.md"), `# spec do #${n}\n\n## Execution\n- Feature branch: \`feat/${n}-${c.slug}\`\n`);
+    const texto = `# spec do #${n}\n\n## Execution\n- Feature branch: \`feat/${n}-${c.slug}\`\n`;
+    writeFileSync(join(checkout, "planning", `${n}-${c.slug}`, "spec.md"), texto);
+    if (cenario3) writeFileSync(join(checkout, "planning", `${n}-${c.slug}`, "sensibilidade.json"), JSON.stringify(registroSensivel(texto, c.uniao)));
   }
   escreverJson(join(falso, "issues.json"), issues);
   escreverJson(join(falso, "config.json"), { owner: OWNER, repo: REPO, origin: origem, projeto: 7, bloqueado: {} });
+  if (cenario3) escreverJson(join(falso, "ensaio.json"), ensaio);
   escreverJson(join(falso, "claude.json"), {
     duracaoMs: 1500,
     cards: Object.fromEntries(Object.entries(cards).map(([n, c]) => [n, { pasta: `${n}-${c.slug}`, tasks: c.tasks }])),
@@ -156,7 +363,7 @@ function mundo(nome, { cards, claude = {}, ordem = [] }) {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     CLAUDE_CONFIG_DIR: cfg,
-    BRAIN_PAINEL_FALSO: PAINEL_FALSO,
+    BRAIN_PAINEL_FALSO: cenario3 ? ESTE : PAINEL_FALSO,
     BRAIN_PAINEL_TIMEOUT_MS: "20000",
     GM_FRENTE_VAGA_PASSO_MS: "50",
     GM_FRENTE_ESPERA_MS: "200",
@@ -167,8 +374,11 @@ function mundo(nome, { cards, claude = {}, ordem = [] }) {
     GIT_COMMITTER_NAME: "ensaio",
     GIT_COMMITTER_EMAIL: "ensaio@ensaio",
     GIT_CONFIG_GLOBAL: "/dev/null",
+    ...envExtra,
   };
   delete env.ENSAIO_DEFEITO;
+  delete env.ENSAIO_CENARIO3;
+  if (cenario3) env.ENSAIO_CENARIO3 = "1";
   if (DEFEITO) env.ENSAIO_DEFEITO = DEFEITO;
   const m = { w, origem, ws, checkout, cfg, falso, bin, env, cards, ordem };
   m.estadoDir = (n) => join(cfg, "gm-frente", `${OWNER}-${REPO}-${n}`);
@@ -344,6 +554,109 @@ console.log("cenário 2: paradas induzidas (R9) e o cenário que não deve parar
   }
 }
 
+console.log("cenário 3: sem trava (#177) — cinco frentes chegam à dev, cada uma pelo motivo que antes a parava");
+{
+  const umaTask = (n) => [{ nome: "1-a.md", onda: 1, dep: [], toca: [`src/a${n}.txt`] }];
+  const soFailClosed = Object.fromEntries(CATEGORIAS.map((c) => [c, ["jev-indisponivel"]]));
+  const achado = (severidade, titulo) => ({ estado: "ok", motivo: null, resumo: `um achado ${severidade}`, achados: [{ severidade, arquivo: "README.md", linha: 1, titulo, evidencia: "README.md:1", sugestao: "corrigir" }] });
+  const A = mundo("sem-trava-a", { cenario3: true, cards: { 11: { slug: "fail-closed", tasks: umaTask(11), uniao: soFailClosed } }, claude: { duracaoMs: 300 } });
+  const B = mundo("sem-trava-b", {
+    cenario3: true,
+    cards: { 12: { slug: "vigia", tasks: umaTask(12) } },
+    claude: { duracaoMs: 300, comportamento: { "implement:12:1": { acao: "dormir", duracaoMs: 60000, vezes: 1 } } },
+    env: { GM_FRENTE_SEM_PROGRESSO_MS: "2500", GM_FRENTE_VIGIA_PASSO_MS: "200" },
+  });
+  const C = mundo("sem-trava-c", {
+    cenario3: true,
+    cards: { 13: { slug: "criterio", tasks: umaTask(13) } },
+    claude: { duracaoMs: 300, cards: { 13: { pasta: "13-criterio", tasks: umaTask(13), criterios: [1, 2] } }, comportamento: { "ship:13": { acao: "proximo", linha: "PROXIMO: passo:implementar 13-criterio --card 13 --criterio 1", vezes: 1 } } },
+  });
+  const D = mundo("sem-trava-d", { cenario3: true, cards: { 14: { slug: "atualiza", tasks: umaTask(14) } }, claude: { duracaoMs: 300 }, ensaio: { 14: { devAvanca: true } } });
+  const E = mundo("sem-trava-e", { cenario3: true, cards: { 15: { slug: "so-media", tasks: umaTask(15) } }, claude: { duracaoMs: 300 } });
+  escreverJson(join(E.falso, "painel-revisor.json"), [achado("alta", "achado alta"), achado("media", "achado media")]);
+
+  // A spec da frente A passou pelo painel da spec (o passo `especificar` faz isso): a rodada `spec-feature` fica nos
+  // pareceres locais, com o `seguranca` `ok` e o `sha256_corpo` da versão atual. É o painel.mjs de verdade.
+  const specA = join(A.checkout, "planning", "11-fail-closed", "spec.md");
+  const rSpec = spawnSync(process.execPath, [PAINEL, "spec-feature", "--card", `${OWNER}/${REPO}#11`, "--artefato", specA, "--cwd", A.checkout], { cwd: A.checkout, env: A.env, encoding: "utf8" });
+  if (rSpec.status !== 0) ambiente(`o painel da spec da frente A não rodou (código ${rSpec.status}): ${(rSpec.stderr || rSpec.stdout).trim().slice(0, 300)}`);
+  const rodadaSpec = JSON.parse(rSpec.stdout).rodada;
+  git(A.checkout, "add", "-A");
+  git(A.checkout, "commit", "-q", "-m", "spec e registros");
+  git(A.checkout, "push", "-q", "origin", "dev");
+  for (const mu of [B, C, D, E]) {
+    git(mu.checkout, "add", "-A");
+    git(mu.checkout, "commit", "-q", "-m", "registros de sensibilidade");
+    git(mu.checkout, "push", "-q", "origin", "dev");
+  }
+
+  const frentes = [["A", A, 11], ["B", B, 12], ["C", C, 13], ["D", D, 14], ["E", E, 15]];
+  for (const [, mu, n] of frentes) iniciar(mu, n);
+  const estados = {};
+  for (const [nome, mu, n] of frentes) estados[nome] = await esperar(mu, n, 180000);
+  const u = (nome, n) => unidade(estados[nome], n);
+  const consultas = (mu) => (existsSync(join(mu.falso, "merge-dev.jsonl")) ? readFileSync(join(mu.falso, "merge-dev.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const codigo = (x) => (x?.rodadas || []).filter((r) => r.etapa === "codigo" || r.etapa === "codigo-delta");
+  const chegou = (nome, mu, n) => {
+    const x = u(nome, n);
+    const ultima = consultas(mu).at(-1);
+    afirmar(x?.resultado === "concluida" && estados[nome].terminal === true && mu.prs().some((p) => p.state === "MERGED"), `${nome}: a frente chegou à dev sem parar (${x?.resultado}${x?.motivo ? `: ${x.motivo}` : ""})`, JSON.stringify({ x, consultas: consultas(mu) }).slice(0, 1500));
+    afirmar(ultima?.saida?.pode === true && ultima.saida.acao === "merge", `${nome}: o merge-dev.mjs de verdade devolveu pode: true antes do merge`, JSON.stringify(ultima));
+    return x;
+  };
+
+  {
+    const x = chegou("A", A, 11);
+    const s = consultas(A).at(-1)?.saida ?? {};
+    const nota = s.notas?.[0] ?? "";
+    const rod = codigo(x).at(-1)?.rodada;
+    afirmar(s.condicoes?.sensivel === true && s.condicoes?.["segundo-humano"] === true, "A (critério 1): spec sensível só pelo fail-closed, sem segundo humano → a condição sensivel é dispensada");
+    afirmar(nota.startsWith("sensivel: só por fail-closed (Spec sensível: ") && nota.includes("sem segundo humano (CLAUDE.md do repo em origin/dev)") && nota.includes(`aceito com o painel de IA independente (rodada ${rod})`) && nota.includes("Jev: desligado") && nota.includes(`painel da spec: rodada ${rodadaSpec}`), `A: a nota traz a linha do --consultar, o rótulo, a rodada do código, o Jev e a rodada da spec (${nota.slice(0, 160)}…)`);
+    afirmar(codigo(x).every((r) => r.papeis?.seguranca === "ok"), `A: o seguranca entrou em toda rodada de código (spec sensível) (${JSON.stringify(codigo(x).map((r) => r.papeis))})`);
+    afirmar(!nota.includes(raizTmp), "A: a nota não leva caminho");
+  }
+  {
+    const x = chegou("B", B, 12);
+    const impl = (x?.sessoes || []).filter((s) => s.estacao === "implement").map((s) => s.id);
+    afirmar((x?.travas || []).length === 1 && x.travas[0].estacao === "implement", `B (critério 2): uma trava registrada em u.travas (${JSON.stringify(x?.travas)})`);
+    afirmar(impl.length === 2 && impl.every((id) => /^12-implement-t1-\d+$/.test(id)), `B: a estação travada foi relançada uma vez (${impl.join(", ")})`);
+    afirmar(/sem progresso por [\d.]+ min; relançando/.test(readFileSync(join(B.estadoDir(12), "frente.log"), "utf8")), "B: o frente.log diz a trava e que relança");
+  }
+  {
+    const x = chegou("C", C, 13);
+    const ordem = intervalos(C).map((i) => i.estacao).filter((e) => e !== "plan-tasks");
+    afirmar(x?.voltas === 1 && ordem.indexOf("implement", ordem.indexOf("ship")) > 0, `C (critério 8): o entregar pediu implementar --criterio 1 e o condutor voltou sem parar (voltas ${x?.voltas}; ${ordem.join(", ")})`);
+    afirmar(codigo(x).length === 2 && codigo(x)[1].etapa === "codigo-delta", `C (critério 3): duas rodadas antes da PR, a segunda delta, aceitas pelo merge-dev como cadeia (${codigo(x).map((r) => r.etapa).join(", ")})`);
+  }
+  {
+    const x = chegou("D", D, 14);
+    const cs = consultas(D);
+    afirmar(cs.length === 2 && cs[0].saida?.acao === "atualizar" && cs[0].saida.condicoes.atualizada === false && cs[1].saida?.condicoes?.atualizada === true && cs[1].saida.pode === true, `D (critério 7): a dev andou, o merge-dev pediu atualizar, o gh pr update-branch juntou a dev e a segunda consulta passou (${cs.map((c) => c.saida?.acao).join(" → ")})`);
+    afirmar(cs[1]?.saida?.head !== cs[0]?.saida?.head && codigo(x).length === 1, `D: o head do merge herdou a rodada do head revisado, sem rodada nova (${codigo(x).length} rodada)`);
+    const painelD = readFileSync(join(D.falso, "painel.jsonl"), "utf8").trim().split("\n").length;
+    afirmar(painelD === 2, `D: o painel rodou uma vez só, revisor e arquiteto (${painelD} papéis)`);
+    const pais = git(D.checkout, "--git-dir", D.origem, "log", "-1", "--format=%P", `refs/heads/${x?.branch}`).trim().split(" ");
+    afirmar(pais.length === 2, "D: o head da PR na origin é o commit de merge do update-branch");
+  }
+  {
+    const x = chegou("E", E, 15);
+    const rods = codigo(x);
+    afirmar(rods.length === 2 && rods[1].etapa === "codigo-delta", `E (critério 5): duas rodadas, sem a terceira (${rods.map((r) => r.etapa).join(", ")})`);
+    const issues = lerJson(join(E.falso, "issues.json"));
+    const prE = E.prs().find((p) => p.state === "MERGED");
+    const follow = Object.values(issues).filter((i) => i.number !== 15);
+    afirmar(follow.length === 1 && follow[0].body.includes(`PR: #${prE?.number}`), `E: um card de follow-up único, que cita a PR (${follow.map((i) => `#${i.number}`).join(", ")})`);
+    const g4 = E.comentarios(prE?.number).map((c) => String(c.body)).find((b) => b.includes(`gm:g4 rodada=${rods[1]?.rodada}`)) || "";
+    afirmar(follow.length === 1 && new RegExp(`${rods[1]?.rodada}/revisor-1: card #${follow[0].number}`).test(g4), "E: o achado media da rodada 2 foi tratado como card #<f> no gm:g4");
+    afirmar(!(x?.avisos || []).length, `E: sem aviso (a rodada 1 teve alta, o commit depois dela é a correção) (${JSON.stringify(x?.avisos)})`);
+  }
+  for (const [nome, mu] of frentes) {
+    const reg = registroDe(mu, [estados[nome]]);
+    const v = provarR1(reg);
+    afirmar(v.length === 0, `R1: frente ${nome}: nenhuma pergunta sem marcador (${reg.sessoes.length} sessões, ${reg.comentarios.length} comentários)`, v.join(" | "));
+  }
+}
+
 console.log("contraprova da R1: o verificador pega os defeitos que ele existe para pegar");
 {
   const base = { sessoes: [], comentarios: [], paradas: [] };
@@ -364,5 +677,5 @@ if (DEFEITO) {
     process.exit(1);
   }
 }
-console.log(falhas === 0 ? "\ntudo certo: R1, R8, R9 (caso=b, caso=d) e o cenário que não para provados" : `\n${falhas} prova(s) falharam`);
+console.log(falhas === 0 ? "\ntudo certo: R1, R8, R9 (caso=b, caso=d), o cenário que não para e o cenário sem trava (#177) provados" : `\n${falhas} prova(s) falharam`);
 process.exit(falhas === 0 ? 0 : 1);
