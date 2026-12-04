@@ -14,8 +14,10 @@
 // - a instalação é `spawn` assíncrono, nunca `spawnSync`: o batimento do condutor segue durante ela.
 //
 // ATENÇÃO: numa worktree com `node_modules` LIGADO nunca se roda instalador (`npm install`, `npm ci`, `yarn`,
-// `pnpm`): ele escreveria na árvore do checkout principal, que pode ser a da instalação viva. Dependência nova
-// passa por este script — lockfile que muda tira a ligação e a instalação fica local à worktree.
+// `pnpm`): ele escreveria na árvore do checkout principal, que pode ser a da instalação viva. A ligação só confere
+// o lockfile contra o da fonte (o checkout), nunca contra `<base>`: com o checkout na mesma dependência nova, a
+// worktree liga sem olho humano — e sem instalar nada. Lockfile diferente da fonte tira a ligação, e aí só se
+// instala o que é igual a `<base>`.
 //
 // Uso: node ambiente.mjs --worktree <dir> --checkout <dir> [--base <ref>]   (padrão origin/dev)
 //      imprime o resultado em JSON numa linha; sai 0 sem `falhou`, 1 com algum `falhou`, 2 em erro de argumento.
