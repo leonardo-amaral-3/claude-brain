@@ -43,12 +43,11 @@ async function rodar(motivo, opcoesDoFalso = {}, depsExtras = {}) {
   return { ...saida, cliente };
 }
 
-console.log("C1 — as oito categorias saem, cada uma com a sua palavra-chave");
+console.log("C1 — as sete categorias saem, cada uma com a sua palavra-chave");
 const motivosPorId = {
   "segundo-revisor": "precisa de segundo revisor para a spec",
   "alvo-ambiguo": "o alvo é ambíguo: dois repos com esse nome",
-  "escolha-de-produto": "escolha de produto que o card não responde",
-  "desvio-de-spec": "houve desvio da spec na task 3",
+  "contradiz-pedido": "a decisão da equipe contradiz o pedido do humano",
   "teste-vermelho": "o teste ficou vermelho",
   producao: "o merge na main é do Leonardo",
   "gate-aberto": "o gate G2 ficou aberto",
@@ -68,10 +67,10 @@ for (const [id, motivo] of Object.entries(motivosPorId)) {
     "a PARADA de spec sensível (merge na dev) cai em gate-aberto, não em producao",
   );
 }
-afirmar(vistas.size === 8 && CATEGORIAS.every((c) => vistas.has(c.id)), "as oito categorias saíram ao menos uma vez");
+afirmar(vistas.size === 7 && CATEGORIAS.every((c) => vistas.has(c.id)), "as sete categorias saíram ao menos uma vez");
 
 console.log("C2 — reservada e outro escalam com qualquer confiança");
-for (const [id, porque] of [["producao", "reservada"], ["escolha-de-produto", "reservada"], ["outro", "outro"]]) {
+for (const [id, porque] of [["producao", "reservada"], ["contradiz-pedido", "reservada"], ["outro", "outro"]]) {
   for (const probabilidade of [0.3, 0.99]) {
     const { resultado } = await rodar(motivosPorId[id], { probabilidade });
     afirmar(
@@ -151,18 +150,25 @@ for (const defeito of ["opcao-fora", "probabilidade-fora", "nao-objeto"]) {
 }
 
 console.log("C7 — a lista contra a tabela real");
-afirmar(CATEGORIAS.length === 8, "são oito categorias");
-afirmar(new Set(CATEGORIAS.map((c) => c.id)).size === 8, "os ids são únicos");
+afirmar(CATEGORIAS.length === 7, "são sete categorias");
+afirmar(new Set(CATEGORIAS.map((c) => c.id)).size === 7, "os ids são únicos");
 afirmar(
   mesmaLista(linhasParaDaTabela(convencoes), linhasDoScript),
-  "linhasParaDaTabela no arquivo real devolve exatamente as seis `linha`, na ordem",
+  "linhasParaDaTabela no arquivo real devolve exatamente as cinco `linha`, na ordem",
 );
-afirmar(linhasParaDaTabela(convencoes).length === 6, "são seis linhas para");
+afirmar(linhasParaDaTabela(convencoes).length === 5, "são cinco linhas para");
+for (const celula of ["Escolha de produto que card, spec, argumento e decisões registradas não respondem", "Desvio da spec, decisão que caiu, emenda"]) {
+  const linha = convencoes.split("\n").find((l) => l.startsWith(`| ${celula} |`));
+  afirmar(
+    !linhasParaDaTabela(convencoes).includes(celula) && /\*\*decide\*\* pela equipe/.test(linha ?? ""),
+    `"${celula}" é decide pela equipe, fora das linhas para (#174)`,
+  );
+}
 afirmar(divergenciaDaLista(convencoes) === null, "divergenciaDaLista no arquivo real é null");
 afirmar(linhasParaDaTabela("## Outra seção\n| a | b | **para** |\n").length === 0, "sem o cabeçalho, devolve []");
 afirmar(
   mesmaLista(linhasParaDaTabela(convencoes.replaceAll("\n", "\r\n")), linhasDoScript),
-  "o arquivo com CRLF dá as mesmas seis linhas",
+  "o arquivo com CRLF dá as mesmas cinco linhas",
 );
 
 // (a) a 1ª célula de uma linha renomeada: some da tabela a antiga e aparece a nova.
@@ -272,7 +278,7 @@ console.log("C9 — o adaptador `daFormaDo42`, contra um cliente com a forma do 
   afirmar(escolhido.opcao === opcoes[0] && escolhido.probabilidade === 0.5, "vale a `escolha` do Jev com a `confianca` dele, mesmo com outra opção mais alta no mapa (emenda 2)");
   const enviado = chamadas.at(-1);
   afirmar(enviado.estado === "motivo" && enviado.o.uso === "parada" && enviado.perguntas.escolha.tipo === "escolha", "o motivo vai como estado, numa pergunta `escolha` do uso `parada`");
-  afirmar(Object.keys(enviado.perguntas.escolha.opcoes).length === 8, "as oito opções vão, cada uma com nome e descrição");
+  afirmar(Object.keys(enviado.perguntas.escolha.opcoes).length === 7, "as sete opções vão, cada uma com nome e descrição");
 
   const semEscolha = daFormaDo42(falsoDo42({ estado: "ok", tipo: "escolha", escolha: "não é opção", confianca: 0.5, probabilidades: { ...probabilidades, [opcoes[5]]: 0.9 } }), { env });
   const pelaMaior = await semEscolha.escolher({ pergunta: "p", texto: "m", opcoes });

@@ -16,8 +16,8 @@ export const ASSOCIACOES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"
 
 const SHA = /^[0-9a-f]{7,40}$/i;
 // `arquivo:linha` (com extensão) ou a saída de um comando (`$ cmd`, bloco de código ou `saída: …`).
-const EVIDENCIA_ARQUIVO_LINHA = /[\w./@-]+\.[A-Za-z0-9]+:\d+/;
-const EVIDENCIA_SAIDA = /(?:^|\s)\$\s+\S|```|\bsa[ií]da(?:\s+de\s+\S+)?\s*:\s*\S/i;
+export const EVIDENCIA_ARQUIVO_LINHA = /[\w./@-]+\.[A-Za-z0-9]+:\d+/;
+export const EVIDENCIA_SAIDA = /(?:^|\s)\$\s+\S|```|\bsa[ií]da(?:\s+de\s+\S+)?\s*:\s*\S/i;
 
 /** O dono do repo é o autor padrão quando a política não traz `autores`. */
 export function autoresPermitidos(autores, dono) {

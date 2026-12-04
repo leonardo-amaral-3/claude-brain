@@ -15,11 +15,18 @@ const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
 const ONDAS = join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "ondas.mjs");
 const { lerTask, validarOndas } = await import(pathToFileURL(ONDAS).href);
+// Escrita segura dos falsos (#184): interpolado nos falsos que este teste escreve e usado pelo próprio teste.
+const FALSO_ARQUIVO = pathToFileURL(join(aqui, "falso-arquivo.mjs")).href;
+const { arquivosDoFalso } = await import(FALSO_ARQUIVO);
 
 let falhas = 0;
 function afirmar(ok, msg) {
   console.log(`  ${ok ? "ok  " : "FALHA"} ${msg}`);
-  if (!ok) falhas++;
+  if (!ok) {
+    falhas++;
+    // Guarda de diagnóstico (#184): de onde ler o estado da falha. Com CONDUTOR_TESTE_MANTER=1 elas ficam.
+    console.log(`    pastas recentes (as 3 últimas criadas; podem ser de um cenário anterior): ${temporarios.slice(-3).join(" ") || "nenhuma"}`);
+  }
 }
 const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -29,7 +36,16 @@ function temp(prefixo) {
   temporarios.push(d);
   return d;
 }
-process.on("exit", () => {
+// Com CONDUTOR_TESTE_MANTER=1 e uma falha (asserção ou exceção), as pastas ficam para o diagnóstico (#184: a causa
+// do "JSON ilegível" se perdeu porque este handler apagou tudo); a lista vai num arquivo, com o comando de limpeza.
+// Sem a variável, ou sem falha, apaga tudo como sempre (o /tmp pode ser tmpfs, e cada execução cria ~100 pastas).
+process.on("exit", (codigo) => {
+  if (process.env.CONDUTOR_TESTE_MANTER === "1" && (falhas > 0 || codigo !== 0)) {
+    const lista = join(tmpdir(), `condutor-teste-mantidas-${process.pid}.txt`);
+    writeFileSync(lista, temporarios.map((d) => d + "\n").join(""));
+    console.log(`pastas mantidas para diagnóstico: ${temporarios.length}, listadas em ${lista}; apague depois com: xargs rm -rf < ${lista} && rm ${lista}`);
+    return;
+  }
   for (const d of temporarios) rmSync(d, { recursive: true, force: true });
 });
 
@@ -240,17 +256,29 @@ const falsosDir = mkdtempSync(join(tmpdir(), "frente-falsos-"));
 temporarios.push(falsosDir);
 const PAINEL_FALSO = join(falsosDir, "painel-falso.mjs");
 writeFileSync(PAINEL_FALSO, `
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { arquivosDoFalso } from ${JSON.stringify(FALSO_ARQUIVO)};
 const dir = process.env.FALSO_DIR;
+const { gravarAtomico, comTrava, barreira } = arquivosDoFalso(dir);
 let stdin = "";
 for await (const c of process.stdin) stdin += c;
 const papel = (/papel=([a-z0-9-]+)/.exec(stdin.split("\\n")[0]) || [])[1] || "?";
 const inicio = Date.now();
 const arq = join(dir, "painel.json");
-const filas = existsSync(arq) ? JSON.parse(readFileSync(arq, "utf8")) : {};
-const resposta = (filas[papel] || []).shift() || { estado: "ok", motivo: null, resumo: "sem achados", achados: [] };
-writeFileSync(arq, JSON.stringify(filas));
+// Os 3 papéis rodam juntos e regravam a mesma fila (#184): ler-tirar-gravar sob trava, gravação atômica. A janela
+// (FALSO_JANELA_MS, só no cenário que força a corrida) é J para quem consumiu e 2J para os outros: sem a trava, o
+// consumidor grava em J e os outros regravam a fila velha em 2J, e o achado volta sempre.
+const janela = Number(process.env.FALSO_JANELA_MS) || 0;
+barreira();
+const resposta = comTrava(arq, () => {
+  const filas = existsSync(arq) ? JSON.parse(readFileSync(arq, "utf8")) : {};
+  const consumida = (filas[papel] || []).shift();
+  const espera = consumida ? janela : 2 * janela;
+  if (espera > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, espera);
+  gravarAtomico(arq, JSON.stringify(filas));
+  return consumida || { estado: "ok", motivo: null, resumo: "sem achados", achados: [] };
+});
 await new Promise((r) => setTimeout(r, 150));
 appendFileSync(join(dir, "painel.jsonl"), JSON.stringify({ papel, inicio, fim: Date.now(), cwd: process.cwd() }) + "\\n");
 process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(resposta), modelUsage: { "modelo-falso": { inputTokens: 1 } } }));
@@ -258,9 +286,11 @@ process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: J
 const GH_COMENTA = join(falsosDir, "gh-comenta.mjs");
 writeFileSync(GH_COMENTA, `
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { arquivosDoFalso } from ${JSON.stringify(FALSO_ARQUIVO)};
 const dir = process.env.FALSO_DIR;
+const { gravarAtomico, comTrava } = arquivosDoFalso(dir);
 const a = process.argv.slice(2);
 const alvo = a.find((x) => /^repos\\//.test(x)) || "";
 const m = /^repos\\/[^/]+\\/[^/]+\\/issues\\/(\\d+)\\/comments$/.exec(alvo);
@@ -271,11 +301,15 @@ const metodo = i >= 0 ? a[i + 1] : "GET";
 if (a[0] === "api" && m && metodo === "POST") {
   const campo = a[a.indexOf("-F") + 1] || "";
   const body = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
-  const lista = ler(m[1]);
-  const id = 90000 + Math.floor(Math.random() * 9999) + lista.length;
-  lista.push({ id, body, user: { login: "own" }, author: { login: "own" }, authorAssociation: "OWNER" });
   mkdirSync(join(dir, "comentarios"), { recursive: true });
-  writeFileSync(arq(m[1]), JSON.stringify(lista));
+  // Ler-acrescentar-gravar sob trava e com gravação atômica (#184): outro falso pode comentar no mesmo número agora.
+  const id = comTrava(arq(m[1]), () => {
+    const lista = ler(m[1]);
+    const novo = 90000 + Math.floor(Math.random() * 9999) + lista.length;
+    lista.push({ id: novo, body, user: { login: "own" }, author: { login: "own" }, authorAssociation: "OWNER" });
+    gravarAtomico(arq(m[1]), JSON.stringify(lista));
+    return novo;
+  });
   process.stdout.write(JSON.stringify({ id }) + "\\n");
   process.exit(0);
 }
@@ -513,6 +547,84 @@ function fsPrs(mu) {
   rmSync(join(mu.falso, "prs"), { recursive: true, force: true });
 }
 
+// Dispara um processo sem esperar (vários juntos, para a corrida); resolve no `close` com código, stdout e stderr.
+function disparar(cmd, args, { cwd, env, entrada = "" } = {}) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    p.stdout.on("data", (c) => (stdout += c));
+    p.stderr.on("data", (c) => (stderr += c));
+    p.on("error", (err) => resolve({ codigo: -1, stdout, stderr: stderr + String(err) }));
+    p.on("close", (codigo) => resolve({ codigo, stdout, stderr }));
+    p.stdin.end(entrada);
+  });
+}
+
+// #184: a janela de corrida forçada — a barreira (FALSO_BARREIRA) solta todos juntos e o atraso (FALSO_JANELA_MS)
+// abre a janela entre ler e gravar. Sem a trava do painel o achado volta à fila e sai duas vezes; sem o `link` do
+// número da PR as duas frentes gravam a mesma PR. Um nome de corrida novo por volta: a barreira conta bytes.
+console.log("falsos: escrita concorrente (#184)");
+{
+  const t0 = Date.now();
+  // (a) 3 papéis do painel falso juntos, 2 rodadas por volta, um achado enfileirado para o revisor.
+  const fd = temp("falso-corrida");
+  const achado = { estado: "ok", motivo: null, resumo: "um achado", achados: [{ severidade: "media", arquivo: "README.md", linha: 1, titulo: "um achado", evidencia: "README.md:1", sugestao: "corrigir" }] };
+  let caidos = 0;
+  let primeiroErro = "";
+  const vezesPorVolta = [];
+  for (let i = 1; i <= 3; i++) {
+    escreverJson(join(fd, "painel.json"), { revisor: [achado] });
+    let vezes = 0;
+    for (const rodada of [1, 2]) {
+      const env = { ...process.env, FALSO_DIR: fd, FALSO_BARREIRA: `a-${i}-${rodada}/3`, FALSO_JANELA_MS: "200" };
+      const rs = await Promise.all(
+        ["revisor", "arquiteto", "seguranca"].map((papel) => disparar(process.execPath, [PAINEL_FALSO, "claude"], { env, entrada: `papel=${papel}\nprompt de teste\n` })),
+      );
+      for (const r of rs) {
+        if (r.codigo !== 0) {
+          caidos++;
+          if (!primeiroErro) primeiroErro = r.stderr.trim().split("\n").slice(0, 3).join(" | ");
+        }
+        if (r.stdout.includes("um achado")) vezes++;
+      }
+    }
+    vezesPorVolta.push(vezes);
+  }
+  afirmar(caidos === 0, `falsos: 3 papéis juntos nunca caem (caídos=${caidos}; 1º stderr: ${primeiroErro || "—"})`);
+  afirmar(vezesPorVolta.every((v) => v === 1), `falsos: o achado enfileirado sai exatamente uma vez por volta (${JSON.stringify(vezesPorVolta)})`);
+
+  // (b) 2 frentes no mesmo FALSO_DIR: 2 `entregar` juntos, depois 2 `entregar --merge` juntos.
+  const mu = mundo({ issues: { "5": {}, "6": {} } });
+  const wts = {};
+  for (const n of [5, 6]) {
+    wts[n] = join(mu.w, `wt-${n}`);
+    git(mu.checkout, "worktree", "add", "-q", "-b", `feat/${n}-x`, wts[n], "origin/dev");
+  }
+  const lista = () => JSON.stringify(mu.prs().map((p) => [p.number, p.headRefName]));
+  const claudeJuntos = (sufixo, barreira) =>
+    Promise.all(
+      [5, 6].map((n) =>
+        disparar("claude", ["-p", promptDoPasso("entregar", n, `p --card ${n}${sufixo}`), "--output-format", "json"], {
+          cwd: wts[n],
+          env: { ...mu.env, FALSO_BARREIRA: barreira, FALSO_JANELA_MS: "200" },
+        }),
+      ),
+    );
+  for (let i = 1; i <= 3; i++) {
+    fsPrs(mu);
+    await claudeJuntos("", `b-${i}/2`);
+    const prs = mu.prs();
+    afirmar(
+      prs.length === 2 && new Set(prs.map((p) => p.number)).size === 2 && igual(prs.map((p) => p.headRefName).sort(), ["feat/5-x", "feat/6-x"]),
+      `falsos: 2 entregar juntos deixam 2 PRs distintas (volta ${i}: ${lista()})`,
+    );
+    await claudeJuntos(" --merge", `m-${i}/2`);
+    afirmar(mu.prs().every((p) => p.state === "MERGED"), `falsos: 2 entregar --merge juntos deixam as PRs MERGED (volta ${i}: ${lista()})`);
+  }
+  console.log(`  (cenário em ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Ferramentas do condutor
 const ENTREGA = "O humano entregou a frente nesta sessão: as sessões filhas decidem pelo ## Modo despachado das skills.";
@@ -629,10 +741,16 @@ console.log("estado: --esperar");
   const filho = spawn("node", [CONDUTOR, "estado", "--dir", dir, "--esperar", "30"], { env: mu.env });
   let saida = "";
   filho.stdout.on("data", (d) => (saida += d));
-  await dormir(600);
-  escreverJson(join(dir, "estado.json"), { ...base, unidades: [{ ...base.unidades[0], estacao: "concluida" }] });
-  await ate(() => saida.includes("\n"), 5000, 50);
-  afirmar(JSON.parse(saida).unidades[0].estacao === "concluida" && Date.now() - t0 < 25000, "--esperar acorda quando o estado.json muda, sem esperar os 30 s");
+  // Espera por estado, não por tempo (#184): regrava (atômico: o `estado` não tolera arquivo truncado) até a filha
+  // acordar. Sob carga ela pode ler o estado inicial depois da primeira escrita; a seguinte a acorda.
+  const { gravarAtomico } = arquivosDoFalso(mu.falso);
+  let k = 0;
+  const acordou = await ate(() => {
+    gravarAtomico(join(dir, "estado.json"), JSON.stringify({ ...base, unidades: [{ ...base.unidades[0], estacao: "concluida" }], toque: ++k }, null, 2));
+    return saida.includes("\n");
+  }, 20000, 300);
+  if (!acordou) afirmar(false, `--esperar não acordou em 20 s (saída: ${saida.slice(0, 200) || "vazia"})`);
+  else afirmar(JSON.parse(saida).unidades[0].estacao === "concluida" && Date.now() - t0 < 25000, "--esperar acorda quando o estado.json muda, sem esperar os 30 s");
   const t1 = Date.now();
   escreverJson(join(dir, "estado.json"), base);
   j = JSON.parse(rodar("node", [CONDUTOR, "estado", "--dir", dir, "--esperar", "1"], { env: mu.env }).stdout);
@@ -1352,7 +1470,7 @@ console.log("F4a: várias frentes sob o mesmo semáforo global (R8)");
 }
 {
   const r = await duasFrentes(2);
-  afirmar(unidade(r.e5, 5).resultado === "concluida" && unidade(r.e6, 6).resultado === "concluida", "teto 2: as duas frentes concluem");
+  afirmar(unidade(r.e5, 5).resultado === "concluida" && unidade(r.e6, 6).resultado === "concluida", `teto 2: as duas frentes concluem (${unidade(r.e5, 5).motivo || ""} ${unidade(r.e6, 6).motivo || ""})`);
   afirmar(r.cruzadas, "teto global 2: sessões das duas frentes se sobrepõem no tempo");
 }
 
@@ -1828,8 +1946,9 @@ console.log("#175 ambiente: worktree de unidade sem node_modules, instalação l
   const v = vigia(mu, 5);
   const comecou = await ate(() => existsSync(`${mu.npmLog}.inicio`), 20000, 50);
   const b1 = comecou && lerJson(join(mu.estadoDir(5), "estado.json")).batimento;
-  await dormir(2000);
-  const b2 = lerJson(join(mu.estadoDir(5), "estado.json")).batimento;
+  // Espera por estado (#184): o batimento seguinte, e não um tempo fixo.
+  let b2 = b1;
+  await ate(() => (b2 = lerJson(join(mu.estadoDir(5), "estado.json")).batimento) > b1, 20000, 50);
   afirmar(Boolean(comecou) && !existsSync(`${mu.npmLog}.fim`) && b2 > b1, `durante a instalação o batimento anda (${b1} → ${b2})`);
   const r = await v.fim;
   afirmar(r.codigo === 0 && !r.linhas.some((l) => l.condutor === "morto") && r.linhas.some((l) => l.terminal === true), `o vigia não diz morto e sai em terminal (${JSON.stringify(r.linhas)})`);
@@ -1868,6 +1987,291 @@ console.log("#175 ambiente: instalação que falha → parada c com o motivo cur
   const avisos = est.avisos || [];
   afirmar(avisos.length === 1 && avisos[0].caso === "c" && avisos[0].unidade === 5 && mu.notificacoes().length === 1, `um aviso caso c e uma notificação (${JSON.stringify(avisos)})`);
   afirmar(!JSON.stringify(mu.notificacoes()).includes("linha secreta"), "o stderr não vai à notificação");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #174: a sessão de emenda depois da onda (CA1, metade do condutor)
+const CRITERIOS = "## Requisitos & critérios de aceite\n\n### Critérios de aceite\n1. A unidade chega à PR mergeada.\n";
+const GM_TASKS_ONDA = "<!-- gm:tasks -->\n### Tasks\n- [ ] 1 — a (onda 1)\n- [ ] 2 — b (onda 1)\n- [ ] 3 — c (onda 2)";
+const doDono = (id, body) => ({ id, body, user: { login: OWNER }, author: { login: OWNER }, author_association: "OWNER", authorAssociation: "OWNER" });
+// mundoOnda com a spec de critérios de aceite e, com `ancora`, o `gm:spec` de autor permitido que a ancora.
+function mundoEmenda({ claude = {}, ancora = false, spec = "", comentarios = [] } = {}) {
+  const mu = mundoOnda({ claude, duracaoMs: 300 });
+  writeFileSync(join(mu.checkout, "planning", "5-solo", "spec.md"), `# spec\n\n## Execution\n- Feature branch: \`feat/5-solo\`\n\n${CRITERIOS}${spec}`);
+  escreverJson(join(mu.falso, "comentarios", "5.json"), [
+    { id: 9001, author_association: "OWNER", body: GM_TASKS_ONDA },
+    ...(ancora ? [doDono(9002, `<!-- gm:spec -->\n# spec\n\n${CRITERIOS}`)] : []),
+    ...comentarios,
+  ]);
+  mu.comum = join(mu.checkout, ".git");
+  mu.argumentos = (passo) => readdirSync(mu.estadoDir(5)).filter((f) => f.startsWith("prompt-")).sort()
+    .map((f) => readFileSync(join(mu.estadoDir(5), f), "utf8")).filter((t) => t.startsWith(`[esteira passo=${passo} `))
+    .map((t) => /^Argumento: (.*)$/m.exec(t)[1]);
+  return mu;
+}
+const sessoesDe = (mu, estacao) => intervalos(mu).filter((x) => x.estacao === estacao);
+const inicios = (mu, estacao, task) => mu.sessoes().filter((x) => x.evento === "inicio" && x.estacao === estacao && (task === undefined || x.task === task));
+const semParada = (mu) => !mu.comentarios(5).some((c) => c.body.includes("gm:parada"));
+const TASK_AJUSTE = { nome: "4-ajuste.md", onda: 3, dep: ["3"], toca: ["src/d.txt"] };
+
+console.log("#174: emenda em modo task vira sessão sequencial depois da onda (CA1)");
+{
+  const mu = mundoEmenda({
+    ancora: true,
+    claude: { comportamento: {
+      "implement:5:1": { acao: "emenda", vezes: 1 },
+      "implement:5:2": { acao: "emenda", vezes: 1 },
+      "emenda:5": { tasks: [TASK_AJUSTE], cabecalho: "2026-12-03-1", relato: true },
+    } },
+  });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5, 90000);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida" && !u.caso, `a unidade chega à PR mergeada, sem parada (${u.resultado}: ${u.motivo || ""})`);
+  afirmar(semParada(mu) && mu.prs().some((p) => p.state === "MERGED"), "nenhum gm:parada no card; a PR foi mergeada");
+  const em = sessoesDe(mu, "emenda");
+  const t1 = sessoesDe(mu, "implement").filter((x) => x.task === "1").sort((a, b) => a.ini - b.ini);
+  const t2 = sessoesDe(mu, "implement").filter((x) => x.task === "2").sort((a, b) => a.ini - b.ini);
+  afirmar(em.length === 1 && em[0].cwd === mu.wtUnidade, `uma sessão de emenda só, na worktree da unidade (${em.length})`);
+  afirmar(em[0].ini >= Math.max(t1[0].fim, t2[0].fim) && (t1[1]?.ini ?? -1) >= em[0].fim && (t2[1]?.ini ?? -1) >= em[0].fim, "sequencial: depois da onda inteira, antes da onda seguinte");
+  const args = mu.argumentos("implementar").filter((a) => a.includes("--emenda"));
+  const re = new RegExp(`^5-solo --card 5 --branch feat/5-solo --emenda ${mu.comum.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/esteira/emendas/5-t1-\\d{8}T\\d{6}\\.md,.*/emendas/5-t2-\\d{8}T\\d{6}\\.md$`);
+  afirmar(args.length === 1 && re.test(args[0]), `as duas propostas numa sessão só, sem --juntadas (nenhuma irmã juntada) (${args[0]})`);
+  afirmar(t1[1]?.cwd === mu.wtTask(1) && t2[1]?.cwd === mu.wtTask(2), "onda de 2 tasks: as -t<id> das que emendaram saíram e foram recriadas");
+  const reg = mu.sessoes().filter((x) => x.evento === "inicio" && x.estacao === "implement");
+  afirmar(reg.filter((x) => ["1", "2"].includes(x.task)).map((x) => x.emendada).join() === "false,false,true,true", "a onda seguinte lê a spec emendada (a branch recriada da u.branch emendada)");
+  afirmar(inicios(mu, "implement", "4").length === 1 && existsSync(join(mu.wtUnidade, "src", "d.txt")), "a task nova escrita pela emenda entra numa onda seguinte (P8)");
+  afirmar(git(mu.wtUnidade, "show", "HEAD:planning/5-solo/spec.md").includes("### Emenda 2026-12-03-1 · ajuste"), "a spec emendada está commitada na branch da unidade");
+  afirmar(u.sessoesDeEmenda === 1 && u.emendasTratadas.length === 2 && u.emendasPendentes === null, "o estado conta uma sessão de emenda e as duas propostas tratadas");
+  const relatos = readdirSync(join(mu.comum, "esteira", "relatos")).filter((f) => f.endsWith(".json") && !f.includes("ancora"));
+  afirmar(relatos.length === 1, "a emenda tem o relato aprovado que a conferência exige");
+}
+
+console.log("#174: --juntadas leva as irmãs da onda; o condutor commita o planning que a sessão deixou");
+{
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:2": { acao: "emenda", vezes: 1 }, "emenda:5": { semCommit: true } } } });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5, 90000);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `concluida (${u.motivo || ""})`);
+  const args = mu.argumentos("implementar").filter((a) => a.includes("--emenda"));
+  afirmar(args.length === 1 && / --juntadas 1$/.test(args[0]) && /\/5-t2-\d{8}T\d{6}\.md /.test(args[0]), `--juntadas 1: a task que a mesma onda juntou (${args[0]})`);
+  const log5 = git(mu.wtUnidade, "log", "--format=%s%n%b");
+  afirmar(log5.includes("docs(5): emenda da spec e tasks") && git(mu.wtUnidade, "show", "HEAD:planning/5-solo/spec.md").includes("emenda-falsa"), "planning no repo: o condutor commitou o spec.md emendado na branch");
+  const t2 = inicios(mu, "implement", "2");
+  afirmar(t2.length === 2 && t2[1].cwd === mu.wtUnidade && t2[1].emendada === true, "a task da onda seguinte (sozinha, na worktree da unidade) lê a spec emendada");
+  const flog = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
+  afirmar(/conferência das emendas: o card não tem âncora nem gm:spec e a spec não traz emenda, sigo/.test(flog), "sem âncora nem emenda na spec, a conferência não para (o log diz)");
+}
+
+console.log("#174: guardas da limpeza da -t<id> e do caminho");
+for (const [nome, comp, re] of [
+  ["worktree suja depois do desvio → caso c", { rascunho: true }, /^worktree da task 2 ficou suja depois do desvio: .*-t2$/],
+  ["a task commitou antes do desvio → caso c", { commitar: true }, /^a task 2 commitou antes do desvio: [0-9a-f]{12}$/],
+  ["caminho de emenda com `..` → caso c", { subir: true }, /^emenda com caminho inválido: .*\/emendas\/\.\.\/emendas\/\.\.\/5-t2-/],
+  ["caminho de emenda que é link simbólico → caso c", { link: true }, /^emenda com caminho inválido: .*\/emendas\/5-t2-/],
+  ["caminho de emenda com o <id> de outra task → caso c", { nome: "5-t1-20261203T000000.md" }, /^emenda com caminho inválido: .*\/5-t1-20261203T000000\.md$/],
+]) {
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:2": { acao: "emenda", ...comp } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && re.test(u.motivo || ""), `${nome} (${u.caso}: ${u.motivo})`);
+  afirmar(sessoesDe(mu, "emenda").length === 0, "…e nenhuma sessão de emenda abriu");
+}
+{
+  // Worktree travada: o `worktree remove` recusa e o `branch -d` não solta a branch checada nela.
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:2": { acao: "emenda" } } } });
+  mu.iniciar();
+  await ate(() => existsSync(mu.wtTask(2)), 20000, 50);
+  // A pasta aparece antes de o `worktree add` terminar, que a deixa travada com o motivo `initializing`:
+  // tenta de novo só por esse motivo; qualquer outro erro do `lock` sobe.
+  const travou = await ate(() => {
+    try { git(mu.checkout, "worktree", "lock", mu.wtTask(2)); return true; } catch (e) {
+      if (/already locked, reason: initializing/.test(e.message)) return false;
+      throw e;
+    }
+  }, 20000, 20);
+  afirmar(travou, "o `worktree lock` da -t2 entra depois que o `worktree add` termina");
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "a task 2 deixou feat/5-solo-t2 depois do desvio", `branch -t<id> que sobra depois da limpeza → caso c (${u.motivo})`);
+  git(mu.checkout, "worktree", "unlock", mu.wtTask(2));
+}
+
+console.log("#174: emenda com a PR aberta: a task nova roda na branch da PR antes de outro --merge");
+{
+  const mu = mundoEmenda({ claude: { comportamento: { "ship-merge:5": { acao: "emenda", tasks: [TASK_AJUSTE], vezes: 1 } } } });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5, 90000);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida" && !u.caso, `a unidade chega à PR mergeada (${u.resultado}: ${u.motivo || ""})`);
+  const merges = sessoesDe(mu, "ship-merge").sort((a, b) => a.ini - b.ini);
+  const t4 = inicios(mu, "implement", "4");
+  afirmar(merges.length === 2 && t4.length === 1 && t4[0].cwd === mu.wtUnidade, `a task da emenda roda uma vez, na worktree da unidade (${merges.length} --merge, ${t4.length} task 4)`);
+  const t4iv = sessoesDe(mu, "implement").find((x) => x.task === "4");
+  afirmar(t4iv && t4iv.ini >= merges[0].fim && merges[1].ini >= t4iv.fim, "entre o --merge que emendou e o --merge que mergeia");
+  afirmar(existsSync(join(mu.wtUnidade, "src", "d.txt")) && t4[0].emendada === true, "a task lê a spec emendada e entrega o que toca");
+}
+
+console.log("#174: emenda com a PR aberta e sem relato → a conferência para antes do --merge");
+{
+  const mu = mundoEmenda({ claude: { comportamento: { "ship-merge:5": { acao: "emenda", cabecalho: "2026-12-04-1", vezes: 1 } } } });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5, 90000);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /^(emenda sem relato aprovado|não consegui conferir as emendas)/.test(u.motivo || ""), `caso c pela conferência (${u.caso}: ${u.motivo})`);
+  afirmar(sessoesDe(mu, "ship-merge").length === 1 && !mu.prs().some((p) => p.state === "MERGED"), "nenhum --merge depois da emenda sem relato; a PR não foi mergeada");
+}
+
+console.log("#174: emenda repetida, teto por unidade e retomada");
+{
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:2": { acao: "emenda", nome: "5-t2-20261203T000000.md", vezes: 2 } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /^emenda repetida: .*\/5-t2-20261203T000000\.md$/.test(u.motivo || ""), `a mesma proposta numa sessão nova → caso c (${u.motivo})`);
+  afirmar(sessoesDe(mu, "emenda").length === 1, "a primeira teve a sua sessão; a repetida, não");
+}
+{
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:2": { acao: "emenda" } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 120000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "d" && u.motivo === "teto de emendas da unidade (3)", `quarta emenda → caso d (${u.caso}: ${u.motivo})`);
+  afirmar(sessoesDe(mu, "emenda").length === 3 && u.sessoesDeEmenda === 4, "três sessões de emenda abriram; a quarta, não");
+}
+{
+  // A primeira sessão de emenda para; reaberta, a unidade só tem mais duas antes do teto.
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:2": { acao: "emenda" }, "emenda:5": { acao: "parada", caso: "c", motivo: "emenda parou", vezes: 1 } } } });
+  mu.iniciar();
+  let u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.motivo === "emenda parou" && u.sessoesDeEmenda === 1, `a primeira sessão de emenda para (${u.motivo})`);
+  mu.iniciar(["--reabrir"]);
+  u = unidade(await esperarCondutor(mu, 5, 120000), 5);
+  afirmar(u.caso === "d" && sessoesDe(mu, "emenda").length === 3, `teto de emendas sobrevive à retomada (${u.caso}: ${u.motivo}; ${sessoesDe(mu, "emenda").length} sessões)`);
+}
+{
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:3": { acao: "emenda", rascunho: true } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "a worktree da unidade ficou suja depois do desvio", `onda de uma task com worktree suja → caso c (${u.motivo})`);
+}
+{
+  // Onda de uma task: a sessão commitou código parcial na `u.branch` antes de propor a emenda (worktree limpa).
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:3": { acao: "emenda", commitar: true } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /^a task 3 commitou antes do desvio: [0-9a-f]{12}$/.test(u.motivo || "") && sessoesDe(mu, "emenda").length === 0, `onda de uma task que commitou antes do desvio → caso c, sem sessão de emenda (${u.caso}: ${u.motivo})`);
+}
+{
+  // A task 2 para numa onda de 2 e deixa a `-t2`; reaberta, roda sozinha na worktree da unidade e propõe emenda
+  // com rascunho: a worktree da unidade é conferida (a `-t2` velha não faz a onda de uma task passar por paralela).
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:1": { acao: "fim" }, "implement:5:2": { acao: "parada", caso: "c", motivo: "task 2 travou", vezes: 1 }, "implement:5": { acao: "emenda", rascunho: true, vezes: 1 } } } });
+  mu.iniciar();
+  let u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  const sobrou = git(mu.checkout, "branch", "--list", "feat/5-solo-t2").trim() !== "";
+  afirmar(u.resultado === "parada" && u.motivo === "task 2 travou" && sobrou, `a task 2 para na onda de 2 e a -t2 fica (${u.motivo}; -t2: ${sobrou})`);
+  mu.iniciar(["--reabrir"]);
+  u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  const t2 = sessoesDe(mu, "implement").filter((x) => x.task === "2").sort((a, b) => a.ini - b.ini);
+  afirmar(t2.at(-1)?.cwd === mu.wtUnidade, "reaberta, a task 2 roda sozinha na worktree da unidade");
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "a worktree da unidade ficou suja depois do desvio" && sessoesDe(mu, "emenda").length === 0, `emenda com a worktree da unidade suja → caso c, sem sessão de emenda (${u.caso}: ${u.motivo})`);
+}
+{
+  // Onda mista: a 1 propõe emenda, a 2 para. A proposta fica em u.emendasPendentes; reaberta, vem antes da onda.
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:1": { acao: "emenda", vezes: 1 }, "implement:5:2": { acao: "parada", motivo: "task 2 travou", vezes: 1 } } } });
+  mu.iniciar();
+  let u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.motivo === "task 2 travou" && u.emendasPendentes?.emendas?.[0]?.task === "1", `onda mista: para pela task 2 e guarda a proposta da 1 (${u.motivo})`);
+  mu.iniciar(["--reabrir"]);
+  u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  const em = sessoesDe(mu, "emenda");
+  const segunda = sessoesDe(mu, "implement").filter((x) => x.task === "1").sort((a, b) => a.ini - b.ini)[1];
+  afirmar(u.resultado === "concluida" && em.length === 1 && segunda && segunda.ini >= em[0].fim, `na retomada a emenda vem antes da onda, e a unidade conclui (${u.motivo || u.resultado})`);
+}
+{
+  // A mesma onda mista, mas a proposta guardada sumiu (a retenção de 30 dias) antes da retomada.
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:1": { acao: "emenda", vezes: 1 }, "implement:5:2": { acao: "parada", motivo: "task 2 travou", vezes: 1 } } } });
+  mu.iniciar();
+  let u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  const proposta = u.emendasPendentes?.emendas?.[0]?.arquivo;
+  afirmar(u.motivo === "task 2 travou" && proposta && existsSync(proposta), `onda mista parada com a proposta guardada (${proposta})`);
+  rmSync(proposta, { force: true });
+  mu.iniciar(["--reabrir"]);
+  u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === `proposta de emenda removida pela retenção: ${proposta}` && sessoesDe(mu, "emenda").length === 0, `proposta apagada antes da retomada → caso c, sem sessão de emenda (${u.caso}: ${u.motivo})`);
+}
+{
+  // Queda no meio da onda: a sessão da task 2 termina com o condutor caído; a retomada a adota e limpa a -t2
+  // pela base gravada antes da queda.
+  const mu = mundoEmenda({ claude: { duracaoMs: 2500, comportamento: { "implement:5:2": { acao: "emenda", vezes: 1 } } } });
+  const r1 = mu.iniciar();
+  await ate(() => inicios(mu, "implement").length >= 2, 20000, 50);
+  const base = lerJson(join(mu.estadoDir(5), "estado.json")).unidades[0].ondaBase;
+  process.kill(r1.json.pid, "SIGKILL");
+  await ate(() => mu.sessoes().filter((x) => x.evento === "fim").length >= 2, 20000, 50);
+  await relancar(mu, 5, r1);
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(/^[0-9a-f]{40}$/.test(base || "") && u.ondaBase === base, "retomada no meio da onda usa a u.ondaBase gravada antes da queda");
+  afirmar(u.resultado === "concluida" && sessoesDe(mu, "emenda").length === 1 && git(mu.checkout, "branch", "--list", "*-t*").trim() === "", `a emenda adotada segue, e as -t<id> saem (${u.motivo || u.resultado})`);
+}
+
+console.log("#174: conferência das emendas (relator.mjs --conferir-emendas)");
+{
+  const mu = mundoEmenda({ ancora: true, claude: { comportamento: { "implement:5:2": { acao: "emenda", vezes: 1 }, "emenda:5": { cabecalho: "2026-12-03-1" } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "emenda sem relato aprovado: 2026-12-03-1", `depois da sessão: emenda sem relato aprovado → caso c (${u.motivo})`);
+}
+{
+  const mu = mundoEmenda({ ancora: true, spec: "\n## Emendas\n\n### Emenda 2026-12-01-1 · escrita sem a equipe\n" });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "emenda sem relato aprovado: 2026-12-01-1" && inicios(mu, "qa").length === 0, `na estação 6, antes do QA: emenda sem relato → caso c (${u.motivo})`);
+}
+{
+  const mu = mundoEmenda({ ancora: true, claude: { comportamento: { "implement:5:2": { acao: "emenda", vezes: 1 }, "emenda:5": { criterios: "2. Um critério que o humano não pediu." } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "b" && u.motivo === "os critérios de aceite mudaram sem o humano", `critérios mudados sem emenda → caso b (${u.caso}: ${u.motivo})`);
+}
+{
+  // Falha da conferência que não é "sem âncora possível" (aqui, âncora ilegível) para mesmo sem emenda na spec.
+  const mu = mundoEmenda({ ancora: true });
+  mkdirSync(join(mu.comum, "esteira", "relatos"), { recursive: true });
+  writeFileSync(join(mu.comum, "esteira", "relatos", "own__repo__5.ancora.json"), "não é json\n");
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /^não consegui conferir as emendas da spec \(relator\.mjs saiu 2\): âncora ilegível/.test(u.motivo || "") && inicios(mu, "qa").length === 0, `conferência que falha sem emenda na spec → caso c, antes do QA (${u.caso}: ${u.motivo})`);
+}
+
+console.log("#174: gm:resumo aponta a ata; retenção de pedidos e emendas");
+{
+  const mu = mundoSolo();
+  const ata = "https://github.com/own/repo/issues/5#issuecomment-7002";
+  escreverJson(join(mu.falso, "comentarios", "5.json"), [
+    { id: 8001, author_association: "OWNER", body: "<!-- gm:tasks -->\n- [ ] 1 — a" },
+    { id: 7001, user: { login: "intruso" }, author_association: "NONE", body: "<!-- gm:ata -->\n## forjada", html_url: "https://exemplo.invalid/forjada" },
+    { ...doDono(7002, "<!-- gm:ata -->\n## 📜 Ata de decisões · #5\n"), html_url: ata },
+  ]);
+  const comum = join(mu.checkout, ".git", "esteira");
+  const velho = (Date.now() - 40 * 24 * 60 * 60_000) / 1000;
+  const arqs = {
+    "pedidos/5-a.txt": false, "emendas/5-t1-20261203T000000.md": false, "pedidos/77-velho.txt": true, "emendas/77-t1-20261001T000000.md": true,
+    "pedidos/78-novo.txt": false, "pedidos/sem-numero.txt": true,
+  };
+  for (const [rel, antigo] of Object.entries(arqs)) {
+    mkdirSync(dirname(join(comum, rel)), { recursive: true });
+    writeFileSync(join(comum, rel), "texto do humano\n");
+    if (antigo) utimesSync(join(comum, rel), velho, velho);
+  }
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "concluida", `concluida (${u.motivo || ""})`);
+  const resumos = mu.comentarios(5).filter((c) => c.body.includes("<!-- gm:resumo "));
+  afirmar(resumos.length > 0 && resumos.every((c) => c.body.includes(`Decisões desta frente: ${ata}\n`) && !c.body.includes("forjada")), "cada gm:resumo do card traz o link da ata de autor permitido, nunca o da forjada");
+  afirmar(resumos.every((c) => /^<!-- gm:resumo card=5 etapa=\S+ chave=\S+ -->\n/.test(c.body)) && resumos.every((c) => c.body.indexOf("Decisões desta frente") < c.body.indexOf("Custo até aqui")), "o marcador R10 não muda; o link vem antes do custo");
+  const fica = (rel) => existsSync(join(comum, rel));
+  afirmar(!fica("pedidos/5-a.txt") && !fica("emendas/5-t1-20261203T000000.md"), "retenção: os pedidos e as emendas da unidade concluída saem");
+  afirmar(!fica("pedidos/77-velho.txt") && !fica("emendas/77-t1-20261001T000000.md") && fica("pedidos/78-novo.txt") && fica("pedidos/sem-numero.txt"), "…e os de mais de 30 dias de unidade inativa; o novo e o sem <n> ficam");
+  afirmar(existsSync(join(comum, "pedidos")) && existsSync(join(comum, "emendas")), "as pastas ficam");
 }
 
 console.log(falhas === 0 ? "\ntudo verde" : `\n${falhas} falha(s)`);

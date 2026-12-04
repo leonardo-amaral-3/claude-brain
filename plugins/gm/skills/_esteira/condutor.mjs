@@ -62,6 +62,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { lerPasta, validarOndas } from "./lib/ondas.mjs";
+import { autoresPermitidos, comentarioPermitido } from "./lib/tratamento.mjs";
 import { argsClaude, julgarSaida, montarPrompt as montarPromptDoPasso, PASSOS_PADRAO } from "./lib/despacho.mjs";
 import { criarVagas, inicioDoProcesso, pastaDeVagas, processoVivo, TETO_PADRAO, tomarTravaDeProcesso } from "./lib/vagas.mjs";
 import {
@@ -96,6 +97,10 @@ const VIGIA_PRAZO_MAX_S = 7100;
 const ESTE_ARQUIVO = fileURLToPath(import.meta.url);
 const FINAIS = new Set(["concluida", "parada", "pulada"]);
 const AUTORES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+// Emenda pela equipe no modo task (#174): sessões `--emenda` por unidade, e a idade em que o texto do humano
+// (`esteira/pedidos/`) e as propostas de emenda (`esteira/emendas/`) de unidade inativa saem do disco.
+const TETO_EMENDAS = 3;
+const RETENCAO_TEXTOS_MS = 30 * 24 * 60 * 60_000;
 // Marca no ambiente das sessões de papel do painel: a retomada acha por ela as que o condutor caído deixou.
 const MARCA_PAINEL = "GM_ESTEIRA_PAINEL";
 
@@ -172,6 +177,27 @@ function gitOk(cwd, ...args) {
 }
 function gh(...args) {
   return spawnSync("gh", args, { encoding: "utf8" });
+}
+// Filho assíncrono com teto, no formato do `spawnSync` (status, stdout, stderr, error): o laço de eventos segue
+// renovando o batimento enquanto o filho roda (um `spawnSync` longo deixaria o condutor parecer morto).
+function rodarFilho(cmd, args, timeoutMs) {
+  return new Promise((resolver) => {
+    const filho = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let error = null;
+    filho.stdout.setEncoding("utf8").on("data", (c) => (stdout += c));
+    filho.stderr.setEncoding("utf8").on("data", (c) => (stderr += c));
+    const teto = setTimeout(() => {
+      error = new Error(`passou de ${Math.round(timeoutMs / 1000)} s`);
+      filho.kill("SIGTERM");
+    }, timeoutMs);
+    filho.on("error", (e) => (error = e));
+    filho.on("close", (code) => {
+      clearTimeout(teto);
+      resolver({ status: error ? null : code, stdout, stderr, error });
+    });
+  });
 }
 function ghJson(...args) {
   const r = gh(...args);
@@ -791,6 +817,7 @@ class Condutor {
     try {
       await this.prepararLimites();
       this.salvar();
+      this.limparTextosVelhos();
       log(`condutor ${est.card} (pid ${process.pid}, teto ${this.teto}, orçamento ${est.orcamento.reservado}/${est.orcamento.teto})`);
       gitOk(est.checkout, "fetch", "-q", "origin");
       let ctx = this.lerContexto();
@@ -972,6 +999,8 @@ class Condutor {
       const arqSaida = join(this.dir, `saida-${id}.json`);
       const arqErro = join(this.dir, `erro-${id}.txt`);
       const reg = registrarIntencao(u, { id, estacao, task: taskId ?? null, prompt: arqPrompt, saida: arqSaida, erro: arqErro, agora: agora() });
+      // Onde a sessão rodou: a emenda de uma task sabe se veio da worktree da unidade ou de uma `-t<id>`.
+      reg.cwd = cwd;
       this.salvar();
       const saida = openSync(arqSaida, "w", 0o600);
       const erro = openSync(arqErro, "w", 0o600);
@@ -1016,7 +1045,7 @@ class Condutor {
         return { tipo: "erro", motivo: `não consegui abrir o claude (${falhou.code || falhou.message})` };
       }
       if (estourou) return { tipo: "erro", motivo: `sessão excedeu ${this.est.limiteMin} min` };
-      return this.julgar(id);
+      return { ...this.julgar(id), cwd };
     } finally {
       if (soltar) soltar();
       if (via === "ship") this.ship.liberar();
@@ -1072,7 +1101,7 @@ class Condutor {
       s.fim = agora();
       this.salvar();
       if (estourou) return { tipo: "erro", motivo: `sessão excedeu ${this.est.limiteMin} min` };
-      if (existsSync(join(this.dir, `saida-${s.id}.json`)) && readFileSync(join(this.dir, `saida-${s.id}.json`), "utf8").trim()) return this.julgar(s.id);
+      if (existsSync(join(this.dir, `saida-${s.id}.json`)) && readFileSync(join(this.dir, `saida-${s.id}.json`), "utf8").trim()) return { ...this.julgar(s.id), cwd: s.cwd ?? null };
     }
     return null;
   }
@@ -1249,6 +1278,7 @@ class Condutor {
     u.caso = null;
     log(`unidade #${u.card} concluída (PR #${pr.number} mergeada)`);
     this.salvar();
+    this.limparTextosDaUnidade(u.card);
     this.resumirFinal(u, pr);
   }
 
@@ -1306,6 +1336,8 @@ class Condutor {
     const guardas = { plan: 0, ship: 0, merge: 0, qa: 0, painel: 0 };
     const sessaoDe = (estacao, arg, extra = {}) =>
       this.sessao(u, { estacao, arg, cwd: u.worktree, branchTxt: u.branch, ...extra });
+    // Quem pode ter escrito o `gm:ata` que o `gm:resumo` aponta (os mesmos autores do portão e do `ata.mjs`).
+    this.autoresAta ||= autoresPermitidos((await this.configDoRepo(u)).autores, this.card.owner);
     for (;;) {
       // Sessões de task são adotadas por task, dentro da onda; as demais, aqui. A de QA, à parte: fechada sem
       // PARADA, ela vale para o head em que foi aberta (`u.qaPendente`) e não roda de novo.
@@ -1321,8 +1353,21 @@ class Condutor {
       // 1 e 2: a PR da branch
       const pr = this.buscarPr(u);
       if (pr?.state === "MERGED") return this.concluir(u, pr);
-      if (pr?.state === "OPEN") {
+      // Com a PR aberta, uma emenda feita pelo `entregar` (PR já aberta, item 3) deixa task com ❌ e fecha em
+      // `PROXIMO: passo:implementar`: essa task roda nas ondas (5a/5), na branch da PR, antes de outro `--merge`.
+      const dirTasksPr = pr?.state === "OPEN" ? this.pastaTasks(u) : null;
+      const pendentePr = dirTasksPr !== null &&
+        (Boolean(u.emendasPendentes?.emendas?.length) || (existsSync(dirTasksPr) && lerPasta(dirTasksPr).some((t) => t.status === "pendente")));
+      if (pr?.state === "OPEN" && !pendentePr) {
         if (++guardas.merge > 3) return this.parar(u, `a PR #${pr.number} não foi mergeada depois de 3 passadas do passo entregar --merge`);
+        // A emenda pós-PR passa pela mesma conferência da estação 6, uma vez por head.
+        const headPr = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+        if (u.emendasConferidas !== headPr) {
+          const p = await this.conferirEmendas(u);
+          if (p) return this.parar(u, p.motivo, p.caso);
+          u.emendasConferidas = headPr;
+          this.salvar();
+        }
         await this.resumirEntrega(u, pr);
         await this.esperarCi(u, pr);
         const rodada = await this.prepararEntrega(u, pasta, guardas);
@@ -1347,6 +1392,15 @@ class Condutor {
         continue;
       }
 
+      // 5a: emenda proposta por uma onda que parou (onda mista) ou que caiu antes da sessão `--emenda`: vem
+      // antes de rodar a onda de novo.
+      if (u.emendasPendentes?.emendas?.length) {
+        u.estacao = "implement";
+        this.salvar();
+        if (await this.tratarEmendas(u, pasta)) return;
+        continue;
+      }
+
       // 5: tasks com ❌ → as ondas
       const plano = validarOndas(tasks);
       if (!plano.ok) return this.parar(u, `plano de tasks inválido: ${plano.erros.join("; ")}`);
@@ -1366,6 +1420,13 @@ class Condutor {
       // portão local recusa um head sem registro do QA). Head novo → volta pelo QA e pelo painel, limitada por
       // `VOLTAS_QA`; mesmo head → para, como antes.
       const headAgora = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+      // Emenda escrita numa sessão sequencial sem passar pelo Relator não chega à PR: uma conferência por head.
+      if (u.emendasConferidas !== headAgora) {
+        const p = await this.conferirEmendas(u);
+        if (p) return this.parar(u, p.motivo, p.caso);
+        u.emendasConferidas = headAgora;
+        this.salvar();
+      }
       if (guardas.ship++ > 0 && headAgora === u.qa?.head) {
         // O caso comum é o QA não ter deixado registro verde nesse head: o motivo cita o head e o que o entregar pediu.
         const pediu = u.ultimoShip ? `; o entregar pediu: ${u.ultimoShip}` : "";
@@ -1554,12 +1615,14 @@ class Condutor {
     }
     if (!existentes.some((c) => typeof c.body === "string" && c.body.includes(marcador))) {
       const o = this.est.orcamento;
+      const ata = this.ataDoCard(existentes);
       const corpo = [
         marcador,
         `**[esteira] #${u.card} — etapa ${etapa}**`,
         "",
         ...linhas.map(saneado),
         "",
+        ...(ata ? [`Decisões desta frente: ${ata}`, ""] : []),
         `Custo até aqui: ${o?.reservado ?? 0} de ${o?.teto ?? "?"} sessões do orçamento da frente.`,
         "",
       ].join("\n");
@@ -1636,13 +1699,32 @@ class Condutor {
   async executarOnda(u, pasta, tasks, ids, k) {
     const alvos = ids.map((id) => tasks.find((x) => x.id === id));
     const juntadas = [];
+    const emendas = [];
     let motivoParada = null;
     let casoParada = null;
 
     if (alvos.length === 1) {
       const t = alvos[0];
+      // A base da onda de uma task (#174): a task roda na própria `u.branch`, e é contra este HEAD que se confere
+      // que a sessão que propôs emenda não commitou. Numa retomada (a sessão da task ficou aberta), vale a gravada.
+      const retomando = u.sessoes.some((x) => x.task === t.id && !x.fim);
+      if (!(retomando && u.ondaUnica?.task === t.id)) {
+        u.ondaUnica = { task: t.id, base: git(u.worktree, "rev-parse", "HEAD").stdout.trim() };
+        this.salvar();
+      }
       const res = await this.rodarTask(u, pasta, t, { cwd: u.worktree, branch: u.branch });
-      if (!fechouTask(res)) {
+      const em = this.emendaDaTask(u, t, res, u.worktree);
+      if (em?.invalido) {
+        motivoParada = em.invalido;
+        casoParada = "c";
+      } else if (em) {
+        // Retomada de uma onda paralela que caiu: a sessão adotada rodou na `-t<id>`, que sai como numa paralela.
+        // Vale onde a sessão rodou, e não a existência da `-t<id>`: uma task parada numa onda paralela deixa a
+        // branch, e reaberta sozinha roda na worktree da unidade, que tem de estar limpa. Sessão de antes do
+        // #174 (sem `cwd` gravado): a branch decide, como antes.
+        const daOnda = res.cwd ? res.cwd === `${u.worktree}-t${t.id}` : git(u.worktree, "rev-parse", "--verify", "-q", `refs/heads/${u.branch}-t${t.id}`).status === 0;
+        emendas.push({ ...em, paralela: daOnda });
+      } else if (!fechouTask(res)) {
         motivoParada = res.motivo;
         casoParada = res.caso ?? null;
       } else if (!this.taskFechada(u, t.arquivo)) {
@@ -1655,21 +1737,42 @@ class Condutor {
     } else {
       const pasta_t = (t) => ({ branch: `${u.branch}-t${t.id}`, cwd: `${u.worktree}-t${t.id}` });
       git(this.est.checkout, "worktree", "prune");
+      let reaproveitada = false;
       for (const t of alvos) {
         const { branch, cwd } = pasta_t(t);
+        const existe = git(this.est.checkout, "rev-parse", "--verify", "-q", `refs/heads/${branch}`).status === 0;
+        reaproveitada ||= existe;
         const listada = gitOk(this.est.checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${cwd}`);
         if (!(listada && existsSync(cwd))) {
-          const existe = git(this.est.checkout, "rev-parse", "--verify", "-q", `refs/heads/${branch}`).status === 0;
           if (existe) gitOk(this.est.checkout, "worktree", "add", "-q", cwd, branch);
           else gitOk(this.est.checkout, "worktree", "add", "-q", "-b", branch, cwd, u.branch);
         }
         await this.proverAmbiente(u, cwd); // criada ou reusada (#175)
+      }
+      // A base da onda (#174): é dela que as branches `-t<id>` saíram, e é contra ela que a limpeza de uma task
+      // que propôs emenda confere que a sessão não commitou. Numa retomada (alguma branch da onda já existia),
+      // vale a gravada antes da queda.
+      if (!(reaproveitada && u.ondaBase)) {
+        u.ondaBase = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+        this.salvar();
       }
       const resultados = await Promise.all(alvos.map((t) => this.rodarTask(u, pasta, t, pasta_t(t))));
       for (let i = 0; i < alvos.length; i++) {
         const t = alvos[i];
         const { branch, cwd } = pasta_t(t);
         const res = resultados[i];
+        const em = this.emendaDaTask(u, t, res, cwd);
+        if (em?.invalido) {
+          if (!motivoParada) {
+            casoParada = "c";
+            motivoParada = em.invalido;
+          }
+          continue;
+        }
+        if (em) {
+          emendas.push({ ...em, paralela: true });
+          continue;
+        }
         if (!fechouTask(res)) {
           if (!motivoParada) casoParada = res.caso ?? null;
           motivoParada ||= res.motivo;
@@ -1699,11 +1802,165 @@ class Condutor {
     }
 
     const erroPush = this.depoisDaOnda(u, juntadas);
+    // A proposta de emenda é gravada antes de qualquer parada (onda mista): a retomada a consome primeiro.
+    if (emendas.length) {
+      u.emendasPendentes = { emendas, juntadas: juntadas.map((t) => t.id) };
+      this.salvar();
+    }
     if (motivoParada || erroPush) {
       this.parar(u, motivoParada || erroPush, motivoParada ? casoParada : null);
       return true;
     }
+    if (emendas.length) return this.tratarEmendas(u, pasta);
     return false;
+  }
+
+  // ─ emenda pela equipe (#174) ─────────────────────────────────────────────
+  // A sessão de task do modo task que acha um desvio não emenda a spec (escreveria fora do `Toca:` e ao mesmo
+  // tempo que as irmãs): grava a proposta em `<git-common-dir>/esteira/emendas/<n>-t<id>-<AAAAMMDDTHHMMSS>.md`
+  // e fecha `PROXIMO … --emenda <arquivo>`. Isso não é parada. O caminho é conferido aqui; inválido é `caso=c`.
+  emendaDaTask(u, t, res, cwd) {
+    const m = res?.tipo === "PROXIMO" ? /--emenda\s+(\S+)/.exec(res.linha || "") : null;
+    if (!m) return null;
+    const invalido = { invalido: `emenda com caminho inválido: ${m[1]}` };
+    const arquivo = resolve(cwd, m[1]);
+    if (!new RegExp(`^${u.card}-t${t.id}-\\d{8}T\\d{6}\\.md$`).test(basename(arquivo))) return invalido;
+    try {
+      if (lstatSync(arquivo).isSymbolicLink()) return invalido;
+      const base = realpathSync(join(this.gitCommonDir(), "esteira", "emendas"));
+      const real = realpathSync(arquivo);
+      if (!real.startsWith(base + sep)) return invalido;
+      return { arquivo: real, task: t.id };
+    } catch {
+      return invalido;
+    }
+  }
+
+  // Depois da onda: limpa a worktree e a branch `-t<id>` de cada task que propôs emenda (a próxima onda a
+  // recria da `u.branch` emendada), confere que a limpeza aconteceu, aplica as guardas (emenda repetida, teto
+  // por unidade) e abre UMA sessão sequencial `implementar … --emenda … --juntadas …` na worktree da unidade.
+  // Depois dela, o commit da pasta de planning (planejamento no repo) e a conferência dos relatos. Devolve
+  // true quando a unidade parou.
+  async tratarEmendas(u, pasta) {
+    const pend = u.emendasPendentes;
+    const parar = (motivo, caso) => (this.parar(u, motivo, caso), true);
+    const aberta = u.sessoes.some((x) => x.estacao === "implement" && x.task == null && !x.fim);
+    const arquivos = pend.emendas.map((e) => e.arquivo);
+    if (!aberta) {
+      // Uma unidade parada com proposta pendente pode ser retomada depois da retenção de 30 dias, que apaga os
+      // textos de unidade inativa: a sessão `--emenda` não recebe um caminho que já não existe.
+      const sumiu = arquivos.find((a) => !existsSync(a));
+      if (sumiu) return parar(`proposta de emenda removida pela retenção: ${sumiu}`, "c");
+      for (const e of pend.emendas) {
+        if (!e.paralela) {
+          if (git(u.worktree, "status", "--porcelain").stdout.trim()) return parar("a worktree da unidade ficou suja depois do desvio", "c");
+          const base = u.ondaUnica?.task === e.task ? u.ondaUnica.base : null;
+          const head = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
+          if (base && head !== base) return parar(`a task ${e.task} commitou antes do desvio: ${head.slice(0, 12)}`, "c");
+          continue;
+        }
+        const branch = `${u.branch}-t${e.task}`;
+        const cwd = `${u.worktree}-t${e.task}`;
+        if (existsSync(cwd) && git(cwd, "status", "--porcelain").stdout.trim()) return parar(`worktree da task ${e.task} ficou suja depois do desvio: ${cwd}`, "c");
+        const ponta = git(u.worktree, "rev-parse", "--verify", "-q", `refs/heads/${branch}`);
+        if (ponta.status === 0) {
+          const sha = ponta.stdout.trim();
+          // A branch saiu da base da onda; criada numa retomada, saiu de um commit que a unidade já tem.
+          const semCommit = sha === u.ondaBase || git(u.worktree, "merge-base", "--is-ancestor", sha, "HEAD").status === 0;
+          if (!semCommit) return parar(`a task ${e.task} commitou antes do desvio: ${sha.slice(0, 12)}`, "c");
+        }
+        this.limparWorktreeDeTask(u, cwd, branch);
+        git(this.est.checkout, "worktree", "prune");
+        if (git(u.worktree, "rev-parse", "--verify", "-q", `refs/heads/${branch}`).status === 0) return parar(`a task ${e.task} deixou ${branch} depois do desvio`, "c");
+        if (gitOk(this.est.checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${cwd}`)) return parar(`a task ${e.task} deixou ${cwd} depois do desvio`, "c");
+      }
+      u.emendasTratadas ||= [];
+      const repetida = arquivos.find((a) => u.emendasTratadas.includes(a));
+      if (repetida) return parar(`emenda repetida: ${repetida}`, "c");
+      u.sessoesDeEmenda = (u.sessoesDeEmenda || 0) + 1;
+      this.salvar();
+      if (u.sessoesDeEmenda > TETO_EMENDAS) return parar(`teto de emendas da unidade (${TETO_EMENDAS})`, "d");
+    }
+    // A sessão `--emenda` que ficou no ar numa queda é adotada, não reaberta (nem contada de novo).
+    let res = aberta ? await this.adotar(u, (x) => x.estacao === "implement" && x.task == null) : null;
+    if (!res) {
+      const juntadas = pend.juntadas || [];
+      const arg = `${pasta} --card ${u.card} --branch ${u.branch} --emenda ${arquivos.join(",")}${juntadas.length ? ` --juntadas ${juntadas.join(",")}` : ""}`;
+      res = await this.sessao(u, { estacao: "implement", arg, cwd: u.worktree, branchTxt: u.branch });
+    }
+    (u.emendasTratadas ||= []).push(...arquivos.filter((a) => !u.emendasTratadas.includes(a)));
+    u.emendasPendentes = null;
+    this.salvar();
+    if (this.tratar(u, res)) return true;
+    if (this.spec.planejamento === "repo") this.commitarPasta(u, join("planning", this.spec.pasta), `docs(${u.card}): emenda da spec e tasks`);
+    const p = await this.conferirEmendas(u);
+    if (p) return parar(p.motivo, p.caso);
+    return false;
+  }
+
+  // `relator.mjs --conferir-emendas`: toda `### Emenda <id>` da spec tem relato aprovado sustentado por uma
+  // rodada deste clone, e os critérios batem com a âncora do card. `1` → `caso=c`, `5` → `caso=b`. Sem âncora
+  // possível (`2` com `sem_ancora: true`), a conferência só para quando a spec traz uma emenda; outra falha, `caso=c`.
+  async conferirEmendas(u) {
+    const spec = this.caminhoSpec(u);
+    const relator = join(dirname(ESTE_ARQUIVO), "relator.mjs");
+    const r = await rodarFilho(process.execPath, [relator, "--conferir-emendas", "--card", `${this.card.repoCompleto}#${u.card}`, "--spec", spec, "--cwd", u.worktree], 120_000);
+    let saida = null;
+    try {
+      saida = JSON.parse(r.stdout);
+    } catch {}
+    if (r.status === 0) return null;
+    if (r.status === 1 && saida) return { motivo: `emenda sem relato aprovado: ${[...(saida.sem_relato || []), ...(saida.paradas || [])].join(", ")}`, caso: "c" };
+    if (r.status === 5) return { motivo: "os critérios de aceite mudaram sem o humano", caso: "b" };
+    const erro = (r.error?.message || r.stderr || "").trim().split("\n")[0];
+    const texto = existsSync(spec) ? readFileSync(spec, "utf8") : "";
+    // Só "sem âncora possível" (o relator o diz na saída) deixa seguir, e só sem emenda na spec. Qualquer outra
+    // falha (gh, âncora ilegível, spec ilegível) para: a guarda dos critérios não pode passar por falha.
+    if (r.status === 2 && saida?.sem_ancora === true && !/^### Emenda /m.test(texto)) {
+      log(`#${u.card} conferência das emendas: o card não tem âncora nem gm:spec e a spec não traz emenda, sigo`);
+      return null;
+    }
+    return { motivo: `não consegui conferir as emendas da spec (relator.mjs saiu ${r.status}): ${erro}`, caso: "c" };
+  }
+
+  // O link do `gm:ata` do card (o comentário de autor permitido), para o `gm:resumo` apontar as decisões.
+  ataDoCard(comentarios) {
+    const autores = this.autoresAta || autoresPermitidos(null, this.card.owner);
+    const ata = comentarios.find((c) => typeof c.body === "string" && c.body.startsWith("<!-- gm:ata -->") &&
+      comentarioPermitido({ ...c, authorAssociation: c.authorAssociation ?? c.author_association }, autores));
+    return ata?.html_url || null;
+  }
+
+  // Retenção (#174): o texto do humano (`esteira/pedidos/`) e as propostas de emenda (`esteira/emendas/`) não
+  // ficam no disco para sempre. Unidade concluída: saem os dela. Ao iniciar: saem os de mais de 30 dias cujo
+  // `<n>` não é de unidade ativa desta frente. Só arquivos; a pasta fica.
+  pastasDeTexto() {
+    try {
+      const comum = this.gitCommonDir();
+      return ["pedidos", "emendas"].map((p) => join(comum, "esteira", p)).filter((d) => existsSync(d));
+    } catch {
+      return [];
+    }
+  }
+  limparTextosDaUnidade(n) {
+    for (const d of this.pastasDeTexto()) {
+      for (const f of readdirSync(d)) if (f.startsWith(`${n}-`)) rmSync(join(d, f), { force: true });
+    }
+  }
+  limparTextosVelhos() {
+    const ativas = new Set(this.est.unidades.filter((u) => !FINAIS.has(u.resultado)).map((u) => String(u.card)));
+    for (const d of this.pastasDeTexto()) {
+      for (const f of readdirSync(d)) {
+        const n = /^(\d+)-/.exec(f)?.[1];
+        if (!n || ativas.has(n)) continue;
+        try {
+          const st = lstatSync(join(d, f));
+          if (st.isDirectory() || agora() - st.mtimeMs <= RETENCAO_TEXTOS_MS) continue;
+          rmSync(join(d, f), { force: true });
+          log(`retenção: ${join(d, f)} saiu (mais de 30 dias, unidade #${n} inativa)`);
+        } catch {}
+      }
+    }
   }
 
   // Depois da onda: push da branch da unidade e o checkbox de cada task juntada, uma por vez, relendo o
@@ -1738,10 +1995,15 @@ class Condutor {
 
   commitarTasks(u, dirTasks) {
     if (this.spec.planejamento !== "repo" || !existsSync(dirTasks)) return;
-    const rel = relative(u.worktree, dirTasks);
+    this.commitarPasta(u, relative(u.worktree, dirTasks), `docs(planning): tasks do #${u.card}`);
+  }
+  // Commita o que mudou numa pasta da worktree da unidade (relativa a ela), com o trailer do card.
+  commitarPasta(u, rel, mensagem) {
+    if (!existsSync(join(u.worktree, rel))) return;
+    if (git(u.worktree, "status", "--porcelain", "--", rel).stdout.trim() === "") return;
     gitOk(u.worktree, "add", "--", rel);
     if (git(u.worktree, "diff", "--cached", "--quiet", "--", rel).status === 0) return;
-    gitOk(u.worktree, "commit", "-q", "-m", `docs(planning): tasks do #${u.card}`, "-m", `Card: #${u.card}`);
+    gitOk(u.worktree, "commit", "-q", "-m", mensagem, "-m", `Card: #${u.card}`);
   }
 
   // ─ estação 3: spec ─────────────────────────────────────────────────────────

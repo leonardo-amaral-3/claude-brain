@@ -28,10 +28,63 @@ Routes: **Complete** (the default), **Short** for small changes, **Hotfix** for 
 ## The panel
 
 A panel is a set of reviewer roles, each a file in `plugins/gm/skills/_papeis/` with a mandate: what it
-looks at, what counts as a blocking finding and the question it always asks. Today: `produto`,
-`arquiteto`, `seguranca`, `qa`, `dev-dominio`, `revisor`. The panel runs per stage (spec, plan, code,
-QA) and on demand. Each run is an immutable **round** with an id, stored as JSON with the executor,
-model, the reviewed head and the findings.
+looks at, what counts as a blocking finding and the question it always asks. There are ten:
+`produto`, `arquiteto`, `seguranca`, `qa`, `dev-dominio`, `revisor`, plus four that join only when
+the artifact touches their area — `dados` (migrations, queries, volume and any count that decides
+something), `ux` (copy, states and accessibility), `operacao` (deploy, rollback, post-deploy check and
+environment) and `norma-dominio` (the rules and regulations of the workspace's domain, found through
+the brain). The panel runs per stage (spec, plan, code, QA) and on demand. Each run is an immutable
+**round** with an id, stored as JSON with the executor, model, the reviewed head and the findings. The
+roles of each stage are config (`painel.por_etapa`), layered default → preset → pack → workspace.
+
+**Conditional roles (`role?`).** In a stage's list, `role?` joins under a condition, and the condition
+belongs to the role. With `area` in its frontmatter (`dados`, `ux`, `operacao`), it joins when the spec
+declares the area in its `## Áreas tocadas` section (one line per area: `- dados: sim|não — why`)
+**or** when the spec's `sensibilidade.json` flags the category tied to the area (`dado`/`migration` →
+`dados`, `deploy` → `operacao`): the author's "não" alone does not dismiss the reviewer. When in doubt
+it joins: no section, no line for the area, lines that disagree, or a sensitivity record that is
+unreadable, missing or from another version of the spec all make the role run, and the panel output
+says why. Without `area` (like `seguranca?`), the old rule holds: it joins when the spec is sensitive.
+The preset adds `dados?`, `ux?` and `operacao?` to the spec stages and `dados?` and `operacao?` to the
+plan (which gets the spec through `--spec`, since its artifact lives outside the spec folder); no new
+role joins `codigo`.
+
+**`norma-dominio` is opt-in through the pack.** The role carries `exige_pack: true`: it joins only when
+the effective `por_etapa` came from the **pack** layer. The preset does not list it, and a workspace or
+preset `por_etapa` that lists it makes the panel exit with code `2`, saying the role only joins through
+the pack's declaration. It always runs on Claude, never on GPT. Since one layer's `por_etapa` replaces
+the whole map of the layer below, the pack that declares the role carries the full list **and has to
+keep up with the preset**: a role the preset gains later does not reach it on its own. The full example
+is in [`pack.md`](pack.md). `exige_pack` is a scope and opt-in rule, not access control: whoever
+controls the workspace config controls the pack; do not use it to decide who may do what or where data
+goes.
+
+## The Relator and the ata
+
+**The Relator closes every round a step runs.** After each panel run, the step calls
+`plugins/gm/skills/_esteira/relator.mjs` on the round. The Relator is an independent `claude -p`
+session (read only, fresh context, no brain), never the session that wrote the artifact; its mandate is
+`plugins/gm/skills/_esteira/relator.md`, outside `_papeis/` because it is not a reviewer. It groups the
+findings into decisions: what nobody contests closes by **consensus**; a divergence becomes a **point**,
+and only the roles of that point vote again, `aplicar` or `nao-aplicar`, with an argument. There is no
+third round: a unanimous second round closes the point, a split one is decided by the Relator with the
+overruled vote recorded. Votes per role and the verdict on the round's artifact (spec, plan, amendment,
+G4 handling) are computed by the script, never written by the model. The result is an immutable
+**relato** in `<git-common-dir>/esteira/relatos/<round>.json`.
+
+**The ata.** Each card has **one** `<!-- gm:ata -->` comment, from an allowed author, created once,
+pinned (best effort) and edited in place by `plugins/gm/skills/_esteira/lib/ata.mjs`. Each item carries
+the decision, the votes per role, why, what was discarded, how it closed and its references. Whoever
+reviews the card reads there what the team decided and why, without opening the rounds. The decisions
+a session takes by itself under a skill rule (route, depth, slicing) go there too.
+
+**Amendments by the team.** When `planejar`, `implementar` or `entregar` finds that a spec decision is
+wrong, it does not stop: it writes the amendment proposal into the spec, runs the spec panel on it and
+closes the round with the Relator. Approved, it enters the published spec with a dated note, goes to
+the ata and the front carries on. In task mode the session only writes the proposal; after the wave the
+conductor opens one sequential `implementar --emenda` session that amends for all of them. A product
+choice nothing recorded answers is decided the same way: the session proposes, the panel and the
+Relator decide.
 
 ## The findings gate
 
@@ -86,7 +139,7 @@ and the list does not grow for convenience:
 | Case | When |
 |---|---|
 | **a** | a release or hotfix: production is yours |
-| **b** | a product choice that the card, spec, request and recorded decisions do not answer, or a deviation from the spec |
+| **b** | a team decision that contradicts what you asked (the Relator quotes your request, or an amendment changes the acceptance criteria), an amendment the team refuses twice, or a target the request does not name |
 | **c** | a test or QA that cannot run or is red, a broken environment, a `CLAUDE.md` that does not declare what the step needs, a merge waiting for you |
 | **d** | the budget of a front (sessions, and USD when a paid API is used) ran out |
 | **e** | an irreversible action: deleting, credentials, cloud cost, private data leaving the machine, a permission change |
