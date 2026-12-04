@@ -8,8 +8,12 @@
 //
 // Uso:
 //   node painel.mjs <etapa> --card <repo>#<n> --artefato <arquivo> [--range <base>..<head>]
-//                   [--cwd <dir>] [--sensivel sim|nao] [--contexto-brain <json>]
+//                   [--cwd <dir>] [--sensivel sim|nao] [--contexto-brain <json>] [--spec <spec.md>]
 // Etapas: spec-feature, spec-correcao, plano, codigo, sob-demanda, qa.
+// `papel?` é condicional (#176): com `area`, entra quando a spec declara a área em `## Áreas tocadas` (sem a
+// linha, entra) ou quando o `sensibilidade.json` aponta a categoria da área; sem `area`, quando a spec é
+// sensível. `exige_pack` só entra pelo pack e só roda com Claude. `--spec` diz de que spec vêm as áreas (o
+// `plano`, cujo artefato mora fora da árvore); nas etapas de spec, só pode ser o próprio artefato.
 // Saída: um JSON no stdout (a rodada, os pareceres, as divergências). Código 0 quando todos os pareceres
 // estão `ok`; 1 quando algum `falhou` (um `falhou` nunca vale como "sem achados"); 2 é erro de uso ou
 // de ambiente (a mensagem em pt-BR vai ao stderr).
@@ -34,6 +38,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { acharConfigEfetiva } from "./lib/caminhos.mjs";
+import { lerRegistro, MOTIVOS, REGISTRO } from "./lib/sensivel.mjs";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 export const CAMINHO_RESOLVEDOR = acharConfigEfetiva(aqui, 2);
@@ -41,6 +46,13 @@ export const PASTA_PAPEIS = join(aqui, "..", "_papeis");
 export const CAMINHO_SENSIVEL = join(aqui, "lib", "sensivel.mjs");
 
 export const ETAPAS = ["spec-feature", "spec-correcao", "plano", "codigo", "sob-demanda", "qa"];
+// #176: as áreas de `## Áreas tocadas` da spec; um papel com `area` no frontmatter entra pela dele.
+export const AREAS = ["dados", "ux", "operacao"];
+// As categorias sensíveis do preset `gm-github` (que todo pack herda) ligadas a cada área: o registro de
+// sensibilidade que as aponta liga o papel mesmo contra um "não" do autor. UX não tem categoria.
+export const CATEGORIAS_DA_AREA = { dados: ["dado", "migration"], ux: [], operacao: ["deploy"] };
+// `jev-indisponivel` não liga: sem opt-in do Jev toda categoria o carrega e os papéis rodariam sempre.
+export const MOTIVOS_QUE_LIGAM = MOTIVOS.filter((m) => m !== "jev-indisponivel");
 export const SEVERIDADES = ["alta", "media", "baixa"];
 export const TIMEOUT_MS = 180_000;
 export const PARALELO_PADRAO = 3; // a linha `Paralelo` do CLAUDE.md do workspace
@@ -112,8 +124,14 @@ export function carregarPapeis(pastas) {
       const amplia = (fm.tools_claude || []).filter((t) => !TOOLS_PAPEL_PERMITIDAS.has(t));
       if (amplia.length) throw new ErroDeConfig(`papel ${id}: tools_claude só restringe o conjunto de leitura (${PERMITIDAS.join(", ")}); fora dele: ${amplia.join(", ")}`);
       if (!corpo) throw new ErroDeConfig(`papel ${id}: sem mandato`);
+      // #176: `area` liga o `papel?` à área da spec; `exige_pack` só deixa o papel entrar pelo pack.
+      if (fm.area !== undefined && !AREAS.includes(fm.area)) throw new ErroDeConfig(`papel ${id}: area desconhecida: ${fm.area} (${AREAS.join(", ")})`);
+      if (fm.exige_pack !== undefined && typeof fm.exige_pack !== "boolean") throw new ErroDeConfig(`papel ${id}: exige_pack deve ser true ou false`);
       if (papeis.has(id)) throw new ErroDeConfig(`papel ${id} repetido (${join(pasta, arq)})`);
-      papeis.set(id, { id, nome: fm.nome, etapas: fm.etapas, precisa_brain: fm.precisa_brain, tools_claude: fm.tools_claude || null, mandato: corpo });
+      papeis.set(id, {
+        id, nome: fm.nome, etapas: fm.etapas, precisa_brain: fm.precisa_brain, tools_claude: fm.tools_claude || null,
+        area: fm.area || null, exige_pack: fm.exige_pack === true, mandato: corpo,
+      });
     }
   }
   return papeis;
@@ -169,8 +187,82 @@ export function especSensivel({ artefato, forcar }) {
   }
 }
 
-/** Os papéis da etapa, na ordem da config. `papel?` entra só quando a spec é sensível. */
-export function papeisDaEtapa({ etapa, painel, papeis, sensivel }) {
+const semAcento = (t) => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/**
+ * As áreas que a spec declara em `## Áreas tocadas` (#176): `{ dados, ux, operacao }`, cada uma `true` (sim),
+ * `false` (não) ou `null` — sem seção, sem linha, ou duas linhas que discordam. Cabeçalho, nome da área e
+ * valor comparados sem acento e sem caixa; a seção vai até o próximo `## `.
+ */
+export function lerAreas(texto) {
+  const valores = Object.fromEntries(AREAS.map((a) => [a, null]));
+  if (!texto) return valores;
+  const linhas = String(texto).split(/\r?\n/);
+  const ini = linhas.findIndex((l) => /^##\s/.test(l) && semAcento(l.slice(2)).trim() === "areas tocadas");
+  if (ini < 0) return valores;
+  const vistos = Object.fromEntries(AREAS.map((a) => [a, new Set()]));
+  for (const linha of linhas.slice(ini + 1)) {
+    if (/^## /.test(linha)) break;
+    const l = semAcento(linha);
+    for (const area of AREAS) {
+      const m = new RegExp(`^\\s*[-*]\\s*\\**${area}\\**\\s*:\\s*\\**(sim|nao)\\b`, "i").exec(l);
+      if (m) vistos[area].add(m[1] === "sim");
+    }
+  }
+  for (const area of AREAS) if (vistos[area].size === 1) valores[area] = [...vistos[area]][0];
+  return valores;
+}
+
+/**
+ * As áreas da spec do artefato, com o sinal do registro de sensibilidade (#176). A spec é `spec` quando veio;
+ * senão o próprio artefato quando se chama `spec.md`; senão o `spec.md` ao lado. O registro é lido pelo
+ * `lerRegistro` oficial, uma vez, e falha fechado: ilegível, ausente ou de outra versão da spec liga `dados`
+ * e `operacao` mesmo contra um "não". Devolve `{ caminho, sha256, valores, motivos }`.
+ */
+export function areasDaSpec({ artefato, spec = null }) {
+  const caminho = spec || (basename(artefato) === "spec.md" ? artefato : join(dirname(artefato), "spec.md"));
+  let texto = null;
+  let shaSpec = null;
+  try {
+    const bytes = readFileSync(caminho);
+    texto = bytes.toString("utf8");
+    shaSpec = sha256(bytes);
+  } catch {
+    /* ausente ou ilegível: sem declaração, e o registro não confere com nada */
+  }
+  let sinalDoRegistro;
+  try {
+    const registro = lerRegistro(join(dirname(caminho), REGISTRO));
+    const ultima = registro.rodadas.at(-1);
+    if (ultima === undefined) sinalDoRegistro = () => "sensibilidade: sem registro";
+    else if (shaSpec === null || ultima?.sha256 !== shaSpec) sinalDoRegistro = () => "sensibilidade: spec mudou depois da classificação";
+    else
+      sinalDoRegistro = (area) => {
+        const cat = CATEGORIAS_DA_AREA[area].find((c) => (registro.uniao[c] || []).some((m) => MOTIVOS_QUE_LIGAM.includes(m)));
+        return cat ? `sensibilidade: ${cat}` : null;
+      };
+  } catch {
+    sinalDoRegistro = () => "sensibilidade: registro ilegível";
+  }
+  const declaradas = lerAreas(texto);
+  const valores = {};
+  const motivos = {};
+  for (const area of AREAS) {
+    // Área sem categoria (ux) não tem sinal: só a declaração conta.
+    const sinal = CATEGORIAS_DA_AREA[area].length ? sinalDoRegistro(area) : null;
+    const declarado = declaradas[area];
+    valores[area] = sinal ? true : declarado;
+    motivos[area] = sinal || (declarado === true ? "declarada: sim" : declarado === false ? "declarada: não" : "sem a linha");
+  }
+  return { caminho, sha256: shaSpec, valores, motivos };
+}
+
+/**
+ * Os papéis da etapa, na ordem da config. `papel?` é condicional (#176): com `area`, entra salvo quando a
+ * área é `false` (sem a linha entra: falha fechada); sem `area`, só quando a spec é sensível. Papel com
+ * `exige_pack` só entra quando o `por_etapa` efetivo veio da camada `pack`.
+ */
+export function papeisDaEtapa({ etapa, painel, papeis, sensivel, areas = null, origemPorEtapa = null }) {
   const lista = painel.por_etapa[etapa];
   if (!Array.isArray(lista) || !lista.length) throw new ErroDeConfig(`a config do painel não tem papéis para a etapa ${etapa}`);
   const escolhidos = [];
@@ -179,11 +271,15 @@ export function papeisDaEtapa({ etapa, painel, papeis, sensivel }) {
     const id = opcional ? item.slice(0, -1) : item;
     // O Relator fecha a rodada (relator.mjs); não é revisor, nem por config nem por pack (também como `relator?`).
     if (id === "relator") throw new ErroDeConfig(`o relator fecha a rodada, não a revisa: tire "relator" de por_etapa.${etapa}`);
-    if (opcional && !sensivel) continue;
     const papel = papeis.get(id);
-    // Nenhum papel é pulado: um papel configurado que não existe (ou não serve à etapa) é erro, não omissão.
+    // Nenhum papel é pulado: um papel configurado que não existe (ou não serve à etapa) é erro, não omissão —
+    // mesmo quando a condição o deixaria de fora.
     if (!papel) throw new ErroDeConfig(`o papel "${id}" da etapa ${etapa} não existe (skills/_papeis/ ou o pack)`);
     if (!papel.etapas.includes(etapa)) throw new ErroDeConfig(`o papel "${id}" não atende a etapa ${etapa} (etapas: ${papel.etapas.join(", ")})`);
+    if (papel.exige_pack && origemPorEtapa !== "pack")
+      throw new ErroDeConfig(`o papel "${id}" só entra pela declaração de um pack (painel.por_etapa do pack); aqui o por_etapa veio de "${origemPorEtapa}"`);
+    if (opcional && papel.area && areas?.[papel.area] === false) continue;
+    if (opcional && !papel.area && !sensivel) continue;
     if (!escolhidos.some((p) => p.id === id)) escolhidos.push(papel);
   }
   return escolhidos;
@@ -492,6 +588,8 @@ export async function executarClaude({ papel, entrada, prompt, cwd, env, timeout
  *  - papel com `precisa_brain` só vai ao GPT com o `contexto_brain` já calculado no envelope.
  */
 export function escolherExecutor({ papel, card, repo, repoGpt, config, contextoBrain }) {
+  // #176: o especialista de norma lê o material do domínio pelo cérebro e nunca vai ao GPT.
+  if (papel.exige_pack) return { pedido: "claude", bloqueio: null };
   const painel = config.painel;
   const dist = (painel.distribuicao || {})[papel.id] || "claude";
   const querGpt = dist === "gpt" || (dist === "alternar" && card.numero % 2 === 1);
@@ -850,10 +948,15 @@ export function lerRange(cwd, range) {
  * `reservar` (opcional): o semáforo global da F4a — `await reservar(papel)` antes de cada papel, e a função
  * que ele devolve é chamada no fim do papel. Sem ele, vale o limite local (`teto_sessoes` ou `Paralelo`).
  */
-export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, sensivel, contextoBrain: arquivoContexto, env = process.env, reservar = null }) {
+export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, sensivel, contextoBrain: arquivoContexto, spec = null, env = process.env, reservar = null }) {
   if (!ETAPAS.includes(etapa)) throw new ErroDeUso(`etapa desconhecida: "${etapa}" (${ETAPAS.join(", ")})`);
   const card = lerCard(cardTexto);
   const caminhoArtefato = resolve(cwd, artefato);
+  // #176: `--spec` diz de onde vêm as áreas. Nas etapas de spec, só a spec revisada vale.
+  const caminhoSpec = spec ? resolve(cwd, spec) : null;
+  if (caminhoSpec && basename(caminhoSpec) !== "spec.md") throw new ErroDeUso("--spec deve apontar para um spec.md");
+  if (caminhoSpec && (etapa === "spec-feature" || etapa === "spec-correcao") && caminhoSpec !== caminhoArtefato)
+    throw new ErroDeUso("nas etapas de spec, --spec só pode ser o próprio artefato");
   let bytes;
   try {
     bytes = readFileSync(caminhoArtefato);
@@ -878,9 +981,24 @@ export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, s
 
   const config = lerConfig({ cwd, card, resolvedor: env.BRAIN_PAINEL_RESOLVEDOR || CAMINHO_RESOLVEDOR });
   const papeis = carregarPapeis([PASTA_PAPEIS, config.pastaPack].filter(Boolean));
-  const precisaSensivel = (config.painel.por_etapa[etapa] || []).some((p) => p.endsWith("?"));
+  const listaDaEtapa = config.painel.por_etapa[etapa] || [];
+  const comArea = (item) => item.endsWith("?") && !!papeis.get(item.slice(0, -1))?.area;
+  // Só o `papel?` sem `area` pergunta se a spec é sensível; o com `area` responde pelas áreas.
+  const precisaSensivel = listaDaEtapa.some((p) => p.endsWith("?") && !comArea(p));
   const eSensivel = precisaSensivel ? especSensivel({ artefato: caminhoArtefato, forcar: sensivel }) : false;
-  const escolhidos = papeisDaEtapa({ etapa, painel: config.painel, papeis, sensivel: eSensivel });
+  const areas = areasDaSpec({ artefato: caminhoArtefato, spec: caminhoSpec });
+  // Resolvedor sem `origem` → null: um `exige_pack` listado sai com ErroDeConfig, nunca TypeError.
+  const origemPorEtapa = config.origem?.["painel.por_etapa"] ?? null;
+  const escolhidos = papeisDaEtapa({ etapa, painel: config.painel, papeis, sensivel: eSensivel, areas: areas.valores, origemPorEtapa });
+  const papeisDeArea = [];
+  for (const item of listaDaEtapa.filter(comArea)) {
+    const papel = papeis.get(item.slice(0, -1));
+    if (papeisDeArea.some((x) => x.papel === papel.id)) continue;
+    const motivo = areas.motivos[papel.area];
+    const entrou = escolhidos.some((p) => p.id === papel.id);
+    papeisDeArea.push({ papel: papel.id, entrou, motivo });
+    if (entrou && motivo === "sem a linha") process.stderr.write(`painel: ${papel.id} entrou porque a spec não declara "${papel.area}" em ## Áreas tocadas\n`);
+  }
 
   const shaArtefato = sha256(bytes);
   const agora = env.BRAIN_PAINEL_AGORA ? new Date(env.BRAIN_PAINEL_AGORA) : new Date();
@@ -921,6 +1039,10 @@ export async function executarPainel({ etapa, cardTexto, artefato, range, cwd, s
     card: card.texto,
     dir,
     ok: falhos.length === 0,
+    areas: {
+      spec: areas.caminho, sha256: areas.sha256, spec_igual_artefato: areas.caminho === caminhoArtefato,
+      valores: areas.valores, motivos: areas.motivos, papeis: papeisDeArea,
+    },
     pareceres: pareceres.map((p) => ({
       id_parecer: p.id_parecer, papel: p.papel, estado: p.estado, motivo: p.motivo, detalhe: p.detalhe,
       executor: p.executor, executor_pedido: p.executor_pedido, modelo: p.modelo,
@@ -935,7 +1057,7 @@ function lerArgumentos(argv) {
   const [etapa, ...resto] = argv;
   if (!etapa || etapa.startsWith("--")) throw new ErroDeUso("faltou a etapa");
   const o = { etapa, cwd: process.cwd() };
-  const mapa = { "--card": "cardTexto", "--artefato": "artefato", "--range": "range", "--cwd": "cwd", "--sensivel": "sensivel", "--contexto-brain": "contextoBrain" };
+  const mapa = { "--card": "cardTexto", "--artefato": "artefato", "--range": "range", "--cwd": "cwd", "--sensivel": "sensivel", "--contexto-brain": "contextoBrain", "--spec": "spec" };
   for (let i = 0; i < resto.length; i++) {
     const k = mapa[resto[i]];
     if (!k) throw new ErroDeUso(`argumento inesperado: ${resto[i]}`);
@@ -956,7 +1078,7 @@ export async function main(argv) {
     return codigo;
   } catch (e) {
     if (e instanceof ErroDeUso || e instanceof ErroDeConfig) {
-      process.stderr.write(`${e.message}\nuso: painel.mjs <etapa> --card <repo>#<n> --artefato <arquivo> [--range <base>..<head>] [--cwd <dir>] [--sensivel sim|nao] [--contexto-brain <json>]\n`);
+      process.stderr.write(`${e.message}\nuso: painel.mjs <etapa> --card <repo>#<n> --artefato <arquivo> [--range <base>..<head>] [--cwd <dir>] [--sensivel sim|nao] [--contexto-brain <json>] [--spec <spec.md>]\n`);
       return 2;
     }
     throw e;

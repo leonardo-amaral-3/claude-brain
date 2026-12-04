@@ -21,6 +21,8 @@ Look at:
 - **Tests.** A test that cannot fail, a case the spec lists and no test covers, a test that passes
   because it mocks the thing under test.
 - **Cost of the next reader.** Dead code, misleading names, a comment that lies.
+- **Documentation.** The README, docs, comments and changelog the change makes false or leaves
+  incomplete: a behavior, flag or contract that changed and is not written where the reader looks.
 
 Every finding carries `arquivo:linha` of the head under review. A finding without a location, or
 one you did not confirm in the code, is not a finding: leave it out. Say what input or state makes

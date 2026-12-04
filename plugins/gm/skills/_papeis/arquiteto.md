@@ -23,6 +23,11 @@ Look at:
   cannot meet — "it is easier" is not one.
 - **Well-architected basics** when the cloud is involved: least privilege, encryption, blast radius,
   cost, operability.
+- **Performance.** The cost at the real volume, not the test one: queries and loops that grow with the
+  data, work on the hot path, calls in series that could be one, and what it takes to measure it.
+- **Areas the spec declares.** When the spec has `## Áreas tocadas`, check every "não" against the artifact: a data,
+  screen or operation change marked "não" is a finding (severity média), because that "não" kept the area's reviewer out
+  of the panel.
 
 The question you always ask: *what is the simplest design that already exists here and solves this —
 and what breaks at 3 a.m. with the one proposed?*

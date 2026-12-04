@@ -69,6 +69,8 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
 
    (the template is `## Modelo da spec`, below.)
 
+   `## Áreas tocadas` is machine-read by the panel: a missing line makes that area's role run.
+
 7. **Measure the premises.** Every premise the design leans on — a data shape, an empty month, a field a route exposes,
    how a profile sees a dialog — is a line of `## Premissas medidas` whose proof ran **in this session** against the
    environment the spec names. Proved only on paper or on a fixture, when the spec is about real data → it is an open point,
@@ -121,8 +123,10 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
 
    **The panel (R2) runs on every spec, sensitive or not.** `node "<skills>/_esteira/painel.mjs"
    spec-feature --card <repo>#<n> --artefato <spec.md> --sensivel <sim|nao>` for a feature, or `spec-correcao` for a fix; `--sensivel`
-   is the verdict of step 8.2, never your judgment. The panel is independent roles in parallel (`produto`, `arquiteto`, `seguranca`,
-   `qa`, `dev-dominio` for a feature; a sensitive spec always keeps `seguranca`), each read-only, with `file:line` in every
+   is the verdict of step 8.2, never your judgment. The panel is independent roles in parallel (the stage's list in
+   `painel.por_etapa`: by default `produto`, `arquiteto`, `seguranca` for a feature, plus `dados`, `ux` and `operacao` when
+   `## Áreas tocadas` says yes; a sensitive spec always keeps `seguranca`; `norma-dominio` only where the workspace's pack
+   declares it), each read-only, with `file:line` in every
    finding. Exit `0` = every parecer `ok`; `1` = some `falhou`, which is never "sem achados": run again, and if it fails again →
    `PARADA caso=c: o painel falhou (<papel>, <motivo>)`; `2` = usage or environment → `PARADA caso=c`. The parecer is recorded by the
    panel itself, on the card for a spec. Then:
@@ -217,6 +221,11 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
 
 ## Premissas medidas
 [toda premissa sobre dado, ambiente, rota ou código existente de que o desenho depende, uma linha cada: a premissa · a consulta, rota ou comando que a prova, rodado NESTA sessão contra o ambiente que a spec nomeia (dados da `dev`, o repo na base branch) · o resultado · a data. Premissa que não deu para medir é ponto aberto do G2, não premissa. Desenho que não depende de nenhuma → N/A + por quê]
+
+## Áreas tocadas
+- dados: [sim|não] — [por quê: migration, consulta, volume ou contagem que decide algo]
+- ux: [sim|não] — [por quê: tela, texto que a pessoa lê, estados vazio/erro, acessibilidade]
+- operacao: [sim|não] — [por quê: deploy, rollback, verificação pós-deploy, ambiente]
 
 ## Technical Overview
 [abordagem e decisões-chave em poucas linhas]

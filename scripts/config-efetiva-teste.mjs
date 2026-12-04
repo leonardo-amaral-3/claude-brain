@@ -24,6 +24,8 @@ try {
   process.exit(2);
 }
 
+const { PADRAO_POR_ETAPA } = await import(pathToFileURL(join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "portao-config.mjs")).href);
+
 let falhas = 0;
 function afirmar(ok, msg) {
   console.log(`  ${ok ? "ok  " : "FALHA"} ${msg}`);
@@ -632,7 +634,16 @@ console.log("painel, qa e autores: padrão do preset, pack, workspace, listas e 
   // Padrão do preset
   const pad = resolver({});
   afirmar(pad.painel.gpt === false && pad.painel.versao === 1, "padrão: gpt desligado, versao 1");
-  afirmar(igual(pad.painel.por_etapa["spec-feature"], ["produto", "arquiteto", "seguranca"]), "padrão: spec-feature tem 3 papéis");
+  afirmar(igual(pad.painel.por_etapa["spec-feature"], ["produto", "arquiteto", "seguranca", "dados?", "ux?", "operacao?"]), "padrão: spec-feature tem 3 papéis e dados?, ux?, operacao? condicionais");
+  afirmar(igual(pad.painel.por_etapa["spec-correcao"], ["dev-dominio", "qa", "seguranca?", "dados?", "ux?", "operacao?"]), "padrão: spec-correcao ganha dados?, ux?, operacao?");
+  afirmar(igual(pad.painel.por_etapa.plano, ["arquiteto", "dev-dominio", "dados?", "operacao?"]), "padrão: plano ganha dados? e operacao?");
+  // Critério 2 do #176: o especialista de norma só entra pela declaração de um pack.
+  afirmar(
+    Object.values(pad.painel.por_etapa).every((l) => !l.some((p) => p.replace(/\?$/, "") === "norma-dominio")),
+    "padrão sem pack: nenhuma etapa lista norma-dominio",
+  );
+  // O portão lê só `codigo`, com `?` = sensível (P7 do #176): papel com `area` nunca pode chegar lá.
+  afirmar(igual(pad.painel.por_etapa.codigo, PADRAO_POR_ETAPA.codigo), "padrão: codigo do preset = PADRAO_POR_ETAPA.codigo do portao-config.mjs");
   afirmar(igual(pad.painel.por_etapa.qa, ["qa"]) && igual(pad.painel.distribuicao, { arquiteto: "alternar", revisor: "alternar" }), "padrão: etapa qa e distribuição");
   afirmar(pad.painel.teto_sessoes === null && igual(pad.painel.orcamento_por_frente, { sessoes: 40, usd: null }), "padrão: teto null, orçamento de 40 sessões");
   afirmar(igual(pad.qa, { superficie: null, evidencia: "local", console_allowlist: null }), "padrão do qa: evidência local");
