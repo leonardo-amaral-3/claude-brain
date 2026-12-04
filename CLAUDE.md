@@ -98,7 +98,9 @@ norma antiga, que ficava fora deste repo, não existe mais nesta máquina), com 
    `plugins/gm/skills/_esteira/lib/despacho.mjs`, `scripts/claude-falso.mjs` ou `scripts/gh-falso.mjs` →
    `node scripts/condutor-teste.mjs` e `node scripts/despacho-teste.mjs`; mudou `plugins/gm/skills/_esteira/lib/` →
    `node scripts/esteira-lib-teste.mjs`, `node scripts/gm-ship-merge-teste.mjs`,
-   `node scripts/frente-estado-teste.mjs` e `node scripts/vagas-teste.mjs`; mudou o painel
+   `node scripts/frente-estado-teste.mjs`, `node scripts/vagas-teste.mjs` e `node scripts/ata-teste.mjs`
+   (a ata, `lib/ata.mjs`, cai aqui); mudou o Relator (`plugins/gm/skills/_esteira/relator.mjs`,
+   `plugins/gm/skills/_esteira/relator.md`) → `node scripts/relator-teste.mjs`; mudou o painel
    (`plugins/gm/skills/_esteira/painel.mjs`, `plugins/gm/skills/_papeis/`) → `node scripts/painel-teste.mjs`; mudou o portão (`plugins/gm/hooks/portao-pr.js`,
    `plugins/gm/skills/_esteira/portao-pr.mjs`) → `node scripts/portao-hook-teste.mjs`, `node scripts/portao-pareceres-teste.mjs`,
    `node scripts/portao-pr-teste.mjs`, `node scripts/portao-qa-teste.mjs` e
