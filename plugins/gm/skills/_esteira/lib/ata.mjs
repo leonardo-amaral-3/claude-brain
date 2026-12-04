@@ -29,6 +29,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { escanearEnvelope } from "../painel.mjs";
 import { autoresDaConfig, lerConfig } from "./portao-config.mjs";
+import { caminhosDeMaquina, semCaminhos } from "./sem-caminho.mjs";
 import { autoresPermitidos, comentarioPermitido } from "./tratamento.mjs";
 
 export const MARCADOR = "<!-- gm:ata -->";
@@ -578,6 +579,9 @@ export function publicar({ card, itens, pasta, autores, gh = ghPadrao, env = pro
   for (const item of itens) {
     const achou = escanearAta(renderizarItem(item, 0), env);
     if (achou.length > 0) throw new ErroDePublicacao(`segredo ou identificador pessoal no item ${item.id}: ${[...new Set(achou)].join(", ")}; nada publicado`);
+    // Caminho de máquina (#193): item novo é texto da sessão, que pode reescrevê-lo; recusa antes da trava e do diário.
+    const nomes = caminhosDeMaquina(renderizarItem(item, 0));
+    if (nomes.length > 0) throw new ErroDePublicacao(`caminho de máquina no item novo ${item.id} da ata (${nomes.join(", ")}); nada publicado`);
   }
   mkdirSync(pasta, { recursive: true, mode: 0o700 });
   const base = `${card.owner}__${card.repo}__${card.numero}`;
@@ -594,7 +598,8 @@ export function publicar({ card, itens, pasta, autores, gh = ghPadrao, env = pro
     // Passo 2: a trava de tamanho, com os itens novos, antes do diário.
     const lidos = lerComentarios({ card, gh, autores, renovar });
     const previa = juntar({ atas: lidos.atas, numero: card.numero, novos: itens, diario: lerDiario(arquivoDiario) });
-    const corpoPrevio = renderizar({ numero: card.numero, blocos: previa.blocos, decisoesAntes: lidos.decisoesAntes });
+    // O que vem de atas antigas com caminho de máquina sai com o rótulo (#193); a prévia mede o corpo que vai.
+    const corpoPrevio = semCaminhos(renderizar({ numero: card.numero, blocos: previa.blocos, decisoesAntes: lidos.decisoesAntes }));
     if (corpoPrevio.length > LIMITE_ATA) {
       const aviso = `ata cheia: ${corpoPrevio.length} caracteres; o item ficou só no relato local`;
       throw new ErroDePublicacao(aviso, aviso);
@@ -608,13 +613,16 @@ export function publicar({ card, itens, pasta, autores, gh = ghPadrao, env = pro
       // Passos 3–5: ler de novo (a outra sessão pode ter publicado), juntar com o diário, renderizar.
       const atual = tentativa === 0 ? lidos : lerComentarios({ card, gh, autores, renovar });
       const j = juntar({ atas: atual.atas, numero: card.numero, novos: itens, diario: lerDiario(arquivoDiario) });
-      const corpo = renderizar({ numero: card.numero, blocos: j.blocos, decisoesAntes: atual.decisoesAntes });
+      const corpo = semCaminhos(renderizar({ numero: card.numero, blocos: j.blocos, decisoesAntes: atual.decisoesAntes }));
       if (corpo.length > LIMITE_ATA) {
         const aviso = `ata cheia: ${corpo.length} caracteres; o item ficou no diário local`;
         throw new ErroDePublicacao(aviso, aviso);
       }
       const achou = escanearAta(corpo, env);
       if (achou.length > 0) throw new ErroDePublicacao(`segredo ou identificador pessoal no corpo da ata: ${[...new Set(achou)].join(", ")}; nada publicado`);
+      // Trava: depois do `semCaminhos` nada deveria sobrar; se sobrar, não publica.
+      const caminhos = caminhosDeMaquina(corpo);
+      if (caminhos.length > 0) throw new ErroDePublicacao(`caminho de máquina no corpo da ata (${caminhos.join(", ")}); nada publicado`);
 
       // Passo 6: publicar. O corpo vai num arquivo, nunca no argumento.
       const tmp = escreverTemp(corpo);
