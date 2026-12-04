@@ -569,6 +569,12 @@ console.log("Âncora: --resposta-humana");
   m.rodar(["--ancorar", "--card", CARD, "--spec", m.arqSpec]);
   const antes = JSON.parse(readFileSync(m.ancora(), "utf8"));
   writeFileSync(m.arqSpec, SPEC(CRIT_B));
+  // A emenda que trocou os critérios saiu 3 (é ela que levou à parada respondida abaixo).
+  const temaEmenda = "Emenda 2026-12-03-1 · troca do critério";
+  m.casos({});
+  const rEmenda = m.rodada("spec-feature", { produto: [["baixa", "b"]] });
+  afirmar(m.relatar(rEmenda, { tema: temaEmenda }).status === 3, "a emenda que muda os critérios sai 3 (parada caso=b)");
+  writeFileSync(m.arqSpec, `${SPEC(CRIT_B)}\n## Emendas\n\n### ${temaEmenda}\n`);
   const mover = (id) => m.rodar(["--ancorar", "--card", CARD, "--spec", m.arqSpec, "--resposta-humana", url(id)]);
   afirmar(mover(203).status === 2, "--resposta-humana com um gm:resumo posterior à parada → 2");
   afirmar(mover(202).status === 2, "--resposta-humana de terceiro → 2");
@@ -587,6 +593,15 @@ console.log("Âncora: --resposta-humana");
   const r = m.rodada("spec-feature", { produto: [["baixa", "b"]] });
   const sr = m.relatar(r, { tema: "Spec" });
   afirmar(sr.status === 0 && sr.saida?.toca_pedido === false && sr.saida.criterios_sha256 === depois.criterios_sha256, `re-especificação depois da resposta: rodada de Spec com os critérios novos → 0 (${sr.status} ${sr.stderr.trim().slice(0, 200)})`);
+  // O relato de Spec não cobre o `### Emenda`: o da parada segue com toca_pedido e a conferência para.
+  const conf = () => m.rodar(["--conferir-emendas", "--card", CARD, "--spec", m.arqSpec]);
+  const c1 = conf();
+  afirmar(c1.status === 1 && c1.saida?.paradas?.includes("2026-12-03-1"), `só com o relato de Spec, a emenda respondida segue parada (${c1.status} ${c1.stdout.trim()})`);
+  // Com uma rodada fechada com o tema da emenda, contra a âncora movida, a conferência passa.
+  const re = m.rodada("spec-feature", { produto: [["baixa", "b"]] });
+  const sre = m.relatar(re, { tema: temaEmenda });
+  const c2 = conf();
+  afirmar(sre.status === 0 && sre.saida?.toca_pedido === false && c2.status === 0 && c2.saida?.ok === true, `emenda respondida, âncora movida e rodada com o tema da emenda → --conferir-emendas 0 (${sre.status}/${c2.status} ${c2.stdout.trim()})`);
 }
 
 console.log("Âncora: fase de épico usa a do pai; sem âncora possível na conferência");

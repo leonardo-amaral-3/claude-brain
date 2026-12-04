@@ -112,7 +112,12 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
    `node "<skills>/_esteira/relator.mjs" --ancorar --card <owner>/<repo>#<n> --spec <spec.md> --resposta-humana <url do comentário do humano>`
    (60 s timeout). It moves the anchor only when that comment is the human's answer to the last `gm:parada caso=b`. Without
    this, every Relator round below compares the new criteria with the old anchor and exits `3` again. Exit `0` → go on;
-   `2` → `PARADA caso=c: âncora dos critérios recusada — <a mensagem>`.
+   `2` → `PARADA caso=c: âncora dos critérios recusada — <a mensagem>`. When the answered stop came from an amendment (its
+   relato exited `3`, and `spec.md` keeps its `### Emenda <id> · <título>`), close the Relator round below with
+   `--tema "Emenda <id> · <título>"` of that amendment instead of `Spec`: the relato kept from the stop says `toca_pedido: true`
+   and never changes, so `relator.mjs --conferir-emendas` (the conductor's check) only lets the amendment through with this
+   new one, written against the moved anchor. The relato of a round is written once, so several amendments answered in the
+   same stop take one panel round and one Relator run each, each with its own `--tema`.
 
    **The panel (R2) runs on every spec, sensitive or not.** `node "<skills>/_esteira/painel.mjs"
    spec-feature --card <repo>#<n> --artefato <spec.md> --sensivel <sim|nao>` for a feature, or `spec-correcao` for a fix; `--sensivel`
