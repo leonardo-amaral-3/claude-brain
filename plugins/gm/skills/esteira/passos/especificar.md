@@ -126,6 +126,13 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
      `alta` finding and a marked `Escolha de produto` get decided. `PARADA caso=b` only on exit `3` (a decision that contradicts
      the request). On the first specification of a card there is no anchor yet, so the acceptance-criteria guard does not
      apply: this is where the team shapes the criteria from the card.
+   - **A marked choice that no decision carries.** Every `Escolha de produto` in `## Technical Decisions` that no decision
+     of the relato carries with `escolha_de_produto: true` (always the case in a relato with `atalho: true`, and whenever no
+     role raised a finding on it) was accepted by the round without objection: record it as its own item of the ata,
+     with `ata.mjs --item` (`## Relator e ata` › *Record in the ata*), one per choice: `id` `<rodada>/escolha-<k>`, the
+     `etapa` of the round, `tema` the choice in a few words, `decisao` `Escolha de produto: <the exit chosen>`, `porque`
+     why, `descartado` the other exit, `fechamento: consenso`, `votos` the relato's `artefato.votos`, `refs`
+     ``["rodada `<rodada>`"]``. It goes into the final report like any `escolha_de_produto`.
    - Resolve **each** finding against the code, as the relato decided: `aplicar` applied, `nao-aplicar` not applied with the
      reason; write the section `## Pareceres do painel` in `spec.md` (a table of role, executor, verdict, and where each finding
      went), plus the Relator's lines: the round id, how each point closed (`consenso`, `segunda-rodada`, `relator`) and every
