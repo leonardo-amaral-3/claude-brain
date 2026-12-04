@@ -46,12 +46,20 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { arquivosDoFalso } from "./falso-arquivo.mjs";
 
 const dir = process.env.FALSO_DIR;
 if (!dir) {
   console.error("claude-falso: FALSO_DIR ausente");
   process.exit(2);
 }
+// #184: escrita compartilhada entre processos falsos (a PR de duas frentes, o contador das emendas) é atômica e sob
+// trava; `barreira` e `FALSO_JANELA_MS` só agem no cenário de corrida do condutor-teste.
+const { gravarAtomico, comTrava, reservarExclusivo, barreira } = arquivosDoFalso(dir);
+const janela = Number(process.env.FALSO_JANELA_MS) || 0;
+const abrirJanela = () => {
+  if (janela > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, janela);
+};
 const argv = process.argv.slice(2);
 const prompt = argv[argv.indexOf("-p") + 1] || "";
 const primeira = prompt.split("\n")[0].trim();
@@ -189,8 +197,11 @@ const escreverTasks = (lista) => {
 // Um carimbo AAAAMMDDTHHMMSS por proposta, distinto mesmo dentro do mesmo segundo (o contador soma segundos).
 const carimbo = () => {
   const arq = join(dir, "emendas.cnt");
-  const k = existsSync(arq) ? Number(readFileSync(arq, "utf8")) + 1 : 0;
-  writeFileSync(arq, String(k));
+  const k = comTrava(arq, () => {
+    const v = existsSync(arq) ? Number(readFileSync(arq, "utf8")) + 1 : 0;
+    gravarAtomico(arq, String(v));
+    return v;
+  });
   return new Date(Date.UTC(2026, 11, 3, 12, 0, 0) + k * 1000).toISOString().slice(0, 19).replace(/[-:]/g, "");
 };
 
@@ -291,10 +302,13 @@ if (estacao === "ship") {
   const branch = git("branch", "--show-current").stdout.trim();
   const pdir = join(dir, "prs");
   mkdirSync(pdir, { recursive: true });
-  const numero = 100 + readdirSync(pdir).length + 1;
-  writeFileSync(
-    join(pdir, `${numero}.json`),
-    JSON.stringify({ number: numero, state: "OPEN", url: `https://github.com/falso/falso/pull/${numero}`, headRefName: branch, baseRefName: "dev", mergedAt: null }),
+  barreira();
+  // #184: duas frentes no mesmo FALSO_DIR contavam a pasta juntas e gravavam o mesmo número; o `link` exclusivo
+  // reserva o número, e quem perde tenta o seguinte.
+  const primeiro = 100 + readdirSync(pdir).length + 1;
+  abrirJanela();
+  const numero = reservarExclusivo(pdir, primeiro, (n) =>
+    JSON.stringify({ number: n, state: "OPEN", url: `https://github.com/falso/falso/pull/${n}`, headRefName: branch, baseRefName: "dev", mergedAt: null }),
   );
   fim(`PR #${numero} aberta.\n\nPROXIMO: passo:entregar ${pasta} --card ${card} --merge`);
 }
@@ -318,10 +332,11 @@ if (estacao === "ship-merge") {
   await esperar(comportamento.duracaoMs ?? 200);
   const branch = git("branch", "--show-current").stdout.trim();
   const pdir = join(dir, "prs");
+  barreira();
   for (const f of existsSync(pdir) ? readdirSync(pdir) : []) {
     const p = JSON.parse(readFileSync(join(pdir, f), "utf8"));
     if (p.headRefName === branch && p.state === "OPEN") {
-      writeFileSync(join(pdir, f), JSON.stringify({ ...p, state: "MERGED", mergedAt: new Date().toISOString() }));
+      gravarAtomico(join(pdir, f), JSON.stringify({ ...p, state: "MERGED", mergedAt: new Date().toISOString() }));
       fim(`Merge feito.\n\nFIM: PR #${p.number} na dev; o card espera o trem do /gm-release`);
     }
   }
