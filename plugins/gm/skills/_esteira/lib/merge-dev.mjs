@@ -11,6 +11,9 @@
 //        [--criterios <arquivo.json>] [--config <arquivo.json>] [--autores a,b] [--papeis a,b]
 // PR com algum `gm:parecer`: a condição `g4` usa o portão da F2 (autor permitido, pareceres `ok` da etapa
 // `codigo` no head, tratamento do R3) e entra a condição `qa` (R5/R6) quando a política declara `qa`.
+// #177: a rodada e a evidência do QA de um head R valem para H quando H só juntou a base (merge limpo, sem
+// tocar arquivo do card); uma rodada delta vale com a cadeia até uma inteira, e o tratamento de cada elo é
+// conferido (`já refutado em` pelos comentários de autor permitido). O `Portão local: verde em` não herda.
 // PR sem nenhum `gm:parecer` segue a regra antiga (`lerG4`) até a F4c (transição).
 // Spec sensível só pelo fail-closed (#177): a condição `sensivel` é dispensada quando o `--consultar` diz
 // `soFailClosed`, o `CLAUDE.md` do repo em `origin/<base>` declara `Segundo humano: não`, a PR está no
@@ -208,6 +211,64 @@ export function avaliarDispensa({ sensivel, humano, g4Novo, spec, base }) {
   };
 }
 
+// O id de rodada de um id de achado (`<rodada>/<papel>-<i>`).
+export const rodadaDoAchado = (id) => String(id ?? "").split("/")[0];
+
+const JA_REFUTADO = /^refutado:\s*j[áa]\s+refutado\s+em\s+`?([^\s`]+?)`?(?=[\s,;]|$)/i;
+
+/** As rodadas citadas por `refutado: já refutado em <id>` num `Map<id, texto>` de tratamento. */
+export function rodadasCitadas(linhas) {
+  const citadas = new Set();
+  for (const texto of linhas?.values?.() ?? []) {
+    const m = String(texto).match(JA_REFUTADO);
+    if (m) citadas.add(rodadaDoAchado(m[1]));
+  }
+  return citadas;
+}
+
+/** O achado `id` nos pareceres `ok` da rodada dele, com o papel: `{id, papel, severidade, titulo, arquivo, linha, …}` ou null. */
+export function achadoDosPareceres(pareceres, id) {
+  const rodada = rodadaDoAchado(id);
+  for (const p of pareceres) {
+    if (p?.rodada !== rodada || p.estado !== "ok" || !Array.isArray(p.achados)) continue;
+    const a = p.achados.find((x) => x?.id === id);
+    if (a) return { ...a, papel: p.papel };
+  }
+  return null;
+}
+
+/**
+ * `ctx.refutadoAntes` pelos comentários da PR (#177): o achado `id` vale como refutado antes quando o último
+ * `gm:g4 rodada=<rodada dele>` de autor permitido traz `<id>: refutado: …` e o `gm:parecer` (de autor permitido:
+ * `pareceres` já vem filtrado) traz o achado. Comentário de terceiro nunca entra.
+ */
+export function refutadoAntesDeComentarios({ comentarios, autores, pareceres }) {
+  return (id) => {
+    const linha = lerTratamento({ comentarios, rodada: rodadaDoAchado(id), autores }).linhas.get(id);
+    if (typeof linha !== "string" || !/^refutado:/i.test(linha)) return null;
+    return achadoDosPareceres(pareceres, id);
+  };
+}
+
+/**
+ * O R3 de cada elo da cadeia (#177): `linhasDe(rodada)` → `{ linhas: Map, encontrado: boolean }`. Devolve
+ * `{ pendentes: [{rodada, id, motivo}], semTratamento: [rodada], citadas: Set }`; `semTratamento` lista os elos
+ * com achado e sem tratamento; `citadas`, as rodadas que algum `já refutado em` aponta.
+ */
+export function validarElos({ elos, ctx, linhasDe }) {
+  const pendentes = [];
+  const semTratamento = [];
+  const citadas = new Set();
+  for (const e of elos) {
+    const { linhas, encontrado } = linhasDe(e.rodada);
+    if (!encontrado && e.achados.length > 0) semTratamento.push(e.rodada);
+    for (const r of rodadasCitadas(linhas)) citadas.add(r);
+    const v = validarTratamento({ achados: e.achados, linhas, ctx });
+    pendentes.push(...v.pendentes.map((p) => ({ rodada: e.rodada, ...p })));
+  }
+  return { pendentes, semTratamento, citadas };
+}
+
 // O portão da F2 aplicado à PR (R3, R5, R6, R11), só com o que o `gh pr view` já trouxe, o git e, para o
 // QA, os `--criterios` e o log de falas da máquina. Devolve a forma que `avaliar` espera em `g4Novo`.
 function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base, cwd }) {
@@ -216,18 +277,20 @@ function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base
   const falhas = doPr.lidos.filter((l) => !l.parecer).map((l) => `parecer ilegível (${l.origem}): ${l.erros.join("; ")}`);
   const papeis = a.papeis ?? papeisDaEtapa({ config, etapa: "codigo", sensivel: sensivel.sensivel === true }).papeis;
   const git = gitPadrao(cwd);
-  const rodada = escolherRodada({ pareceres, papeis, head: pr.headRefOid, ehAncestral: git.ehAncestral, diffVazio: git.diffVazio });
+  const refBase = `origin/${base}`;
+  // Com `base` e `git`, a rodada de um head R vale para H quando H só juntou a base (herança, #177), e uma rodada
+  // delta vale com a cadeia até uma inteira.
+  const rodada = escolherRodada({ pareceres, papeis, head: pr.headRefOid, ehAncestral: git.ehAncestral, diffVazio: git.diffVazio, base: refBase, git });
   falhas.push(...rodada.motivos.map((m) => `pareceres: ${m}`));
-  // `seguranca` sem `alta` em nenhuma rodada da cadeia (a cadeia de rodadas delta vem do #177, task 5; até lá,
-  // a rodada escolhida é a cadeia inteira). Um `alta` tratado conta igual: a dispensa pede que ele não exista.
-  const elos = rodada.rodada ? (rodada.cadeia ?? [rodada]) : [];
+  // `seguranca` sem `alta` em nenhuma rodada da cadeia. Um `alta` tratado conta igual: a dispensa pede que ele
+  // não exista.
+  const elos = rodada.rodada ? (rodada.cadeia?.length ? rodada.cadeia : [rodada]) : [];
   const altaDeSegurancaNoCodigo = elos.flatMap((e) => e.achados ?? []).find((x) => x.papel === "seguranca" && x.severidade === "alta")?.id ?? null;
   let portaoVerdeEm = null;
   if (rodada.rodada) {
-    const t = lerTratamento({ comentarios, rodada: rodada.rodada, autores });
     const ctx = {
       ehAncestralDoHead: (sha) => git.ehAncestral(sha, pr.headRefOid),
-      estaNaBase: (sha) => git.ehAncestral(sha, `origin/${base}`),
+      estaNaBase: (sha) => git.ehAncestral(sha, refBase),
       parecer: (id) => pareceres.find((p) => p.id_parecer === id) ?? null,
       cardDaPr: cardDaPrConferido(pr.body, pr.headRefName),
       card: (n) => {
@@ -235,16 +298,24 @@ function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base
         if (r.status !== 0) return null;
         return cardDaIssue(jsonDe(r.stdout, "gh issue view"), { pr: a.pr, autores });
       },
+      // Só comentário de autor permitido: o de terceiro não vira refutação anterior.
+      refutadoAntes: refutadoAntesDeComentarios({ comentarios, autores, pareceres }),
     };
-    const v = validarTratamento({ achados: rodada.achados, linhas: t.linhas, ctx });
+    // O tratamento de cada elo da cadeia, cada um pelo seu `gm:g4 rodada=`.
+    const v = validarElos({ elos, ctx, linhasDe: (r) => {
+      const t = lerTratamento({ comentarios, rodada: r, autores });
+      return { linhas: t.linhas, encontrado: t.comentarioEncontrado };
+    } });
     falhas.push(...v.pendentes.map((p) => `achado sem tratamento válido: ${p.id}: ${p.motivo}`));
-    if (!t.comentarioEncontrado && rodada.achados.length > 0) falhas.push("não há gm:g4 rodada=<rodada> de autor permitido");
+    for (const r of v.semTratamento) falhas.push(r === rodada.rodada ? "não há gm:g4 rodada=<rodada> de autor permitido" : `não há gm:g4 rodada=${r} (elo da cadeia) de autor permitido`);
+    // O `Portão local: verde em` é o da rodada escolhida e não herda: precisa ser o head da PR (`avaliar`).
     const corpo = comentarios.filter((c) => comentarioPermitido(c, autores) && typeof c.body === "string" && c.body.includes(`gm:g4 rodada=${rodada.rodada}`)).at(-1)?.body;
     portaoVerdeEm = corpo?.match(/^\W*Portão local:\s*verde em\s*`?([0-9a-f]{7,40})`?/im)?.[1] ?? null;
   }
   const qaCfg = qaDaConfig(config);
   const criterios = a.criterios ? jsonDe(lerDoDisco(a.criterios, "--criterios"), "--criterios") : null;
-  const qa = avaliarQa({ criterios, head: pr.headRefOid, qa: qaCfg, falas: lerFalas({ caminho: caminhoDoLogDeFalas() }), base: cwd });
+  // A evidência de um head anterior vale quando o head da PR o herda (só merge limpo da base desde então).
+  const qa = avaliarQa({ criterios, head: pr.headRefOid, qa: qaCfg, falas: lerFalas({ caminho: caminhoDoLogDeFalas() }), base: cwd, git, refBase });
   return { falhas, portaoVerdeEm, qa, rodada: rodada.rodada, altaDeSegurancaNoCodigo };
 }
 
