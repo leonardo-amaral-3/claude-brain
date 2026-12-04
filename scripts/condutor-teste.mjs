@@ -269,6 +269,15 @@ const ler = (n) => (existsSync(arq(n)) ? JSON.parse(readFileSync(arq(n), "utf8")
 const i = a.indexOf("-X");
 const metodo = i >= 0 ? a[i + 1] : "GET";
 if (a[0] === "api" && m && metodo === "POST") {
+  // Mesmo contrato do gh-falso: falhas-post.json {"<n>": k} faz os próximos k POSTs no <n> falharem.
+  const fArq = join(dir, "falhas-post.json");
+  const falhas = existsSync(fArq) ? JSON.parse(readFileSync(fArq, "utf8")) : {};
+  if (falhas[m[1]] > 0) {
+    falhas[m[1]]--;
+    writeFileSync(fArq, JSON.stringify(falhas));
+    process.stderr.write("gh: Server Error (HTTP 502)\\n");
+    process.exit(1);
+  }
   const campo = a[a.indexOf("-F") + 1] || "";
   const body = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
   const lista = ler(m[1]);
@@ -1768,6 +1777,36 @@ try {
     afirmar(doCondutor(mu, 315).length === 1, `a origem recebe a linha do teto na varredura seguinte (${doCondutor(mu, 315).length})`);
     afirmar(doCondutor(mu, 316).length === 1, `o #316 recebe o motivo uma vez só, mesmo com a primeira origem falhando (${doCondutor(mu, 316).length})`);
     afirmar(e.achados[`${OWNER}/${REPO}#316`]?.resultado === "teto-cadeia", "o estado grava teto-cadeia depois da origem registrada");
+  }
+
+  // Despachada com o comentário da origem falhando: fica gravada com `comentarioPendente` (conta no teto de toda
+  // varredura seguinte), não relança, e o comentário sai quando a origem volta.
+  {
+    const mu = mundoAchado({ issues: { "317": {}, "318": {} }, comentarios: { "317": [anuncio(318)] } });
+    writeFileSync(join(mu.falso, "falhas-post.json"), JSON.stringify({ "317": 99 }));
+    iniciarFrente(mu, 317);
+    const e = await esperarCondutor(mu, 317);
+    await esperarCondutor(mu, 318);
+    const a318 = e.achados[`${OWNER}/${REPO}#318`];
+    const logo = readFileSync(join(mu.estadoDir(317), "frente.log"), "utf8");
+    afirmar(a318?.resultado === "despachada" && a318?.comentarioPendente === true, `a despachada sem comentário na origem fica gravada como pendente (${JSON.stringify(a318)})`);
+    afirmar(logo.includes(`comentário do achado ${OWNER}/${REPO}#318 pendente no card de origem`), "o log diz que o comentário ficou pendente");
+    afirmar(!existsSync(join(mu.estadoDir(318), "prompt-318-spec-2.txt")), "a pendente não é relançada na varredura seguinte");
+    afirmar(doCondutor(mu, 317).length === 0, "nenhum comentário na origem enquanto o POST falha");
+  }
+  {
+    const mu = mundoAchado({ issues: { "319": {}, "320": {} }, comentarios: { "319": [anuncio(320)] } });
+    // O primeiro POST no #319 (o do achado, na varredura da sessão) falha; o do fim() sai.
+    writeFileSync(join(mu.falso, "falhas-post.json"), JSON.stringify({ "319": 1 }));
+    iniciarFrente(mu, 319);
+    const e = await esperarCondutor(mu, 319);
+    await esperarCondutor(mu, 320);
+    const a320 = e.achados[`${OWNER}/${REPO}#320`];
+    afirmar(readFileSync(join(mu.estadoDir(319), "frente.log"), "utf8").includes(`comentário do achado ${OWNER}/${REPO}#320 pendente`), "a primeira varredura deixou o comentário pendente");
+    afirmar(a320?.resultado === "despachada" && !a320?.comentarioPendente, `a pendente perde a marca quando o comentário sai (${JSON.stringify(a320)})`);
+    const c319 = doCondutor(mu, 319);
+    afirmar(c319.length === 1 && c319[0].body.includes("despacho 1 de 3"), `a origem recebe uma linha só, com o despacho contado uma vez (${c319.map((c) => c.body).join(" | ")})`);
+    afirmar(!existsSync(join(mu.estadoDir(320), "prompt-320-spec-2.txt")), "e a frente do achado não é relançada");
   }
 
   // R6 com o `iniciar` falhando: o achado vira erro e o card não muda de Status (sem frente, não vai para

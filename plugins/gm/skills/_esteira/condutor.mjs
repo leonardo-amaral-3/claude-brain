@@ -1799,10 +1799,12 @@ class Condutor {
       const decididos = [];
       let board = null;
       const lerBoard = () => (board ??= this.lerBoard());
-      const despachadas = () => Object.values(est.achados).filter((a) => a.resultado === "despachada").length + decididos.filter((d) => d.resultado === "despachada").length;
+      // Uma chave conta uma vez: a despachada de comentário pendente está no estado e volta a ser decidida aqui.
+      const despachadas = () =>
+        new Set([...Object.entries(est.achados).filter(([, a]) => a.resultado === "despachada").map(([c]) => c), ...decididos.filter((d) => d.resultado === "despachada").map((d) => d.chave)]).size;
       for (const { chave, o } of anuncios) {
         const ja = est.achados[chave];
-        if (ja && ja.resultado !== "erro") continue;
+        if (ja && ja.resultado !== "erro" && !ja.comentarioPendente) continue;
         const marcado = resultadoRegistrado(validos.get(o) || [], chave);
         if (marcado) {
           est.achados[chave] = { origem: o, resultado: marcado, caso: CASO_DO_ACHADO[marcado] ?? null, cadeia: k + 1, motivo: "já registrado no card de origem", em: agora() };
@@ -1854,10 +1856,14 @@ class Condutor {
       }
 
       // 6. O estado, depois do comentário no card de origem (a queda entre os dois cai no passo 3 ou no `origem`
-      // do estado da frente despachada). Comentário que falhou: nada gravado, a próxima varredura refaz.
+      // do estado da frente despachada). Comentário que falhou: nada gravado, a próxima varredura refaz; menos a
+      // despachada, que já tem frente e grava com `comentarioPendente`, para contar no teto de achados de toda
+      // varredura até lá (a de outra unidade também), e a próxima varredura do card de origem refaz só o comentário.
       for (const d of decididos) {
-        if (d.resultado !== "erro" && !registrados.has(d.chave)) continue;
-        est.achados[d.chave] = { origem: d.o, resultado: d.resultado, caso: d.caso ?? null, cadeia: k + 1, motivo: d.motivo, em: agora() };
+        const pendente = d.resultado === "despachada" && !registrados.has(d.chave);
+        if (d.resultado !== "erro" && !registrados.has(d.chave) && !pendente) continue;
+        est.achados[d.chave] = { origem: d.o, resultado: d.resultado, caso: d.caso ?? null, cadeia: k + 1, motivo: d.motivo, em: agora(), ...(pendente ? { comentarioPendente: true } : {}) };
+        if (pendente) log(`#${d.o}: comentário do achado ${d.chave} pendente no card de origem; a frente já foi despachada e conta no teto`);
       }
       this.salvar();
     } catch (e) {
@@ -1885,7 +1891,9 @@ class Condutor {
       }
       if (dela?.origem !== `${R}#${o}`) return res("ja-conduzido", "já tem frente própria");
       // Queda entre o `iniciar` e o registro: o despacho já aconteceu; não relança e conta no teto.
-      return res("despachada", `frente própria despachada (cadeia ${k + 1} de ${tetoCadeia}, despacho ${despachadas() + 1} de ${tetoAchados}): #${c.n}`);
+      // A despachada de comentário pendente já está no estado e já conta em `despachadas()`.
+      const n = despachadas() + (est.achados[chave]?.resultado === "despachada" ? 0 : 1);
+      return res("despachada", `frente própria despachada (cadeia ${k + 1} de ${tetoCadeia}, despacho ${n} de ${tetoAchados}): #${c.n}`);
     }
     if (existsSync(semDespacho())) return res("desligado", "despacho desligado nesta máquina (esteira/sem-despacho): fica em Triagem");
     this.salvar();
