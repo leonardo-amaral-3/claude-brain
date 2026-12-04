@@ -148,6 +148,27 @@ function gitOk(cwd, ...args) {
 function gh(...args) {
   return spawnSync("gh", args, { encoding: "utf8" });
 }
+// Filho assíncrono com teto, no formato do `spawnSync` (status, stdout, stderr, error): o laço de eventos segue
+// renovando o batimento enquanto o filho roda (um `spawnSync` longo deixaria o condutor parecer morto).
+function rodarFilho(cmd, args, timeoutMs) {
+  return new Promise((resolver) => {
+    const filho = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let error = null;
+    filho.stdout.setEncoding("utf8").on("data", (c) => (stdout += c));
+    filho.stderr.setEncoding("utf8").on("data", (c) => (stderr += c));
+    const teto = setTimeout(() => {
+      error = new Error(`passou de ${Math.round(timeoutMs / 1000)} s`);
+      filho.kill("SIGTERM");
+    }, timeoutMs);
+    filho.on("error", (e) => (error = e));
+    filho.on("close", (code) => {
+      clearTimeout(teto);
+      resolver({ status: error ? null : code, stdout, stderr, error });
+    });
+  });
+}
 function ghJson(...args) {
   const r = gh(...args);
   if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${(r.stderr || r.stdout).trim()}`);
@@ -1174,7 +1195,7 @@ class Condutor {
       const headAgora = git(u.worktree, "rev-parse", "HEAD").stdout.trim();
       // Emenda escrita numa sessão sequencial sem passar pelo Relator não chega à PR: uma conferência por head.
       if (u.emendasConferidas !== headAgora) {
-        const p = this.conferirEmendas(u);
+        const p = await this.conferirEmendas(u);
         if (p) return this.parar(u, p.motivo, p.caso);
         u.emendasConferidas = headAgora;
         this.salvar();
@@ -1643,7 +1664,7 @@ class Condutor {
     this.salvar();
     if (this.tratar(u, res)) return true;
     if (this.spec.planejamento === "repo") this.commitarPasta(u, join("planning", this.spec.pasta), `docs(${u.card}): emenda da spec e tasks`);
-    const p = this.conferirEmendas(u);
+    const p = await this.conferirEmendas(u);
     if (p) return parar(p.motivo, p.caso);
     return false;
   }
@@ -1651,12 +1672,10 @@ class Condutor {
   // `relator.mjs --conferir-emendas`: toda `### Emenda <id>` da spec tem relato aprovado sustentado por uma
   // rodada deste clone, e os critérios batem com a âncora do card. `1` → `caso=c`, `5` → `caso=b`. Sem âncora
   // possível (`2` com `sem_ancora: true`), a conferência só para quando a spec traz uma emenda; outra falha, `caso=c`.
-  conferirEmendas(u) {
+  async conferirEmendas(u) {
     const spec = this.caminhoSpec(u);
     const relator = join(dirname(ESTE_ARQUIVO), "relator.mjs");
-    const r = spawnSync(process.execPath, [relator, "--conferir-emendas", "--card", `${this.card.repoCompleto}#${u.card}`, "--spec", spec, "--cwd", u.worktree], {
-      encoding: "utf8", timeout: 120_000,
-    });
+    const r = await rodarFilho(process.execPath, [relator, "--conferir-emendas", "--card", `${this.card.repoCompleto}#${u.card}`, "--spec", spec, "--cwd", u.worktree], 120_000);
     let saida = null;
     try {
       saida = JSON.parse(r.stdout);
