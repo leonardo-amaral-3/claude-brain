@@ -86,6 +86,7 @@ import {
 import { entrega as entregaDoAviso, gravarAviso, marcarEntregue, marcarExpirado, notificar, pendentes, textoDoAviso } from "./lib/aviso.mjs";
 import { proverDependencias } from "./lib/ambiente.mjs";
 import { lugarDasSpecs } from "./lib/lugar-specs.mjs";
+import { semCaminhos } from "./lib/sem-caminho.mjs";
 
 // Estação do condutor → passo do protocolo. `ship-merge` é o `entregar` com `--merge` no argumento.
 const PASSO_DA_ESTACAO = Object.freeze({
@@ -159,11 +160,11 @@ const rodadaOk = (r) => Object.values(r?.papeis || {}).length > 0 && Object.valu
 // Teto de voltas do `entregar` para o `implementar` por unidade (#177, critério 8); a seguinte para com caso=c.
 const VOLTAS_IMPLEMENTAR = 2;
 const argRodada = (r) => (r === SEM_PAINEL ? "" : ` rodada=${r}`);
-// O que vai para comentário em repo público vem de sessão (que pode ecoar texto de card): sem menção que
-// notifique alguém e sem linha sem fim.
+// O que vai para comentário em repo público vem de sessão (que pode ecoar texto de card): sem caminho de máquina
+// (#193), sem menção que notifique alguém e sem linha sem fim. O corte vem por último.
 const LINHA_MAX = 600;
-const saneado = (l) => {
-  const t = String(l).replace(/@(?=[\w-])/g, "@\u200b");
+export const saneado = (l) => {
+  const t = semCaminhos(String(l)).replace(/@(?=[\w-])/g, "@\u200b");
   return t.length > LINHA_MAX ? `${t.slice(0, LINHA_MAX)}… (cortado)` : t;
 };
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
