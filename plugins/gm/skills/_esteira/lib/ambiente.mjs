@@ -153,12 +153,17 @@ async function proverPasta({ wt, checkout, base, env, instalar }, { pasta, lockf
   if (existeStat(nmWt)) return item("presente");
   if (existeLstat(nmWt)) rmSync(nmWt); // ligação quebrada
 
-  if (git(wt, ["check-ignore", "-q", relNm]).status !== 0) {
+  // Com a pasta ainda ausente, o git não sabe se é pasta. A ligação o git vê como arquivo: só a forma sem barra
+  // diz se ela fica ignorada. O padrão só de pasta (`node_modules/`, o mais comum) casa com a forma com barra e
+  // cobre uma pasta instalada, mas não a ligação: aí não se liga, instala-se.
+  const ignorado = (rel) => git(wt, ["check-ignore", "-q", rel]).status === 0;
+  const ligacaoIgnorada = ignorado(relNm);
+  if (!ligacaoIgnorada && !ignorado(`${relNm}/`)) {
     const m = "node_modules não é ignorado pelo git: prover sujaria a worktree";
     return item("falhou", m, m);
   }
 
-  if (shaWt && shaWt === shaCo && existeStat(nmCo)) {
+  if (ligacaoIgnorada && shaWt && shaWt === shaCo && existeStat(nmCo)) {
     const alvo = realpathSync(nmCo);
     symlinkSync(alvo, nmWt, "junction");
     return item("ligado", alvo);

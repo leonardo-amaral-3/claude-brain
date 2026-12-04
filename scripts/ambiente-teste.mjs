@@ -43,7 +43,7 @@ function novoCaso({ ignorar = true, nmNoCheckout = true } = {}) {
   git(co, "init", "-q");
   writeFileSync(join(co, "package.json"), '{"name":"brinquedo"}\n');
   writeFileSync(join(co, "package-lock.json"), LOCK);
-  if (ignorar) writeFileSync(join(co, ".gitignore"), "node_modules\n");
+  if (ignorar) writeFileSync(join(co, ".gitignore"), typeof ignorar === "string" ? ignorar : "node_modules\n");
   git(co, "add", "-A");
   git(co, "commit", "-q", "-m", "inicio");
   if (nmNoCheckout) {
@@ -160,6 +160,16 @@ afirmar(Object.isFrozen(LOCKFILES) && Object.isFrozen(ENV_INSTALADOR), "LOCKFILE
   const { co, wt } = novoCaso({ ignorar: false });
   const r = await proverDependencias({ wt, checkout: co, base: "dev", instalar: nuncaInstala });
   afirmar(r[0].acao === "falhou" && /não é ignorado/.test(r[0].motivoCurto) && !existsSync(join(wt, "node_modules")), `node_modules não ignorado → falhou (${JSON.stringify(r)})`);
+}
+
+// 8b. `.gitignore` com o padrão só de pasta (`node_modules/`, o mais comum): conta como ignorado com a pasta
+// ainda ausente, mas a ligação o git vê como arquivo e não ignora — então instala (pasta local), não liga.
+{
+  const { co, wt } = novoCaso({ ignorar: "node_modules/\n" });
+  const inst = instaladorFalso();
+  const r = await proverDependencias({ wt, checkout: co, base: "dev", instalar: inst });
+  afirmar(r[0].acao === "instalado" && inst.chamadas.length === 1, `.gitignore com node_modules/ → instalado, não falhou nem ligado (${JSON.stringify(r)})`);
+  afirmar(!lstatSync(join(wt, "node_modules")).isSymbolicLink() && git(wt, "status", "--porcelain") === "", "a worktree segue limpa (pasta local, ignorada)");
 }
 
 // 9. Subpasta, yarn, dois lockfiles na mesma pasta, lockfile sem package.json.
