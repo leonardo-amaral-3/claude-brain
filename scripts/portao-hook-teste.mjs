@@ -127,6 +127,9 @@ try {
     afirmar(JSON.stringify(x.chamadas[0]) === JSON.stringify(["--so-comentarios", "--autores-da-config", "--repo", "o/r", "--base", "dev", "--pr", "12"]), "merge: --so-comentarios com o número da PR e os autores da config da máquina");
     x = dispara("gh -R outro/repo pr merge 4");
     afirmar(x.chamadas[0].includes("outro/repo"), "o --repo do comando vale sobre o origin");
+    afirmar(!x.chamadas[0].includes("--autores-da-config"), "merge com -R de outro repo: sem --autores-da-config (o workspace do cwd não vale para outro repo)");
+    x = dispara("gh -R o/r pr merge 4");
+    afirmar(x.chamadas[0].includes("--autores-da-config"), "merge com -R do próprio repo do cwd: leva --autores-da-config");
   }
 
   console.log("comandos que passam sem custo");

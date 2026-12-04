@@ -626,6 +626,20 @@ try {
     const verde = ci();
     afirmar(verde.r.status === 0 && verde.saida.ok && verde.saida.rodada === RODADA, "pareceres nos comentários + tratamento válido → verde, sem ler a pasta local");
     afirmar(!existsSync(join(raiz, "nao-existe")), "não lê nem cria <CLAUDE_HOME>");
+    // Da config, o hook só leva os `autores`: um `por_etapa.codigo` mais curto não afrouxa os papéis do CI.
+    {
+      const ws = join(raiz, "workspaces-papeis.json");
+      writeFileSync(ws, JSON.stringify({ workspaces: [{ nome: "t", prefixo: raiz, autores: ["dono"], painel: { por_etapa: { codigo: ["revisor"] } } }] }));
+      const hook = () => rodar(["--so-comentarios", "--autores-da-config", "--repo", "o/r", "--base", "dev", "--pr", "7"], { BRAIN_WORKSPACES: ws });
+      afirmar(hook().r.status === 0, "--autores-da-config com todos os pareceres → verde");
+      const completo = lerEstado();
+      const soRevisor = lerEstado();
+      soRevisor.pr.comments = soRevisor.pr.comments.filter((c) => !c.body.includes("gm:parecer") || /revisor/.test(c.body.match(/gm:parecer\s+id=(\S+)/)?.[1] ?? ""));
+      writeFileSync(estado, JSON.stringify(soRevisor));
+      const curto = hook();
+      afirmar(curto.r.status === 1 && curto.saida.falhas.some((f) => /^pareceres:/.test(f)), "--autores-da-config com `por_etapa.codigo` mais curto no workspace: os papéis seguem os do CI → recusa");
+      writeFileSync(estado, JSON.stringify(completo));
+    }
     afirmar(verde.saida.notas.some((n) => /QA e falas/.test(n)) && verde.saida.condicoes.qa === undefined, "não confere QA nem falas, e a saída diz isso");
     const e = comG4(); poe(e, { ...g4, author: { login: "intruso" }, authorAssociation: "NONE" });
     afirmar(ci().r.status === 1, "gm:g4 de autor não permitido é ignorado → recusa");

@@ -143,6 +143,9 @@ function rodar(a) {
   if (a.modo !== "so-comentarios" || a.autoresDaConfig) {
     configLida = a.config ? { config: jsonDe(lerArquivo(a.config, "--config"), "--config"), origem: "arquivo", nota: null } : lerConfig({ cwd: a.cwd, repo: a.repo });
     if (configLida.nota) notas.push(configLida.nota);
+    // No `--so-comentarios`, da config só os `autores` entram: papéis e QA ficam os do CI, senão o hook
+    // libera o que o check recusa (um pack com `por_etapa.codigo` mais curto, por exemplo).
+    if (a.modo === "so-comentarios") configLida = { ...configLida, config: { autores: autoresDaConfig(configLida.config) } };
   }
   const autores = autoresPermitidos(a.autores ?? autoresDaConfig(configLida.config), dono);
 
