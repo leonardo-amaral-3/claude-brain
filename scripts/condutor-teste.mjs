@@ -1298,7 +1298,7 @@ console.log("F4a: várias frentes sob o mesmo semáforo global (R8)");
 }
 {
   const r = await duasFrentes(2);
-  afirmar(unidade(r.e5, 5).resultado === "concluida" && unidade(r.e6, 6).resultado === "concluida", "teto 2: as duas frentes concluem");
+  afirmar(unidade(r.e5, 5).resultado === "concluida" && unidade(r.e6, 6).resultado === "concluida", `teto 2: as duas frentes concluem (${unidade(r.e5, 5).motivo || ""} ${unidade(r.e6, 6).motivo || ""})`);
   afirmar(r.cruzadas, "teto global 2: sessões das duas frentes se sobrepõem no tempo");
 }
 
@@ -1684,6 +1684,16 @@ console.log("#177 (critério 7): entregar --merge junta a dev (atualizar) → o 
   afirmar(!(u.avisos || []).length, `(7) a herança não gera aviso de rodada sem alta (${JSON.stringify(u.avisos || [])})`);
   const pai2 = git(u.worktree, "rev-list", "--parents", "-n", "1", "HEAD").trim().split(/\s+/).length === 3;
   afirmar(pai2, "(7) o head entregue é o commit de merge da dev");
+}
+
+console.log("#177 (critério 8): duas voltas com um papel que falha uma vez por rodada → as guardas valem por volta");
+{
+  const falhou = { lixo: "sem estado" };
+  const mu = mundoSolo({ claude: comCriterios({ "ship:5": { acao: "proximo", linha: linhaImpl("5-solo --card 5 --criterio 2"), vezes: 2 } }) });
+  escreverJson(join(mu.falso, "painel.json"), { revisor: [falhou, achadoDe("baixa"), falhou, achadoDe("baixa"), falhou] });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "concluida" && u.voltas === 2, `(8) duas voltas, cada rodada refeita uma vez, e a unidade conclui (${u.resultado}: ${u.motivo || ""}; voltas ${u.voltas})`);
 }
 
 console.log("#177 (e): o entregar pede implementar três vezes → parada caso=c");

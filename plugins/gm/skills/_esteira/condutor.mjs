@@ -1404,6 +1404,11 @@ class Condutor {
       this.parar(u, `o entregar pediu implementar ${guardas.volta} vezes: ${linha}`, "c");
       return "parou";
     }
+    // Cada volta traz um head novo, que pede o seu QA e a sua rodada do painel: as guardas de QA e de painel valem
+    // por volta, e o teto do laço é o VOLTAS_IMPLEMENTAR. Somadas, duas voltas com um papel que falhou uma vez em
+    // cada rodada já estouravam o VOLTAS_PAINEL antes da volta permitida.
+    guardas.qa = 0;
+    guardas.painel = 0;
     const termos = String(res.args ?? "").trim().split(/\s+/).filter(Boolean);
     const iCrit = termos.indexOf("--criterio");
     if (iCrit >= 0) {
