@@ -347,6 +347,10 @@ console.log("sem-caminho.mjs: caminho de máquina fora do que vai para o GitHub 
     ["C:\\Users\\x", "C:/Users/"], ["c:\\users\\x", "C:/Users/"], ["C:\\\\Users\\\\x", "C:/Users/"], ["C:/Users/x", "C:/Users/"],
     ["~/x", "~/"], ["/tmp/claude-1000/x", "/tmp/claude-"], ["/private/tmp/claude-501/x", "/tmp/claude-"], ["/root/x", "/root/"],
     ["http://localhost:8080/?f=/home/fulano/x", "/home/"], ["https://github.com/o/r?f=/home/fulano/x", "/home/"],
+    // Caminho colado na URL, sem espaço (achado revisor-1 / seguranca-1 da rodada código do #193).
+    ["https://exemplo.com,/home/fulano/x", "/home/"], ["|https://github.com/o/r/pull/1|/home/fulano/x|", "/home/"],
+    ["https://github.com/o/r;/home/fulano/x", "/home/"], ["https://github.com/o/r:/home/fulano/x", "/home/"],
+    ["https:///home/fulano/x", "/home/"],
   ];
   for (const [texto, nome] of casam) {
     // Duas vezes: a RegExp /g não pode guardar estado entre chamadas.
@@ -357,7 +361,7 @@ console.log("sem-caminho.mjs: caminho de máquina fora do que vai para o GitHub 
     const limpo = semCaminhos(`ver ${texto} aqui`);
     afirmar(limpo.includes(ROTULO_CAMINHO) && caminhosDeMaquina(limpo).length === 0 && !/fulano|Users|users|home|claude-|root/.test(limpo), `semCaminhos troca ${texto} → ${limpo}`);
   }
-  const naoCasam = ["https://github.com/home/x", "github.com/home/x", "planning/193-x/spec.md", "plugins/gm/x.mjs", "src/root/x", "a~/b", "o padrão `/home/` citado"];
+  const naoCasam = ["https://github.com/home/x", "https://github.com:443/home/x", "https://exemplo.com/a,b/home/x", "github.com/home/x", "planning/193-x/spec.md", "plugins/gm/x.mjs", "src/root/x", "a~/b", "o padrão `/home/` citado"];
   for (const texto of naoCasam) {
     afirmar(caminhosDeMaquina(texto).length === 0 && semCaminhos(texto) === texto, `não casa nem troca: ${texto}`);
   }

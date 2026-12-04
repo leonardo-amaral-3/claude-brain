@@ -20,8 +20,10 @@ import { posix } from "node:path";
 export const ROTULO_CAMINHO = "‹caminho local›";
 
 // URL pública até antes de `?` ou `#`: fica fora da busca e da troca. `localhost`/`127.0.0.1`, query e fragmento
-// são examinados (a query de uma URL pode carregar um caminho local).
-const URL = /https?:\/\/(?!localhost\b|127\.0\.0\.1\b)[^\s"'`)<>\]?#]+/g;
+// são examinados (a query de uma URL pode carregar um caminho local). A URL também para em `,`, `;`, `|`, `\` e `:`
+// depois do host, e não começa por `///`: um caminho colado nela (`…,/home/…`, `|…|/home/…|`, `…:/home/…`,
+// `https:///home/…`) cai no trecho examinado.
+const URL = /https?:\/\/(?!localhost\b|127\.0\.0\.1\b|\/)[^\s"'`)<>\]?#,;|\\:\/]+(?::\d+)?(?:\/[^\s"'`)<>\]?#,;|\\:]*)?/g;
 
 // F = um caractere de caminho: tudo menos espaço, aspas, crase, `)`, `<`, `>` e `]`.
 export const PADROES_CAMINHO = Object.freeze([
