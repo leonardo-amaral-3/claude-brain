@@ -24,15 +24,20 @@
 // A listagem de comentários devolve também `author_association`, `node_id` e `html_url`, como o REST de verdade.
 //   pr list --repo R --head B --state all --json …
 //   pr checks <pr> --repo R --json bucket
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { arquivosDoFalso } from "./falso-arquivo.mjs";
 
 const dir = process.env.FALSO_DIR;
 if (!dir) {
   console.error("gh-falso: FALSO_DIR ausente");
   process.exit(2);
 }
+// #184: o que este falso regrava (fixados.json, comentarios/<n>.json) outros processos leem e regravam ao mesmo
+// tempo; o ler-alterar-regravar roda sob trava e a escrita é atômica. O `saida` (process.exit) fica fora da trava,
+// para ela ser solta no `finally`.
+const { gravarAtomico, comTrava } = arquivosDoFalso(dir);
 const args = process.argv.slice(2);
 appendFileSync(join(dir, "gh-chamadas.log"), JSON.stringify(args) + "\n");
 
@@ -134,9 +139,12 @@ if (cmd === "api") {
     if (q.includes("pinIssueComment")) {
       const id = args.find((a) => a.startsWith("id="))?.slice(3) || /issueCommentId:\s*"([^"]+)"/.exec(q)?.[1];
       if (!id) falha("gh-falso: pinIssueComment sem id");
-      const fixados = lerJson("fixados.json", []);
-      fixados.push(id);
-      writeFileSync(join(dir, "fixados.json"), JSON.stringify(fixados));
+      const arq = join(dir, "fixados.json");
+      comTrava(arq, () => {
+        const fixados = lerJson("fixados.json", []);
+        fixados.push(id);
+        gravarAtomico(arq, JSON.stringify(fixados));
+      });
       saida({ data: { pinIssueComment: { clientMutationId: null } } });
     }
     if (q.includes("projectItems")) {
@@ -165,11 +173,15 @@ if (cmd === "api") {
   if (mPr && metodo === "POST") {
     const campo = valorDe("-F") || valorDe("-f") || "";
     const corpo = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
-    const lista = comentarios(mPr[1]);
-    const id = 90000 + lista.length + 1 + Object.keys(issues).length * 1000;
-    lista.push({ id, body: corpo, user: { login: config.owner || "own" }, author: { login: config.owner || "own" }, author_association: "OWNER", authorAssociation: "OWNER" });
     mkdirSync(join(dir, "comentarios"), { recursive: true });
-    writeFileSync(join(dir, "comentarios", `${mPr[1]}.json`), JSON.stringify(lista));
+    const arq = join(dir, "comentarios", `${mPr[1]}.json`);
+    const id = comTrava(arq, () => {
+      const lista = comentarios(mPr[1]);
+      const novo = 90000 + lista.length + 1 + Object.keys(issues).length * 1000;
+      lista.push({ id: novo, body: corpo, user: { login: config.owner || "own" }, author: { login: config.owner || "own" }, author_association: "OWNER", authorAssociation: "OWNER" });
+      gravarAtomico(arq, JSON.stringify(lista));
+      return novo;
+    });
     saida({ id, node_id: `IC_${id}`, html_url: comoRest(mPr[1])({ id }).html_url });
   }
 
@@ -177,14 +189,19 @@ if (cmd === "api") {
   if (p && metodo === "PATCH") {
     const campo = valorDe("-F") || valorDe("-f") || "";
     const corpo = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
+    // Acha sem trava; depois relê, altera e grava sob a trava só do `comentarios/<n>.json` onde achou.
     for (const n of Object.keys(issues)) {
-      const lista = comentarios(n);
-      const c = lista.find((x) => String(x.id) === p[1]);
-      if (c) {
+      if (!comentarios(n).some((x) => String(x.id) === p[1])) continue;
+      const arq = join(dir, "comentarios", `${n}.json`);
+      const achado = comTrava(arq, () => {
+        const lista = comentarios(n);
+        const c = lista.find((x) => String(x.id) === p[1]);
+        if (!c) return null;
         c.body = corpo;
-        writeFileSync(join(dir, "comentarios", `${n}.json`), JSON.stringify(lista));
-        saida({ id: c.id });
-      }
+        gravarAtomico(arq, JSON.stringify(lista));
+        return c.id;
+      });
+      if (achado !== null) saida({ id: achado });
     }
     falha(`gh-falso: comentário ${p[1]} não existe (HTTP 404)`);
   }
