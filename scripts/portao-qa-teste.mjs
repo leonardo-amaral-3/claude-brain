@@ -100,6 +100,28 @@ try {
   writeFileSync(join(raiz, "truncado.jsonl"), JSON.stringify(humana) + "\n{\"id\":\"corta");
   afirmar(lerFalas({ caminho: join(raiz, "truncado.jsonl") }).has(humana.id), "linha truncada no fim do log não derruba as anteriores");
 
+  console.log("QA herdado (#177): a evidência de R vale para H que só juntou a base");
+  {
+    // Git injetado: H tem um único commit depois de R, um merge cujo segundo pai está na base e que não mexe no card.
+    const R = "1111111aaaaaaa";
+    const H = "2222222bbbbbbb";
+    const M = H;
+    const gitFalso = ({ mudaCard = false } = {}) => ({
+      ehAncestral: (de, ate) => (de === R && ate === H) || (de === "3333333ccccccc" && ate === "origin/dev"),
+      primeirosPais: (de, ate) => (de === R && ate === H ? [M] : null),
+      pais: (sha) => (sha === M ? [R, "3333333ccccccc"] : null),
+      mergeBase: () => "0000000ddddddd",
+      nomesNoDiff: (de, ate) => (de === "0000000ddddddd" && ate === R ? ["card.txt"] : de === R && ate === M ? (mudaCard ? ["card.txt"] : []) : de === "3333333ccccccc" && ate === M ? ["card.txt"] : null),
+    });
+    const criterio = { id: "c#1/1", estado: "verificado", evidencia: evidencia({ head: R }) };
+    const herdado = avaliarQa({ criterios: [criterio], head: H, qa: { superficie: "cli" }, falas, base: pastaEv, git: gitFalso(), refBase: "origin/dev" });
+    afirmar(herdado.ok && herdado.resumo.verificado === 1, "evidência de R, head H que só juntou a base, com git e refBase → vale");
+    const mexeu = avaliarQa({ criterios: [criterio], head: H, qa: { superficie: "cli" }, falas, base: pastaEv, git: gitFalso({ mudaCard: true }), refBase: "origin/dev" });
+    afirmar(!mexeu.ok && /não herda: .*muda arquivo do card/.test(mexeu.motivos[0]), "merge que muda arquivo do card → evidência velha, com o motivo da não herança");
+    const semGit = avaliarQa({ criterios: [criterio], head: H, qa: { superficie: "cli" }, falas, base: pastaEv });
+    afirmar(!semGit.ok && /evidência velha/.test(semGit.motivos[0]), "sem git e refBase: como antes do #177, só o mesmo head");
+  }
+
   console.log("exigir (#154)");
   {
     const semQa = avaliarQa({ criterios: [], head: HEAD, qa: null, falas, exigir: true });
