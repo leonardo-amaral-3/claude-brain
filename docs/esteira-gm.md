@@ -117,7 +117,10 @@ aceite` ou que a equipe recusa duas vezes.
 Escolha de produto que card, spec, argumento e decisões registradas não respondem também não para: a
 sessão escolhe, escreve em `## Technical Decisions` marcada `Escolha de produto`, com as duas saídas, e
 o painel e o Relator decidem. Depois de publicar o `gm:spec`, o passo grava a **âncora** dos critérios
-de aceite (`relator.mjs --ancorar`), contra a qual toda emenda futura é comparada.
+de aceite (`relator.mjs --ancorar`), contra a qual toda emenda futura é comparada. Numa
+re-especificação que responde a uma `PARADA caso=b`, a âncora anda **antes** do painel, com a resposta
+do humano (`--resposta-humana`); sem isso, toda rodada do Relator compararia os critérios novos com a
+âncora velha e pararia de novo.
 
 ### A política do workspace
 

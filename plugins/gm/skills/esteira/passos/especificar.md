@@ -106,6 +106,14 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
    6. **Run again only** on the one argument retry of step 3 or when `spec.md` changed. A sensitive spec never goes back to not
       sensitive. Never delete or edit `sensibilidade.json`.
 
+   **Re-specification that answers a `PARADA caso=b`: move the anchor first.** When the card already has an anchor and this
+   pass re-specifies it because the human answered the last `gm:parada caso=b` (the criteria in `spec.md` already carry what the
+   human accepted), run, **before the panel**,
+   `node "<skills>/_esteira/relator.mjs" --ancorar --card <owner>/<repo>#<n> --spec <spec.md> --resposta-humana <url do comentário do humano>`
+   (60 s timeout). It moves the anchor only when that comment is the human's answer to the last `gm:parada caso=b`. Without
+   this, every Relator round below compares the new criteria with the old anchor and exits `3` again. Exit `0` → go on;
+   `2` → `PARADA caso=c: âncora dos critérios recusada — <a mensagem>`.
+
    **The panel (R2) runs on every spec, sensitive or not.** `node "<skills>/_esteira/painel.mjs"
    spec-feature --card <repo>#<n> --artefato <spec.md> --sensivel <sim|nao>` for a feature, or `spec-correcao` for a fix; `--sensivel`
    is the verdict of step 8.2, never your judgment. The panel is independent roles in parallel (`produto`, `arquiteto`, `seguranca`,
@@ -142,10 +150,9 @@ Any exit code other than 0, or empty output → stop: say what failed (no human 
    `spec.md` **and** this comment with a dated note — the published spec never becomes historical fiction.
    **Anchor the criteria.** With the approved spec published, run once
    `node "<skills>/_esteira/relator.mjs" --ancorar --card <owner>/<repo>#<n> --spec <spec.md>` (60 s timeout): it records the
-   hash of `### Critérios de aceite` that every later amendment is checked against. Exit `0` → go on. Exit `2` because the
-   anchor already exists is acceptable only in a re-specification that answers a `PARADA caso=b`: then run it with
-   `--resposta-humana <url do comentário do humano>`, which moves the anchor only when that comment is the human's answer to
-   the last `gm:parada caso=b`; any other `2` → `PARADA caso=c: âncora dos critérios recusada — <a mensagem>`.
+   hash of `### Critérios de aceite` that every later amendment is checked against. Exit `0` → go on. In a re-specification
+   that answers a `PARADA caso=b` the anchor was already moved in step 8, before the panel: skip this run. Any `2` here →
+   `PARADA caso=c: âncora dos critérios recusada — <a mensagem>`.
    Board: the card is already in 🎯 Especificação when this step starts; if it is not, move it (`## Board` of the workspace `CLAUDE.md`:
    project-id, Status field and the 🎯 option; the item id from `issue.projectItems`, node with the board's project number; a card
    off the board → `gh project item-add` first). Missing `project` scope → say it, do not block.

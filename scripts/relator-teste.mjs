@@ -523,6 +523,12 @@ console.log("Âncora: --resposta-humana");
   const ata = m.comentarios().find((x) => x.body.startsWith("<!-- gm:ata -->"));
   afirmar(s.saida?.ata?.ok === true && ata && ata.body.includes("Âncora dos critérios movida") && ata.body.includes(antes.criterios_sha256.slice(0, 12)), "mover a âncora grava o item na ata, com o sha antigo e o novo");
   afirmar(mover(204).status === 2, "a mesma resposta não move a âncora duas vezes");
+  // A re-especificação que responde à parada: com a âncora movida antes do painel, a rodada de Spec com os
+  // critérios novos sai 0 (não gera outra parada).
+  m.casos({});
+  const r = m.rodada("spec-feature", { produto: [["baixa", "b"]] });
+  const sr = m.relatar(r, { tema: "Spec" });
+  afirmar(sr.status === 0 && sr.saida?.toca_pedido === false && sr.saida.criterios_sha256 === depois.criterios_sha256, `re-especificação depois da resposta: rodada de Spec com os critérios novos → 0 (${sr.status} ${sr.stderr.trim().slice(0, 200)})`);
 }
 
 console.log("uso");
