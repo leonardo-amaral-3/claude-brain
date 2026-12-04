@@ -74,7 +74,8 @@ export function cortar(texto, max) {
 
 /**
  * Neutraliza o que faria o texto agir no card: marcador de comentário, quebra de linha, menção, referência
- * cruzada a outro repo, imagem e link externo. `repoDoCard` é `<owner>/<repo>`.
+ * cruzada a outro repo, tag HTML (`<img src="//host">`, `<a href>`: o `<` de abertura ganha U+200B e deixa de
+ * ser tag), imagem e link externo. `repoDoCard` é `<owner>/<repo>`.
  */
 export function limparTexto(texto, repoDoCard) {
   let t = String(texto ?? "").replace(/\r?\n|\r/g, " ");
@@ -82,6 +83,7 @@ export function limparTexto(texto, repoDoCard) {
     antes = t;
     t = t.replace(/<!--/g, "<!—").replace(/-->/g, "—>");
   }
+  t = t.replace(/<(?=[A-Za-z\/!?])/g, `<${ZW}`);
   t = t.replace(/@(?=[A-Za-z0-9-])/g, `@${ZW}`);
   const proprio = String(repoDoCard || "").toLowerCase();
   t = t.replace(/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(?=\d)/g, (tudo, repo) => (repo.toLowerCase() === proprio ? tudo : `${repo}#${ZW}`));

@@ -372,12 +372,14 @@ try {
   {
     const sujo = "fecha <!-- gm:ata --> e --> aqui; @login e @-x; outro/coisa#12 e own/repo#3; ![img](https://x.test/a.png) e http://exemplo.test/p e https://github.com/own/repo/pull/1\nsegunda linha";
     const t = limparTexto(sujo, `${OWNER}/${REPO}`);
-    afirmar(!t.includes("<!--") && !t.includes("-->") && t.includes("<!—") && t.includes("—>"), "`<!--` e `-->` viram `<!—` e `—>`");
+    afirmar(!t.includes("<!--") && !t.includes("-->") && t.includes("<​!—") && t.includes("—>"), "`<!--` e `-->` viram `<!—` e `—>` (e o `<` ganha U+200B)");
     afirmar(t.includes("@​login") && t.includes("@​-x"), "`@login` ganha U+200B");
     afirmar(t.includes("outro/coisa#​12") && t.includes("own/repo#3"), "referência a outro repo ganha U+200B; a do próprio repo fica");
     afirmar(t.includes("!​[img]") && t.includes("https://​x.test") && t.includes("http://​exemplo.test"), "imagem e URL externa neutralizadas");
     afirmar(t.includes("https://github.com/own/repo/pull/1"), "URL do github.com fica");
     afirmar(!t.includes("\n"), "quebra de linha vira espaço");
+    const html = limparTexto('veja <img src="//host.externo/x.png"> e <a href="//host">x</a> e 1 < 2', `${OWNER}/${REPO}`);
+    afirmar(!/<[A-Za-z\/]/.test(html) && html.includes("<​img") && html.includes("<​/a>") && html.includes("1 < 2"), "tag HTML crua perde o `<` de abertura (U+200B); `<` solto fica");
 
     const m = mundo();
     const r = m.ata("--item", m.arquivo("i.json", itemSessao("sujo", { porque: sujo, tema: "<!-- /gm:ata-item -->" })));
