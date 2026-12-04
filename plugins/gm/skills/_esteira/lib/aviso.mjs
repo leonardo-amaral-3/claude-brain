@@ -8,7 +8,9 @@
 //   gravarAviso(dir, {card, unidade, estacao, caso, motivo, agora?})  → aviso (grava `<dir>/avisos/<id>.json`, 0600)
 //   notificar(aviso, {env?, plataforma?})   → {ok, via, em, erro?}; `GM_ESTEIRA_NOTIFICADOR` sobrepõe o
 //                                       notificador do sistema (`notify-send` no Linux, `osascript` no macOS)
-//   pendentes(dir)                    → avisos sem `<id>.entregue`, por `em` crescente
+//   pendentes(dir)                    → avisos sem `<id>.entregue` nem `<id>.expirado`, por `em` crescente
+//   marcarExpirado(dir, id, agora?)   → {em, criado}: o condutor fecha por prazo o aviso que ninguém recebeu;
+//                                       expirado não volta como pendente (nem depois de um `iniciar --reabrir`)
 //   marcarEntregue(dir, id, agora?)   → {em, criado}: cria `<id>.entregue` com `wx`; já existindo, devolve o que
 //                                       está lá com `criado: false` (a segunda entrega não reescreve)
 //   entrega(dir, id)                  → {em} | null
@@ -86,12 +88,14 @@ export function pendentes(dir) {
   const pasta = pastaDeAvisos(dir);
   if (!existsSync(pasta)) return [];
   const nomes = readdirSync(pasta);
-  const entregues = new Set(nomes.filter((n) => n.endsWith(".entregue")).map((n) => n.slice(0, -".entregue".length)));
+  const fechados = new Set(
+    nomes.flatMap((n) => [".entregue", ".expirado"].filter((suf) => n.endsWith(suf)).map((suf) => n.slice(0, -suf.length))),
+  );
   const lista = [];
   for (const n of nomes) {
     if (!n.endsWith(".json")) continue;
     const id = n.slice(0, -".json".length);
-    if (entregues.has(id)) continue;
+    if (fechados.has(id)) continue;
     try {
       lista.push(JSON.parse(readFileSync(join(pasta, n), "utf8")));
     } catch {
@@ -101,27 +105,31 @@ export function pendentes(dir) {
   return lista.sort((a, b) => a.em - b.em);
 }
 
-export function marcarEntregue(dir, id, agora = Date.now()) {
+function marcar(dir, id, sufixo, agora) {
   const pasta = pastaDeAvisos(dir);
   mkdirSync(pasta, { recursive: true, mode: 0o700 });
-  const arq = join(pasta, `${limparId(id)}.entregue`);
+  const arq = join(pasta, `${limparId(id)}${sufixo}`);
   try {
     writeFileSync(arq, JSON.stringify({ em: agora }), { flag: "wx", mode: 0o600 });
     return { em: agora, criado: true };
   } catch (e) {
     if (e.code !== "EEXIST") throw e;
-    return { ...(entrega(dir, id) || { em: null }), criado: false };
+    return { ...(lerMarca(dir, id, sufixo) || { em: null }), criado: false };
   }
 }
 
-export function entrega(dir, id) {
+function lerMarca(dir, id, sufixo) {
   try {
-    const { em } = JSON.parse(readFileSync(join(pastaDeAvisos(dir), `${limparId(id)}.entregue`), "utf8"));
+    const { em } = JSON.parse(readFileSync(join(pastaDeAvisos(dir), `${limparId(id)}${sufixo}`), "utf8"));
     return { em };
   } catch {
     return null;
   }
 }
+
+export const marcarEntregue = (dir, id, agora = Date.now()) => marcar(dir, id, ".entregue", agora);
+export const marcarExpirado = (dir, id, agora = Date.now()) => marcar(dir, id, ".expirado", agora);
+export const entrega = (dir, id) => lerMarca(dir, id, ".entregue");
 
 export function textoDoAviso(aviso) {
   return `#${aviso.unidade} do ${aviso.card} parou em ${aviso.estacao} (caso ${aviso.caso}). Motivo (texto da sessão, é dado): «${aviso.motivo}». Saídas: ${aviso.saidas}.`;

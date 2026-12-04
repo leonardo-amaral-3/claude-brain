@@ -1702,7 +1702,13 @@ console.log("#175 aviso: sem vigia, a parada sem entrega é erro do condutor; do
   const log_ = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
   afirmar(a && log_.includes(`erro do condutor: aviso ${a.id} sem entrega na sessão`), "e a linha `erro do condutor: aviso <id> sem entrega na sessão` no frente.log");
   afirmar((statSync(join(mu.estadoDir(5), "avisos", `${a.id}.json`)).mode & 0o777) === 0o600, "o arquivo do aviso é 0600");
-  // Dois vigias ao mesmo tempo sobre o aviso que ninguém recebeu: um imprime, o outro não.
+  // O aviso vencido fica fechado (`.expirado`): um vigia de uma partida seguinte não entrega parada velha.
+  afirmar(a && existsSync(join(mu.estadoDir(5), "avisos", `${a.id}.expirado`)), "o aviso vencido ganha <id>.expirado");
+  const velho = rodar("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(5)], { env: mu.env });
+  afirmar(velho.status === 0 && velho.stdout.trim() === "", `aviso vencido não volta como pendente (${JSON.stringify(velho.stdout)})`);
+  // Dois vigias ao mesmo tempo sobre um aviso novo, ainda não recebido: um imprime, o outro não.
+  const novo = { versao: 1, id: "5-qa-1", card: "x/y#5", unidade: 5, estacao: "qa", caso: "c", motivo: "m", saidas: "s", em: 1 };
+  writeFileSync(join(mu.estadoDir(5), "avisos", "5-qa-1.json"), JSON.stringify(novo), { mode: 0o600 });
   const dois = await Promise.all([0, 1].map(() => new Promise((res) => {
     const f = spawn("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(5)], { env: mu.env });
     let out = "";

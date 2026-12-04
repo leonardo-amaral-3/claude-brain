@@ -67,7 +67,7 @@ import { criarVagas, inicioDoProcesso, pastaDeVagas, processoVivo, TETO_PADRAO, 
 import {
   carregarEstado, devolverOrcamento, ORCAMENTO_PADRAO, reconciliar, registrarGasto, registrarIntencao, registrarPid, reservarOrcamentoGravando, salvarEstado, VERSAO,
 } from "./lib/frente-estado.mjs";
-import { entrega as entregaDoAviso, gravarAviso, marcarEntregue, notificar, pendentes, textoDoAviso } from "./lib/aviso.mjs";
+import { entrega as entregaDoAviso, gravarAviso, marcarEntregue, marcarExpirado, notificar, pendentes, textoDoAviso } from "./lib/aviso.mjs";
 import { proverDependencias } from "./lib/ambiente.mjs";
 import { lugarDasSpecs } from "./lib/lugar-specs.mjs";
 
@@ -869,6 +869,12 @@ class Condutor {
       const e = entregaDoAviso(this.dir, a.id);
       if (e) a.sessao = { entregue: e.em };
       else if (agoraMs - a.em >= AVISO_ESPERA_MS) {
+        // Fecha o arquivo também: um vigia de uma partida seguinte (`iniciar --reabrir`) não entrega parada vencida.
+        try {
+          marcarExpirado(this.dir, a.id, agoraMs);
+        } catch (err) {
+          log(`erro do condutor: aviso ${a.id} não marcado como expirado (${err.message})`);
+        }
         a.sessao = { erro: `nenhuma sessão recebeu o aviso em ${AVISO_ESPERA_MS / 1000} s` };
         log(`erro do condutor: aviso ${a.id} sem entrega na sessão`);
       }

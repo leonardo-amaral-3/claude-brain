@@ -17,7 +17,7 @@ try {
   console.error(`não carregou ${lib}: ${e.message}`);
   process.exit(2);
 }
-const { SAIDAS_POR_CASO, gravarAviso, notificar, pendentes, marcarEntregue, entrega, textoDoAviso } = m;
+const { SAIDAS_POR_CASO, gravarAviso, notificar, pendentes, marcarEntregue, marcarExpirado, entrega, textoDoAviso } = m;
 
 let falhas = 0;
 const afirmar = (ok, msg) => {
@@ -129,6 +129,9 @@ chmodSync(falso, 0o755);
   afirmar(pendentes(dir).map((x) => x.id).join(",") === [a1.id, a2.id, a3.id].join(","), "pendentes por em crescente");
   marcarEntregue(dir, a2.id);
   afirmar(pendentes(dir).map((x) => x.id).join(",") === [a1.id, a3.id].join(","), "entregue sai dos pendentes");
+  const x = marcarExpirado(dir, a1.id, 999);
+  afirmar(x.criado === true && x.em === 999 && marcarExpirado(dir, a1.id, 1).criado === false, "marcarExpirado cria com wx e não reescreve");
+  afirmar(pendentes(dir).map((y) => y.id).join(",") === a3.id && entrega(dir, a1.id) === null, "expirado sai dos pendentes sem virar entregue");
 }
 
 // 5. textoDoAviso: motivo entre aspas, card, estação, caso, saídas.
