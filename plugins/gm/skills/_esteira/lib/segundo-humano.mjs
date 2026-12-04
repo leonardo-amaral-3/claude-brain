@@ -11,9 +11,12 @@
 //  - `rodadaDaSpec`: a rodada do painel da spec do card nessa versão, e se o `seguranca` passou nela.
 import { createHash } from "node:crypto";
 
-export const LINHA = /^\s*-\s*\*\*Segundo humano\*\*:\s*(\S+)/m;
-// Toda linha `Segundo humano` de um diff, acrescentada ou tirada (o `+`/`-` do diff vem antes do `- **`).
-const LINHA_NO_DIFF = /^[+-](?![+-]{2} )\s*-\s*\*\*Segundo humano\*\*/m;
+// A linha inteira numa linha só: `[ \t]`, e não `\s`, para que `-\n**Segundo humano**: não` (ou o valor na linha
+// de baixo) nunca seja lido como a linha.
+export const LINHA = /^[ \t]*-[ \t]*\*\*Segundo humano\*\*:[ \t]*(\S+)/m;
+// Toda linha de diff, acrescentada ou tirada, que traga `**Segundo humano**` em qualquer posição. Mais larga que
+// `LINHA` de propósito: o valor lido só muda se alguma linha com `**Segundo humano**` entra ou sai.
+const LINHA_NO_DIFF = /^[+-](?![+-]{2} ).*\*\*Segundo humano\*\*/m;
 
 /** `"nao"` só com a linha dizendo não (caixa e pontuação final ignoradas); o resto, e qualquer erro, é `"sim"`. */
 export function segundoHumano({ base, git }) {
@@ -37,7 +40,7 @@ export function segundoHumano({ base, git }) {
 export function mexeNaLinha({ base, head, git }) {
   let r;
   try {
-    r = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-U0", `origin/${base}...${head}`, "--", "*CLAUDE.md"]);
+    r = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--text", "-U0", `origin/${base}...${head}`, "--", "*CLAUDE.md"]);
   } catch {
     return true;
   }

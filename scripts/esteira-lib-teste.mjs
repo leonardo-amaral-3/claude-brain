@@ -131,6 +131,17 @@ console.log("segundo-humano.mjs: a linha vem só do CLAUDE.md do repo em origin/
     g(repo, "commit", "-q", "-m", "attr");
     head = commitar(md("- **Segundo humano**: sim"));
     afirmar(mexeNaLinha({ base: "dev", head, git }) === true, "PR que marca CLAUDE.md como -diff/binary e muda a linha → true");
+    // A linha quebrada em duas (`-\n**Segundo humano**: não`, ou o valor na linha de baixo) nunca é lida como a
+    // linha, e o diff que a acrescenta conta como mexer nela.
+    for (const quebrada of ["-\n**Segundo humano**: não", "- **Segundo humano**:\nnão"]) {
+      g(repo, "checkout", "-q", "-B", "q", "dev");
+      commitar(md(`${quebrada}\n- **Segundo humano**: sim`));
+      g(repo, "push", "-q", "-f", "origin", "q");
+      afirmar(segundoHumano({ base: "q", git }).valor === "sim", `${JSON.stringify(quebrada)} antes da linha \`sim\` → sim`);
+      g(repo, "checkout", "-q", "-B", "feat/4-q", "dev");
+      head = commitar(md(`${quebrada}\n- **Segundo humano**: não (ver \`## Revisão\`).`));
+      afirmar(mexeNaLinha({ base: "dev", head, git }) === true, `PR que acrescenta ${JSON.stringify(quebrada)} → true`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
