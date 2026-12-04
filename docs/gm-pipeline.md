@@ -33,6 +33,33 @@ looks at, what counts as a blocking finding and the question it always asks. Tod
 QA) and on demand. Each run is an immutable **round** with an id, stored as JSON with the executor,
 model, the reviewed head and the findings.
 
+## The Relator and the ata
+
+**The Relator closes every round a step runs.** After each panel run, the step calls
+`plugins/gm/skills/_esteira/relator.mjs` on the round. The Relator is an independent `claude -p`
+session (read only, fresh context, no brain), never the session that wrote the artifact; its mandate is
+`plugins/gm/skills/_esteira/relator.md`, outside `_papeis/` because it is not a reviewer. It groups the
+findings into decisions: what nobody contests closes by **consensus**; a divergence becomes a **point**,
+and only the roles of that point vote again, `aplicar` or `nao-aplicar`, with an argument. There is no
+third round: a unanimous second round closes the point, a split one is decided by the Relator with the
+overruled vote recorded. Votes per role and the verdict on the round's artifact (spec, plan, amendment,
+G4 handling) are computed by the script, never written by the model. The result is an immutable
+**relato** in `<git-common-dir>/esteira/relatos/<round>.json`.
+
+**The ata.** Each card has **one** `<!-- gm:ata -->` comment, from an allowed author, created once,
+pinned (best effort) and edited in place by `plugins/gm/skills/_esteira/lib/ata.mjs`. Each item carries
+the decision, the votes per role, why, what was discarded, how it closed and its references. Whoever
+reviews the card reads there what the team decided and why, without opening the rounds. The decisions
+a session takes by itself under a skill rule (route, depth, slicing) go there too.
+
+**Amendments by the team.** When `planejar`, `implementar` or `entregar` finds that a spec decision is
+wrong, it does not stop: it writes the amendment proposal into the spec, runs the spec panel on it and
+closes the round with the Relator. Approved, it enters the published spec with a dated note, goes to
+the ata and the front carries on. In task mode the session only writes the proposal; after the wave the
+conductor opens one sequential `implementar --emenda` session that amends for all of them. A product
+choice nothing recorded answers is decided the same way: the session proposes, the panel and the
+Relator decide.
+
 ## The findings gate
 
 No PR opens or merges with an untreated finding. Each finding ends in one of four ways: fixed, refuted
@@ -86,7 +113,7 @@ and the list does not grow for convenience:
 | Case | When |
 |---|---|
 | **a** | a release or hotfix: production is yours |
-| **b** | a product choice that the card, spec, request and recorded decisions do not answer, or a deviation from the spec |
+| **b** | a team decision that contradicts what you asked (the Relator quotes your request, or an amendment changes the acceptance criteria), an amendment the team refuses twice, or a target the request does not name |
 | **c** | a test or QA that cannot run or is red, a broken environment, a `CLAUDE.md` that does not declare what the step needs, a merge waiting for you |
 | **d** | the budget of a front (sessions, and USD when a paid API is used) ran out |
 | **e** | an irreversible action: deleting, credentials, cloud cost, private data leaving the machine, a permission change |
