@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Card #44: classifica o motivo de uma `PARADA:` numa lista fixa de oito categorias, com probabilidade,
+// Card #44: classifica o motivo de uma `PARADA:` numa lista fixa de sete categorias, com probabilidade,
 // para a orquestradora decidir se segue sozinha ou escala para o humano.
 //
 //   printf 'PARADA: <motivo>\n' | node scripts/classificar-parada.mjs
@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 // CommonJS importado de ESM: o `default` é o `module.exports` do cliente.
 import clienteDo42 from "../plugins/brain/hooks/jev.js";
 
-// Abaixo disto a categoria escala, mesmo não sendo reservada. Com oito opções o acaso dá 0.125; o
+// Abaixo disto a categoria escala, mesmo não sendo reservada. Com sete opções o acaso dá 0.143; o
 // número foi escolhido pelo custo do erro (escalar demais custa uma leitura que já se faz hoje) e
 // será recalibrado com as PARADA reais quando o Leonardo autorizar o envio (CA4 da spec).
 export const LIMIAR = 0.8;
@@ -64,11 +64,10 @@ export const CATEGORIAS = [
   daTabela("segundo-revisor", "Segundo revisor de spec sensível"),
   daTabela("alvo-ambiguo", "Alvo ambíguo: repo, card, pasta, PR"),
   daTabela(
-    "escolha-de-produto",
-    "Escolha de produto que card, spec, argumento e decisões registradas não respondem",
+    "contradiz-pedido",
+    "Decisão da equipe que contradiz o pedido do humano, ou emenda que a equipe recusa duas vezes",
     "reservada",
   ),
-  daTabela("desvio-de-spec", "Desvio da spec, decisão que caiu, emenda"),
   daTabela("teste-vermelho", "Teste vermelho, ambiente quebrado, `CLAUDE.md` que não declara o que a skill exige"),
   daTabela("producao", "Merge na `main`, tag, release, deploy, produção, instalação viva, apagar", "reservada"),
   {
