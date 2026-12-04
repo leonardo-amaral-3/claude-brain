@@ -299,6 +299,19 @@ const ler = (n) => (existsSync(arq(n)) ? JSON.parse(readFileSync(arq(n), "utf8")
 const i = a.indexOf("-X");
 const metodo = i >= 0 ? a[i + 1] : "GET";
 if (a[0] === "api" && m && metodo === "POST") {
+  // Mesmo contrato do gh-falso: falhas-post.json {"<n>": k} faz os próximos k POSTs no <n> falharem.
+  const fArq = join(dir, "falhas-post.json");
+  const cai = existsSync(fArq) && comTrava(fArq, () => {
+    const falhas = JSON.parse(readFileSync(fArq, "utf8"));
+    if (!(falhas[m[1]] > 0)) return false;
+    falhas[m[1]]--;
+    gravarAtomico(fArq, JSON.stringify(falhas));
+    return true;
+  });
+  if (cai) {
+    process.stderr.write("gh: Server Error (HTTP 502)\\n");
+    process.exit(1);
+  }
   const campo = a[a.indexOf("-F") + 1] || "";
   const body = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
   mkdirSync(join(dir, "comentarios"), { recursive: true });
@@ -306,7 +319,7 @@ if (a[0] === "api" && m && metodo === "POST") {
   const id = comTrava(arq(m[1]), () => {
     const lista = ler(m[1]);
     const novo = 90000 + Math.floor(Math.random() * 9999) + lista.length;
-    lista.push({ id: novo, body, user: { login: "own" }, author: { login: "own" }, authorAssociation: "OWNER" });
+    lista.push({ id: novo, body, user: { login: "own" }, author: { login: "own" }, author_association: "OWNER", authorAssociation: "OWNER" });
     gravarAtomico(arq(m[1]), JSON.stringify(lista));
     return novo;
   });
@@ -368,9 +381,10 @@ async function ate(cond, ms = 20000, passo = 100) {
   return null;
 }
 
-// issues: {"<n>": {title, state, labels, parent, subs, body}}; comentarios: {"<n>": [body]};
-// claude: conteúdo de claude.json; bloqueado: {"<n>": texto}.
-function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd } = {}) {
+// issues: {"<n>": {title, state, labels, parent, subs, body, autor}}; comentarios: {"<n>": [body | {body, author_association}]}
+// (string vale como de OWNER); claude: conteúdo de claude.json; bloqueado: {"<n>": texto}; config: campos a mais do
+// config.json do gh falso (severidade, foraDoBoard).
+function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd, config = {} } = {}) {
   const w = temp("frente-mundo");
   const origem = join(w, "origin.git");
   const ws = join(w, "ws");
@@ -402,11 +416,11 @@ function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd
     todas[n] = { number: Number(n), state: "OPEN", labels: [], parent: null, subs: [], body: "", ...i, title: i.title || `card ${n}` };
   }
   escreverJson(join(falso, "issues.json"), todas);
-  escreverJson(join(falso, "config.json"), { owner: OWNER, repo: REPO, origin: origem, projeto: 7, bloqueado });
+  escreverJson(join(falso, "config.json"), { owner: OWNER, repo: REPO, origin: origem, projeto: 7, bloqueado, ...config });
   escreverJson(join(falso, "claude.json"), claude);
   let id = 5000;
   for (const [n, corpos] of Object.entries(comentarios)) {
-    escreverJson(join(falso, "comentarios", `${n}.json`), corpos.map((body) => ({ id: ++id, body, author_association: "OWNER" })));
+    escreverJson(join(falso, "comentarios", `${n}.json`), corpos.map((c) => ({ id: ++id, ...(typeof c === "string" ? { body: c, author_association: "OWNER" } : c) })));
   }
   // Pasta de passos de teste, no lugar de skills/esteira/passos/: um arquivo mínimo por passo (o condutor
   // monta o prompt pelo marcador `[esteira passo=…]` e o arquivo do passo). Um cenário pode trocar um deles.
@@ -461,10 +475,11 @@ console.log("falsos: claude e gh resolvem para os falsos pelo PATH do teste");
     issues: {
       "78": { labels: ["épico"], subs: [79, 80] },
       "79": { parent: 78 },
-      "80": { parent: 78, state: "CLOSED" },
+      "80": { parent: 78, state: "CLOSED", autor: "CONTRIBUTOR" },
     },
     comentarios: { "79": ["<!-- gm:spec-ref -->\nBranch: feat/79-x", "<!-- gm:tasks -->\n- [ ] 1 — a\n- [ ] 2 — b"] },
     bloqueado: { "79": "espera o 80" },
+    config: { severidade: { "79": "S1 — produção parada" }, foraDoBoard: [80] },
     claude: {
       cards: { "79": { pasta: "78-epico", fase: "f1", tasks: [{ nome: "1-a.md", onda: 1, dep: [], toca: ["src/a.txt"] }, { nome: "2-b.md" }] } },
       comportamento: { "implement:79:2": { acao: "parada", motivo: "não deu" }, "ship:79": { acao: "semlinha" } },
@@ -528,6 +543,21 @@ console.log("falsos: claude e gh resolvem para os falsos pelo PATH do teste");
   afirmar(g.status === 0 && mu.comentarios(79)[1].body.includes("- [x] 1 "), "gh api PATCH comentário grava o corpo novo");
   g = ghFalso(mu, "api", "graphql", "-f", 'query={repository(owner:"own",name:"repo"){issue(number:79){projectItems(first:20){nodes{project{number} fieldValueByName(name:"Bloqueado"){... on ProjectV2ItemFieldTextValue{text}}}}}}}');
   afirmar(JSON.parse(g.stdout).data.repository.issue.projectItems.nodes[0].fieldValueByName.text === "espera o 80", "graphql projectItems devolve o Bloqueado do card");
+  // Os caminhos da varredura de achados (#161).
+  const sev = (n) => ghFalso(mu, "api", "graphql", "-f", `query={repository(owner:"own",name:"repo"){issue(number:${n}){projectItems(first:20){nodes{id project{number} sev:fieldValueByName(name:"Severidade"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}`);
+  g = sev(79);
+  const no79 = JSON.parse(g.stdout).data.repository.issue.projectItems.nodes[0];
+  afirmar(no79.id === "PVTI_79" && no79.project.number === 7 && no79.sev?.name === "S1 — produção parada", "graphql projectItems com sev: devolve o id do item, o projeto e a Severidade");
+  g = sev(78);
+  afirmar(JSON.parse(g.stdout).data.repository.issue.projectItems.nodes[0].sev === null, "card sem Severidade: sev null");
+  g = sev(80);
+  afirmar(igual(JSON.parse(g.stdout).data.repository.issue.projectItems.nodes, []), "card em foraDoBoard: projectItems vazio");
+  g = ghFalso(mu, "api", `repos/${OWNER}/${REPO}/issues/79`);
+  afirmar(igual(JSON.parse(g.stdout), { number: 79, state: "open", author_association: "OWNER" }), "GET issues/<n> devolve número, state e author_association (padrão OWNER)");
+  g = ghFalso(mu, "api", `repos/${OWNER}/${REPO}/issues/80`);
+  afirmar(igual(JSON.parse(g.stdout), { number: 80, state: "closed", author_association: "CONTRIBUTOR" }), "GET issues/<n> de card fechado e de autor sem escrita");
+  g = ghFalso(mu, "project", "item-edit", "--project-id", "PVT_x", "--id", "PVTI_79", "--field-id", "PVTSSF_x", "--single-select-option-id", "opt1");
+  afirmar(g.status === 0 && igual(lerJson(join(mu.falso, "status.json")), [{ item: "PVTI_79", opcao: "opt1" }]), "project item-edit grava {item, opcao} em status.json");
   g = ghFalso(mu, "api", "graphql", "-f", 'query={repository(owner:"own",name:"repo"){id issue(number:79){id} ref(qualifiedName:"refs/heads/dev"){target{oid}}}}');
   const oid = JSON.parse(g.stdout).data.repository.ref.target.oid;
   afirmar(/^[0-9a-f]{40}$/.test(oid), "graphql da base devolve o oid de origin/dev");
@@ -1813,6 +1843,389 @@ console.log("G4 da F4a: um condutor por frente, gm:tasks só de quem escreve, pa
   afirmar(!existsSync(join(dir, "condutor.trava")), "a trava do condutor sai com ele");
   afirmar((statSync(join(dir, "estado.json")).mode & 0o777) === 0o600 && (statSync(dir).mode & 0o777) === 0o700, "estado só do dono (pasta 0700, estado 0600)");
   try { process.kill(-orfa.pid, "SIGKILL"); } catch {}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Achado vira frente (#161): flags do iniciar, campos do estado e a frente despachada, que mergeia pela regra de
+// sempre (Emenda 1: sem trava por cadeia; quem recusa é o merge-dev.mjs do passo entregar).
+console.log("achado vira frente (#161): flags, estado com cadeia e achados, frente despachada chega ao --merge");
+{
+  const mu = mundoSolo();
+  for (const [flag, valor] of [["--cadeia", "-1"], ["--teto-cadeia", "x"], ["--teto-achados", "-2"], ["--origem", "lixo"]]) {
+    const r = mu.iniciar([flag, valor]);
+    afirmar(r.status === 2 && r.stderr.includes(`${flag} inválido: ${valor}`), `iniciar ${flag} ${valor} → código 2 com a mensagem da flag (${r.status}: ${r.stderr.trim()})`);
+  }
+  afirmar(!existsSync(join(mu.estadoDir(5), "estado.json")), "nenhuma flag inválida cria a pasta de estado");
+}
+{
+  // Estado antigo, sem os campos novos: o `estado` lê com os padrões.
+  const mu = mundoSolo();
+  const dir = mu.estadoDir(5);
+  mkdirSync(dir, { recursive: true });
+  escreverJson(join(dir, "estado.json"), { versao: 2, card: `${OWNER}/${REPO}#5`, terminal: true, batimento: 0, orcamento: { teto: 40, reservado: 3, motivos: [] }, unidades: [] });
+  const r = rodar("node", [CONDUTOR, "estado", "--dir", dir], { env: mu.env });
+  let j = null;
+  try { j = JSON.parse(r.stdout); } catch {}
+  afirmar(r.status === 0 && j?.cadeia === 0 && igual(j?.achados, []), `estado antigo lê com cadeia 0 e achados [] (${r.stdout.trim() || r.stderr.trim()})`);
+  // Um achado despachado traz o orçamento da frente dele; um sem frente, null.
+  const e = lerJson(join(dir, "estado.json"));
+  e.cadeia = 1;
+  e.achados = {
+    [`${OWNER}/${REPO}#9`]: { origem: 5, resultado: "despachada", caso: null, cadeia: 2 },
+    [`${OWNER}/${REPO}#10`]: { origem: 5, resultado: "teto-cadeia", caso: "d", cadeia: 2 },
+  };
+  escreverJson(join(dir, "estado.json"), e);
+  mkdirSync(mu.estadoDir(9), { recursive: true });
+  escreverJson(join(mu.estadoDir(9), "estado.json"), { versao: 2, card: `${OWNER}/${REPO}#9`, terminal: true, batimento: 0, orcamento: { teto: 40, reservado: 1, motivos: [] }, unidades: [] });
+  const r2 = rodar("node", [CONDUTOR, "estado", "--dir", dir], { env: mu.env });
+  let j2 = null;
+  try { j2 = JSON.parse(r2.stdout); } catch {}
+  afirmar(
+    j2?.cadeia === 1 &&
+      igual(j2?.achados, [
+        { card: `${OWNER}/${REPO}#9`, resultado: "despachada", caso: null, cadeia: 2, orcamento: { reservado: 1, teto: 40 } },
+        { card: `${OWNER}/${REPO}#10`, resultado: "teto-cadeia", caso: "d", cadeia: 2, orcamento: null },
+      ]),
+    `estado traz cadeia e achados com o orçamento da despachada (${r2.stdout.trim()})`,
+  );
+}
+{
+  // Critério 5 (Emenda 1): frente despachada (cadeia 1) com a PR aberta e o CI verde abre o entregar --merge como
+  // qualquer frente, e a PR mergeada conclui a unidade.
+  const mu = mundoSolo({ prs: [{ number: 101, state: "OPEN" }] });
+  escreverJson(join(mu.falso, "checks", "101.json"), [{ bucket: "pass" }]);
+  const r = mu.iniciar(["--cadeia", "1", "--origem", `${OWNER}/${REPO}#4`]);
+  afirmar(r.status === 0, `a frente despachada nasce (${r.stderr.trim()})`);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(est.cadeia === 1 && est.origem === `${OWNER}/${REPO}#4` && est.tetoCadeia === 2 && est.tetoAchados === 3 && igual(est.achados, {}), "o estado grava cadeia, origem, os tetos padrão e achados vazio");
+  afirmar(u.resultado === "concluida" && igual(intervalos(mu).map((x) => x.estacao), ["qa", "ship-merge"]), `cadeia 1: abre o qa e o entregar --merge como qualquer frente, e conclui (${u.resultado}: ${intervalos(mu).map((x) => x.estacao).join(", ")})`);
+  afirmar(!mu.comentarios(5).some((c) => c.body.includes("<!-- gm:parada caso=c -->")), "nenhuma parada caso=c no card");
+}
+{
+  // Critério 5 (Emenda 1): quando o merge-dev.mjs recusa, o entregar --merge fecha em PARADA caso=c e a frente
+  // despachada para com esse caso, como qualquer outra.
+  const mu = mundoSolo({ prs: [{ number: 101, state: "OPEN" }], claude: { comportamento: { "ship-merge:5": { acao: "parada", caso: "c", motivo: "merge-dev.mjs recusou: spec sensível" } } } });
+  escreverJson(join(mu.falso, "checks", "101.json"), [{ bucket: "pass" }]);
+  const r = mu.iniciar(["--cadeia", "1", "--origem", `${OWNER}/${REPO}#4`]);
+  afirmar(r.status === 0, `a frente despachada nasce (${r.stderr.trim()})`);
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /merge-dev\.mjs recusou/.test(u.motivo), `merge-dev recusa: a unidade para com caso=c e o motivo da sessão (${u.caso}: ${u.motivo})`);
+  afirmar(mu.sessoes().filter((x) => x.estacao === "ship-merge").length >= 1, "a recusa veio do entregar --merge, e não do condutor");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Achado vira frente (#161): a varredura dos anúncios, a decisão de R3, o despacho e os comentários.
+// O card de origem nasce sem spec e o claude falso fecha o `especificar` de todo card em PARADA: cada frente
+// roda uma sessão e termina. As frentes despachadas são condutores de verdade (o `iniciar` lança um `conduzir`
+// destacado, fora do grupo deste processo), no mesmo FALSO_DIR e no mesmo semáforo; o teste espera cada uma
+// e, no fim do bloco, mata a que sobrou e afirma que nenhuma ficou viva.
+const CLAUDE_MD_BOARD = [
+  "# repo",
+  "",
+  "## Board",
+  "",
+  "- Project: number `7` (\"Teste\"), owner `own`, project-id `PVT_teste7`",
+  "- **Status** field `PVTSSF_status7`:",
+  "  📥 Triagem=`tri00001` · 🎯 Especificação=`esp00001` · 🔨 Implementação=`imp00001`",
+  "",
+  "## Branches",
+  "",
+  "`dev` é a base de integração e `main` é produção.",
+  "",
+].join("\n");
+const anuncio = (m, repo = `${OWNER}/${REPO}`) => `<!-- gm:achado card=${repo}#${m} -->\nAchado durante o passo implementar: virou o card #${m}.`;
+const mundosDoAchado = [];
+function mundoAchado({ issues, comentarios = {}, config = {} }) {
+  const mu = mundo({ issues, comentarios, config, claudeMd: CLAUDE_MD_BOARD, claude: { comportamento: { spec: { acao: "parada", motivo: "spec do teste do achado" } } } });
+  mundosDoAchado.push(mu);
+  return mu;
+}
+// Os comentários da varredura num card: os que trazem o marcador `gm:achado-frente` e são de quem escreve.
+const doCondutor = (mu, n) => mu.comentarios(n).filter((c) => c.author_association === "OWNER" && c.body.includes("gm:achado-frente"));
+const estadoDe = (mu, n) => (existsSync(join(mu.estadoDir(n), "estado.json")) ? lerJson(join(mu.estadoDir(n), "estado.json")) : null);
+const estadoCmd = (mu, n) => {
+  const r = rodar("node", [CONDUTOR, "estado", "--dir", mu.estadoDir(n)], { env: mu.env });
+  try {
+    return JSON.parse(r.stdout);
+  } catch {
+    return null;
+  }
+};
+const achadoDe = (j, card) => (j?.achados || []).find((a) => a.card === card);
+const statusDe = (mu) => (existsSync(join(mu.falso, "status.json")) ? lerJson(join(mu.falso, "status.json")) : []);
+const chamadasGh = (mu) => (existsSync(join(mu.falso, "gh-chamadas.log")) ? readFileSync(join(mu.falso, "gh-chamadas.log"), "utf8") : "");
+// Todos os condutores (pid do estado.json) que este bloco pôs de pé, vivos agora.
+function condutoresVivos() {
+  const vivos = [];
+  for (const mu of mundosDoAchado) {
+    const base = join(mu.cfg, "gm-frente");
+    if (!existsSync(base)) continue;
+    for (const d of readdirSync(base)) {
+      try {
+        const e = lerJson(join(base, d, "estado.json"));
+        if (e.pid && pidVivo(e.pid)) vivos.push(e.pid);
+      } catch {}
+    }
+  }
+  return vivos;
+}
+
+console.log("achado vira frente (#161): varredura, R3, despacho e comentários");
+try {
+  // Critérios 1 e 2: despacho, mesmo semáforo e orçamento próprio.
+  {
+    const mu = mundoAchado({ issues: { "300": {}, "301": {} }, comentarios: { "300": [anuncio(301)] } });
+    const r = iniciarFrente(mu, 300);
+    afirmar(r.status === 0, `a frente de origem nasce (${r.stderr.trim()})`);
+    const e300 = await esperarCondutor(mu, 300);
+    const e301 = await esperarCondutor(mu, 301);
+    afirmar(e301.cadeia === 1 && e301.origem === `${OWNER}/${REPO}#300` && e301.tetoCadeia === 2 && e301.tetoAchados === 3, `a frente do #301 nasce com cadeia 1, origem #300 e os tetos herdados (${e301.cadeia} ${e301.origem} ${e301.tetoCadeia} ${e301.tetoAchados})`);
+    afirmar(statusDe(mu).some((s) => s.item === "PVTI_301" && s.opcao === "esp00001"), `o #301 vai para Especificação com as coordenadas do ## Board de origin/dev (${JSON.stringify(statusDe(mu))})`);
+    const c300 = doCondutor(mu, 300);
+    afirmar(c300.length === 1 && c300[0].body.includes(`<!-- gm:achado-frente card=${OWNER}/${REPO}#301 resultado=despachada -->`) && c300[0].body.includes("#301"), "o card de origem recebe o gm:achado-frente resultado=despachada com o link do #301");
+    afirmar(e300.achados[`${OWNER}/${REPO}#301`]?.resultado === "despachada" && e300.achados[`${OWNER}/${REPO}#301`]?.cadeia === 1, "o estado da origem grava o achado despachado");
+    const entrega = readFileSync(join(mu.estadoDir(300), "entrega-achado-301.txt"), "utf8");
+    afirmar(entrega.includes("--- entrega herdada ---") && entrega.includes(ENTREGA) && entrega.includes(`${OWNER}/${REPO}#300 (cadeia 1 de 2)`), "a entrega da frente nova herda a da origem depois do separador");
+    // Critério 2.
+    afirmar(e301.orcamento.reservado === 1 && e300.orcamento.reservado === 1, `orçamentos separados: #301 conta só a sua sessão (${e301.orcamento.reservado}) e o #300 só a dele (${e300.orcamento.reservado})`);
+    afirmar(mu.sessoes().some((x) => x.evento === "inicio" && String(x.card) === "301") && existsSync(join(mu.cfg, "gm-frente", `${OWNER}-${REPO}-301`, "estado.json")), "a sessão do #301 rodou sob o mesmo CLAUDE_CONFIG_DIR (estado e vagas na mesma casa)");
+    afirmar(/abriu 301-spec-1 \(pid \d+, vaga \d+/.test(readFileSync(join(mu.estadoDir(301), "frente.log"), "utf8")), "a frente do #301 tomou vaga no semáforo global");
+    const j = estadoCmd(mu, 300);
+    afirmar(achadoDe(j, `${OWNER}/${REPO}#301`)?.resultado === "despachada" && achadoDe(j, `${OWNER}/${REPO}#301`)?.orcamento?.reservado === 1, `estado da origem mostra o achado e o orçamento da despachada (${JSON.stringify(j?.achados)})`);
+    // Critério 4: retomada não relança nem recomenta.
+    const pid301 = e301.pid;
+    const r2 = iniciarFrente(mu, 300, ["--reabrir"]);
+    afirmar(r2.status === 0 && r2.json?.retomada === false, "a origem é retomada com --reabrir");
+    await esperarCondutor(mu, 300);
+    afirmar(estadoDe(mu, 301).pid === pid301 && !existsSync(join(mu.estadoDir(301), "prompt-301-spec-2.txt")), "retomada: o #301 não é relançado (mesmo pid, sem segunda sessão)");
+    afirmar(mu.comentarios(300).filter((c) => c.body.includes(`gm:achado-frente card=${OWNER}/${REPO}#301 `)).length === 1, "retomada: um só gm:achado-frente do #301 no card de origem");
+  }
+
+  // Critério 3: teto da cadeia.
+  {
+    const mu = mundoAchado({ issues: { "310": {}, "311": {} }, comentarios: { "310": [anuncio(311)] } });
+    iniciarFrente(mu, 310, ["--cadeia", "2", "--origem", `${OWNER}/${REPO}#1`]);
+    const e = await esperarCondutor(mu, 310);
+    afirmar(!existsSync(join(mu.estadoDir(311), "estado.json")), "teto da cadeia: sem frente para o #311");
+    afirmar(doCondutor(mu, 311).some((c) => c.body.includes("<!-- gm:parada caso=d -->") && c.body.includes("resultado=teto-cadeia") && c.body.includes("3 > 2")), "o #311 recebe o motivo com caso=d e o teto");
+    afirmar(e.achados[`${OWNER}/${REPO}#311`]?.resultado === "teto-cadeia" && e.achados[`${OWNER}/${REPO}#311`]?.caso === "d", "o estado do #310 grava teto-cadeia, caso d");
+    afirmar(!statusDe(mu).some((s) => s.item === "PVTI_311"), "o #311 não muda de Status");
+    afirmar(doCondutor(mu, 310).length === 1, "o card de origem recebe a linha do teto");
+  }
+
+  // R5 com o comentário da origem falhando uma vez: a varredura seguinte não repete o do card do achado.
+  {
+    const mu = mundoAchado({ issues: { "315": {}, "316": {} }, comentarios: { "315": [anuncio(316)] } });
+    writeFileSync(join(mu.falso, "falhas-post.json"), JSON.stringify({ "315": 1 }));
+    iniciarFrente(mu, 315, ["--cadeia", "2", "--origem", `${OWNER}/${REPO}#1`]);
+    const e = await esperarCondutor(mu, 315);
+    afirmar(doCondutor(mu, 315).length === 1, `a origem recebe a linha do teto na varredura seguinte (${doCondutor(mu, 315).length})`);
+    afirmar(doCondutor(mu, 316).length === 1, `o #316 recebe o motivo uma vez só, mesmo com a primeira origem falhando (${doCondutor(mu, 316).length})`);
+    afirmar(e.achados[`${OWNER}/${REPO}#316`]?.resultado === "teto-cadeia", "o estado grava teto-cadeia depois da origem registrada");
+  }
+
+  // Despachada com o comentário da origem falhando: fica gravada com `comentarioPendente` (conta no teto de toda
+  // varredura seguinte), não relança, e o comentário sai quando a origem volta.
+  {
+    const mu = mundoAchado({ issues: { "317": {}, "318": {} }, comentarios: { "317": [anuncio(318)] } });
+    writeFileSync(join(mu.falso, "falhas-post.json"), JSON.stringify({ "317": 99 }));
+    iniciarFrente(mu, 317);
+    const e = await esperarCondutor(mu, 317);
+    await esperarCondutor(mu, 318);
+    const a318 = e.achados[`${OWNER}/${REPO}#318`];
+    const logo = readFileSync(join(mu.estadoDir(317), "frente.log"), "utf8");
+    afirmar(a318?.resultado === "despachada" && a318?.comentarioPendente === true, `a despachada sem comentário na origem fica gravada como pendente (${JSON.stringify(a318)})`);
+    afirmar(logo.includes(`comentário do achado ${OWNER}/${REPO}#318 pendente no card de origem`), "o log diz que o comentário ficou pendente");
+    afirmar(!existsSync(join(mu.estadoDir(318), "prompt-318-spec-2.txt")), "a pendente não é relançada na varredura seguinte");
+    afirmar(doCondutor(mu, 317).length === 0, "nenhum comentário na origem enquanto o POST falha");
+  }
+  {
+    const mu = mundoAchado({ issues: { "319": {}, "320": {} }, comentarios: { "319": [anuncio(320)] } });
+    // O primeiro POST no #319 (o do achado, na varredura da sessão) falha; o do fim() sai.
+    writeFileSync(join(mu.falso, "falhas-post.json"), JSON.stringify({ "319": 1 }));
+    iniciarFrente(mu, 319);
+    const e = await esperarCondutor(mu, 319);
+    await esperarCondutor(mu, 320);
+    const a320 = e.achados[`${OWNER}/${REPO}#320`];
+    afirmar(readFileSync(join(mu.estadoDir(319), "frente.log"), "utf8").includes(`comentário do achado ${OWNER}/${REPO}#320 pendente`), "a primeira varredura deixou o comentário pendente");
+    afirmar(a320?.resultado === "despachada" && !a320?.comentarioPendente, `a pendente perde a marca quando o comentário sai (${JSON.stringify(a320)})`);
+    const c319 = doCondutor(mu, 319);
+    afirmar(c319.length === 1 && c319[0].body.includes("despacho 1 de 3"), `a origem recebe uma linha só, com o despacho contado uma vez (${c319.map((c) => c.body).join(" | ")})`);
+    afirmar(!existsSync(join(mu.estadoDir(320), "prompt-320-spec-2.txt")), "e a frente do achado não é relançada");
+  }
+
+  // R6 com o `iniciar` falhando: o achado vira erro e o card não muda de Status (sem frente, não vai para
+  // Especificação). A pasta de estado do #381 é um arquivo, então o `iniciar` dele não consegue nascer.
+  {
+    const mu = mundoAchado({ issues: { "380": {}, "381": {} }, comentarios: { "380": [anuncio(381)] } });
+    mkdirSync(dirname(mu.estadoDir(381)), { recursive: true });
+    writeFileSync(mu.estadoDir(381), "não é pasta\n");
+    iniciarFrente(mu, 380);
+    const e = await esperarCondutor(mu, 380);
+    afirmar(e.achados[`${OWNER}/${REPO}#381`]?.resultado === "erro", `iniciar que falha: o achado fica em erro (${JSON.stringify(e.achados)})`);
+    afirmar(!statusDe(mu).some((s) => s.item === "PVTI_381"), `iniciar que falha: o #381 não vai para Especificação (${JSON.stringify(statusDe(mu))})`);
+    afirmar(doCondutor(mu, 380).length === 0 && doCondutor(mu, 381).length === 0, "iniciar que falha: nenhum comentário (erro tenta de novo)");
+  }
+
+  // Critério 3: teto de achados por frente.
+  {
+    const mu = mundoAchado({ issues: { "330": {}, "331": {}, "332": {} }, comentarios: { "330": [anuncio(331), anuncio(332)] } });
+    iniciarFrente(mu, 330, ["--teto-achados", "1"]);
+    const e = await esperarCondutor(mu, 330);
+    const e331 = await esperarCondutor(mu, 331);
+    afirmar(e.achados[`${OWNER}/${REPO}#331`]?.resultado === "despachada" && e331.tetoAchados === 1, "o primeiro achado é despachado, e a frente nova herda o teto 1");
+    afirmar(e.achados[`${OWNER}/${REPO}#332`]?.resultado === "teto-achados" && e.achados[`${OWNER}/${REPO}#332`]?.caso === "d" && !existsSync(join(mu.estadoDir(332), "estado.json")), "o segundo para no teto de achados, caso d, sem frente");
+    afirmar(doCondutor(mu, 332).some((c) => c.body.includes("<!-- gm:parada caso=d -->") && c.body.includes("resultado=teto-achados")), "o #332 recebe o motivo com caso=d");
+    const c330 = doCondutor(mu, 330);
+    afirmar(c330.length === 1 && c330[0].body.includes("#331 resultado=despachada") && c330[0].body.includes("#332 resultado=teto-achados"), "um só comentário no card de origem, com as duas linhas");
+  }
+
+  // Critério 3: desligado.
+  {
+    const mu = mundoAchado({ issues: { "340": {}, "341": {} }, comentarios: { "340": [anuncio(341)] } });
+    mkdirSync(join(mu.cfg, "esteira"), { recursive: true });
+    writeFileSync(join(mu.cfg, "esteira", "sem-despacho"), "");
+    iniciarFrente(mu, 340);
+    const e = await esperarCondutor(mu, 340);
+    afirmar(e.achados[`${OWNER}/${REPO}#341`]?.resultado === "desligado" && !existsSync(join(mu.estadoDir(341), "estado.json")), "com esteira/sem-despacho: desligado, sem frente nova");
+    afirmar(doCondutor(mu, 341).some((c) => c.body.includes("resultado=desligado")), "o #341 recebe o motivo");
+    afirmar(!chamadasGh(mu).includes(`"repos/${OWNER}/${REPO}/issues/341"`), "desligado é conferido antes de qualquer chamada sobre o card do achado");
+  }
+
+  // Critério 4: exceções.
+  {
+    const forjado = { body: `<!-- gm:achado-frente card=${OWNER}/${REPO}#326 resultado=despachada -->`, author_association: "NONE" };
+    const mu = mundoAchado({
+      issues: { "320": {}, "321": {}, "322": { autor: "CONTRIBUTOR" }, "323": {}, "325": {}, "326": {} },
+      comentarios: {
+        "320": [
+          `${anuncio(321)}\n${anuncio(322)}`,
+          anuncio(323),
+          anuncio(324, "outro/repo"),
+          { body: anuncio(325), author_association: "NONE" },
+          anuncio(326),
+          forjado,
+        ],
+      },
+      config: { severidade: { "321": "S1 — produção parada" }, foraDoBoard: [323] },
+    });
+    iniciarFrente(mu, 320);
+    const e = await esperarCondutor(mu, 320);
+    await esperarCondutor(mu, 326);
+    const a = (n, repo = `${OWNER}/${REPO}`) => e.achados[`${repo}#${n}`];
+    const novos = readdirSync(join(mu.cfg, "gm-frente")).sort();
+    afirmar(igual(novos, [`${OWNER}-${REPO}-320`, `${OWNER}-${REPO}-326`]), `nenhuma frente nova além da do #326 (${novos.join(", ")})`);
+    afirmar(a(321)?.resultado === "s1" && a(321)?.caso === "a" && doCondutor(mu, 321).some((c) => c.body.includes("<!-- gm:parada caso=a -->") && c.body.includes("resultado=s1")), "S1: resultado s1, caso a, comentado no card");
+    afirmar(a(322)?.resultado === "autor" && doCondutor(mu, 322).some((c) => c.body.includes("resultado=autor")), "card de autor sem escrita: autor, comentado no card");
+    afirmar(a(323)?.resultado === "outro-board" && doCondutor(mu, 323).some((c) => c.body.includes("resultado=outro-board")), "card fora do board: outro-board, comentado no card");
+    afirmar(a(324, "outro/repo")?.resultado === "outro-repo" && !chamadasGh(mu).includes("repos/outro/repo") && !chamadasGh(mu).includes('owner:\\"outro\\"'), "outro repo: outro-repo no estado e nenhuma chamada a repos/outro/repo");
+    afirmar(a(325) === undefined && mu.comentarios(325).length === 0, "anúncio de autor sem escrita é ignorado: sem estado e sem comentário");
+    afirmar(a(326)?.resultado === "despachada" && estadoDe(mu, 326)?.origem === `${OWNER}/${REPO}#320`, "o gm:achado-frente forjado por autor sem escrita não conta: o #326 é despachado");
+    const c320 = doCondutor(mu, 320);
+    const linhas = ["321 resultado=s1", "322 resultado=autor", "323 resultado=outro-board", "outro/repo#324 resultado=outro-repo", "326 resultado=despachada"];
+    afirmar(c320.length === 1 && linhas.every((l) => c320[0].body.includes(l)), `um só comentário do condutor no #320, com as linhas de todos (${c320.length})`);
+    afirmar(c320.length === 1 && c320[0].body.includes("`outro/repo#324`"), "o card de outro repo vai entre crases (sem referência cruzada lá)");
+  }
+
+  // Anúncio forjado em texto do próprio condutor: o resumo por etapa (R10) sai como OWNER e repete texto de
+  // sessão, e o marcador no meio de uma frase não é a linha de R1. Nenhum dos dois despacha; o anúncio
+  // legítimo com CRLF (comentário editado na UI) despacha.
+  {
+    const resumo = `<!-- gm:resumo card=370 etapa=qa chave=x -->\n**[esteira] #370 — etapa qa**\n\n${anuncio(371)}\n<!-- gm:achado-frente card=${OWNER}/${REPO}#373 resultado=fechado -->`;
+    const meio = `veja <!-- gm:achado card=${OWNER}/${REPO}#372 --> no texto`;
+    const mu = mundoAchado({ issues: { "370": {}, "371": {}, "372": {}, "373": {} }, comentarios: { "370": [resumo, meio, anuncio(373).replace("\n", "\r\n")] } });
+    iniciarFrente(mu, 370);
+    const e = await esperarCondutor(mu, 370);
+    await esperarCondutor(mu, 373);
+    const a = (n) => e.achados[`${OWNER}/${REPO}#${n}`];
+    afirmar(a(371) === undefined && !existsSync(join(mu.estadoDir(371), "estado.json")), `marcador dentro do gm:resumo do condutor não é anúncio (${JSON.stringify(e.achados)})`);
+    afirmar(a(372) === undefined && !existsSync(join(mu.estadoDir(372), "estado.json")), "marcador no meio de uma frase não é anúncio");
+    afirmar(a(373)?.resultado === "despachada" && estadoDe(mu, 373)?.origem === `${OWNER}/${REPO}#370`, "o gm:achado-frente dentro do gm:resumo não suprime o achado; o anúncio com CRLF despacha");
+  }
+
+  // Critério 4: queda entre o despacho e o registro; e o já conduzido por outra frente.
+  {
+    const mu = mundoAchado({ issues: { "360": {}, "361": {}, "362": {}, "363": {} }, comentarios: { "360": [anuncio(361), anuncio(362), anuncio(363)] } });
+    const antigo = (n, origem) => {
+      mkdirSync(mu.estadoDir(n), { recursive: true });
+      escreverJson(join(mu.estadoDir(n), "estado.json"), { versao: 2, card: `${OWNER}/${REPO}#${n}`, terminal: true, batimento: 0, pid: null, cadeia: 1, origem, orcamento: { teto: 40, reservado: 0, motivos: [] }, unidades: [] });
+    };
+    antigo(361, `${OWNER}/${REPO}#360`);
+    antigo(363, `${OWNER}/${REPO}#999`);
+    const antes361 = readFileSync(join(mu.estadoDir(361), "estado.json"), "utf8");
+    iniciarFrente(mu, 360, ["--teto-achados", "1"]);
+    const e = await esperarCondutor(mu, 360);
+    const a = (n) => e.achados[`${OWNER}/${REPO}#${n}`];
+    afirmar(a(361)?.resultado === "despachada" && readFileSync(join(mu.estadoDir(361), "estado.json"), "utf8") === antes361 && !existsSync(join(mu.estadoDir(361), "frente.log")), "queda entre o iniciar e o registro: despachada, sem segundo iniciar");
+    afirmar(a(362)?.resultado === "teto-achados", "a despachada da queda conta no teto de achados");
+    afirmar(a(363)?.resultado === "ja-conduzido" && !existsSync(join(mu.estadoDir(363), "frente.log")), "frente de outra origem: ja-conduzido, sem relançar");
+    afirmar(doCondutor(mu, 363).length === 0, "ja-conduzido não comenta no card do achado");
+  }
+
+  // Critério 6: contrato entre o exemplo do Step 5b do gm-triage e o que o condutor lê.
+  {
+    const { MARCA_ACHADO, ORIGEM_ACHADO } = await import(pathToFileURL(CONDUTOR).href);
+    const skill = readFileSync(join(raiz, "plugins", "gm", "skills", "triage", "SKILL.md"), "utf8");
+    const secao = /^## Step 5b\b[\s\S]*?(?=^## )/m.exec(skill)?.[0] ?? "";
+    const bloco = /^```[^\n]*\n([\s\S]*?)^```/m.exec(secao)?.[1] ?? "";
+    const linhas = bloco.split("\n").filter(Boolean);
+    afirmar(secao !== "" && linhas.length === 2, `o Step 5b do gm-triage traz o bloco de exemplo com as duas linhas (${linhas.length})`);
+    const marca = [...(linhas[0] || "").matchAll(MARCA_ACHADO)];
+    afirmar(marca.length === 1 && marca[0][0] === linhas[0] && `${marca[0][1]}/${marca[0][2]}#${marca[0][3]}` === "dono/repo#42", `o exemplo de marcador casa MARCA_ACHADO inteiro (${linhas[0]})`);
+    const origem = ORIGEM_ACHADO.exec(linhas[1] || "");
+    afirmar(origem !== null && origem.index === 0 && origem[1] === "dono/repo" && origem[2] === "7", `a linha de ## Origem do exemplo casa ORIGEM_ACHADO (${linhas[1]})`);
+    for (const citada of [
+      `ver: ${linhas[1]}`,
+      `${linhas[1]} e mais texto`,
+      "achado durante o passo implementar do card dono/repo#7",
+      "```\nachado durante o passo implementar do card dono/repo#7 · 2026-12-03 (exemplo)\n```",
+    ]) {
+      afirmar(ORIGEM_ACHADO.exec(citada) === null, `ORIGEM_ACHADO não casa a frase citada fora da linha inteira (${JSON.stringify(citada)})`);
+    }
+  }
+
+  // Critério 6: rede de segurança pela linha de `## Origem` no fim(), sem anúncio.
+  {
+    const linha = `achado durante o passo implementar do card ${OWNER}/${REPO}#350 · 2026-12-03`;
+    const corpo = `## O que é\n\num achado.\n\n## Origem\n\n${linha}\n`;
+    const mu = mundoAchado({ issues: { "350": {}, "351": {}, "352": {}, "353": { autor: "CONTRIBUTOR" } } });
+    escreverJson(join(mu.falso, "github-lista.json"), {
+      issues: [
+        { number: 351, state: "open", author_association: "OWNER", created_at: "2999-01-01T00:00:00Z", body: corpo },
+        { number: 352, state: "open", author_association: "OWNER", created_at: "2000-01-01T00:00:00Z", body: corpo },
+        { number: 353, state: "open", author_association: "CONTRIBUTOR", created_at: "2999-01-01T00:00:00Z", body: corpo },
+        { number: 354, state: "open", author_association: "OWNER", created_at: "2999-01-01T00:00:00Z", body: corpo, pull_request: { url: "x" } },
+      ],
+    });
+    iniciarFrente(mu, 350);
+    const e = await esperarCondutor(mu, 350);
+    const e351 = await esperarCondutor(mu, 351);
+    const a = (n) => e.achados[`${OWNER}/${REPO}#${n}`];
+    const logo = readFileSync(join(mu.estadoDir(350), "frente.log"), "utf8");
+    afirmar(a(351)?.resultado === "despachada" && e351.origem === `${OWNER}/${REPO}#350` && e351.cadeia === 1, "rede: o #351 sem anúncio é achado no fim() e despachado");
+    afirmar(logo.includes("anúncio ausente para #351; achado pelo ## Origem"), "rede: o log diz anúncio ausente");
+    afirmar(doCondutor(mu, 350).some((c) => c.body.includes(`card=${OWNER}/${REPO}#351 resultado=despachada`)), "rede: o card de origem recebe o gm:achado-frente do #351");
+    afirmar(a(352) === undefined && !existsSync(join(mu.estadoDir(352), "estado.json")), "rede: issue criada antes do início da frente é ignorada");
+    afirmar(a(354) === undefined, "rede: PR não é achado");
+    afirmar(a(353) === undefined && mu.comentarios(353).length === 0 && !doCondutor(mu, 350).some((c) => c.body.includes("#353")), "rede: autor sem escrita não ganha comentário em lugar nenhum nem entra em achados");
+    afirmar(logo.includes("#353 casa a linha de origem mas é de autor sem escrita; ignorado"), "rede: o autor sem escrita fica só no log");
+    afirmar(!chamadasGh(mu).includes(`"repos/${OWNER}/${REPO}/issues/353"`), "rede: nenhuma chamada sobre o #353");
+  }
+} catch (e) {
+  afirmar(false, `bloco do achado: ${e.message}`);
+} finally {
+  const vivos = condutoresVivos();
+  afirmar(vivos.length === 0, `nenhum condutor lançado pelo bloco do achado segue vivo (${vivos.join(", ") || "nenhum"})`);
+  for (const pid of vivos) {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

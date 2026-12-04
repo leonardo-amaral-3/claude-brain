@@ -5,7 +5,8 @@
 //
 //   node condutor.mjs iniciar  --card <owner>/<repo>#<n> --workspace <dir> --checkout <dir> --base <dev>
 //                              --entrega-arquivo <arquivo> [--paralelo <n>] [--orcamento <n>] [--spec <caminho>]
-//                              [--limite-min <m>] [--reabrir]
+//                              [--limite-min <m>] [--reabrir] [--cadeia <k>] [--origem <owner>/<repo>#<n>]
+//                              [--teto-cadeia <t>] [--teto-achados <t>]
 //   node condutor.mjs conduzir --dir <pasta de estado>
 //   node condutor.mjs estado   --dir <pasta de estado> [--esperar <s>]
 //   node condutor.mjs avisos   --dir <pasta de estado> [--seguir] [--prazo <s>]
@@ -54,6 +55,18 @@
 //   - `entregar` (e `entregar --merge` com a PR aberta) corrige os achados e só então abre ou mergeia a PR.
 //   - Resumo por etapa no card (R10): um comentário `<!-- gm:resumo card=<n> etapa=<e> chave=<k> -->` por
 //     etapa, conferido no card antes de escrever (nunca repetido na retomada); o resumo final vai na PR.
+//
+// Achado vira frente (#161). Uma sessão que tria um achado num card novo anuncia no card de origem
+// (`<!-- gm:achado card=<owner>/<repo>#<m> -->`, ou a linha fixa de `## Origem` como rede no fim). O condutor
+// varre os anúncios de autor com escrita depois de cada sessão (só o card da unidade, fora da vaga) e no fim
+// (tudo, com a rede), e lança `iniciar` para o card achado com `--cadeia k+1`, `--origem` e os tetos herdados,
+// no mesmo semáforo e com orçamento próprio. Não despacha (e diz o motivo no card de origem): outro repo, já
+// conduzido, desligado, fechado, autor sem escrita, fora do board, S1 (`caso=a`), teto da cadeia (padrão 2) ou
+// de achados por frente (padrão 3, os dois `caso=d`). Cada achado é tratado uma vez (`achados` no estado e o
+// marcador `gm:achado-frente` no card de origem); falha vai ao log e ao estado e nunca para a frente. O
+// arquivo `<CLAUDE_HOME>/esteira/sem-despacho` desliga o despacho em todas as frentes da máquina. A frente
+// despachada mergeia na dev pela mesma regra das outras (o `merge-dev.mjs`); os freios são os dois tetos, o
+// `sem-despacho` e a spec sensível, que o `merge-dev.mjs` recusa.
 import { spawn, spawnSync } from "node:child_process";
 import {
   closeSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync,
@@ -97,6 +110,20 @@ const VIGIA_PRAZO_MAX_S = 7100;
 const ESTE_ARQUIVO = fileURLToPath(import.meta.url);
 const FINAIS = new Set(["concluida", "parada", "pulada"]);
 const AUTORES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+// O resumo por etapa (R10) sai como OWNER e repete texto de sessão: nunca vale como anúncio nem registro de achado.
+const deResumo = (corpo) => corpo.trimStart().startsWith("<!-- gm:resumo ");
+const valeParaAchado = (c) => AUTORES_DE_ESCRITA.has(c?.author_association) && typeof c.body === "string" && !deResumo(c.body);
+// Achado vira frente (#161): tetos herdados pela frente despachada, prazo de cada chamada da varredura (abaixo do
+// `BATIMENTO_VIVO_MS`), os marcadores que a skill `gm-triage` escreve e o desligamento global.
+export const TETO_CADEIA_PADRAO = 2;
+export const TETO_ACHADOS_PADRAO = 3;
+export const GH_VARREDURA_MS = 60_000;
+// O anúncio vale só numa linha que é o marcador inteiro (R1), nunca no meio de uma frase.
+export const MARCA_ACHADO = /^<!-- gm:achado card=([\w.-]+)\/([\w.-]+)#(\d+) -->\r?$/gm;
+// A linha de origem também só vale inteira (a fixa do Step 5b do gm-triage), nunca citada numa frase.
+export const ORIGEM_ACHADO = /^achado durante o passo [a-z-]+ do card ([\w.-]+\/[\w.-]+)#(\d+) · \d{4}-\d{2}-\d{2}\r?$/m;
+export const marcaFrente = (card, resultado) => `<!-- gm:achado-frente card=${card} resultado=${resultado} -->`;
+export const semDespacho = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "esteira", "sem-despacho");
 // Emenda pela equipe no modo task (#174): sessões `--emenda` por unidade, e a idade em que o texto do humano
 // (`esteira/pedidos/`) e as propostas de emenda (`esteira/emendas/`) de unidade inativa saem do disco.
 const TETO_EMENDAS = 3;
@@ -205,11 +232,29 @@ function ghJson(...args) {
   return JSON.parse(r.stdout || "null");
 }
 
+// Só a varredura de achados (#161): como `gh`, com prazo, para o batimento nunca passar de BATIMENTO_VIVO_MS.
+function ghV(...args) {
+  return spawnSync("gh", args, { encoding: "utf8", timeout: GH_VARREDURA_MS });
+}
+function ghVJson(...args) {
+  const r = ghV(...args);
+  if (r.error) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${r.error.code || r.error.message}`);
+  if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${(r.stderr || r.stdout).trim()}`);
+  return JSON.parse(r.stdout || "null");
+}
+
 // Um inteiro >= 1 vindo da CLI, ou null quando a opção não veio; `false` quando veio inválida.
 function inteiroOpcional(v) {
   if (v === undefined) return null;
   const n = Number(v);
   return Number.isInteger(n) && n >= 1 ? n : false;
+}
+
+// Um inteiro >= 0 vindo da CLI (cadeia e tetos do #161), ou null quando a opção não veio; `false` quando veio inválida.
+function inteiroNaoNegativo(v) {
+  if (v === undefined) return null;
+  if (typeof v !== "string" || !/^\d+$/.test(v)) return false;
+  return Number(v);
 }
 
 // A linha `Paralelo` do `## Convenções da esteira` do CLAUDE.md do workspace (`- **Paralelo**: 3`).
@@ -247,6 +292,17 @@ function iniciar(o) {
   if (orcamento === false) return erroArg(`--orcamento inválido: ${o.orcamento}`);
   const limiteMin = o["limite-min"] === undefined ? 120 : Number(o["limite-min"]);
   if (!(limiteMin > 0)) return erroArg(`--limite-min inválido: ${o["limite-min"]}`);
+  const inteiros = {};
+  for (const f of ["cadeia", "teto-cadeia", "teto-achados"]) {
+    inteiros[f] = inteiroNaoNegativo(o[f]);
+    if (inteiros[f] === false) return erroArg(`--${f} inválido: ${o[f]}`);
+  }
+  let origem = null;
+  if (o.origem !== undefined) {
+    const oc = parseCard(o.origem === true ? "" : o.origem);
+    if (!oc) return erroArg(`--origem inválido: ${o.origem} (esperava <owner>/<repo>#<n>)`);
+    origem = `${oc.repoCompleto}#${oc.n}`;
+  }
 
   const dir = pastaDeEstado(card);
   let est;
@@ -288,6 +344,12 @@ function iniciar(o) {
     inicio: anterior.inicio || agora(),
     terminal: false,
     unidades,
+    // Achado vira frente (#161): estado antigo lê com os padrões.
+    cadeia: inteiros.cadeia ?? anterior.cadeia ?? 0,
+    origem: origem ?? anterior.origem ?? null,
+    tetoCadeia: inteiros["teto-cadeia"] ?? anterior.tetoCadeia ?? TETO_CADEIA_PADRAO,
+    tetoAchados: inteiros["teto-achados"] ?? anterior.tetoAchados ?? TETO_ACHADOS_PADRAO,
+    achados: anterior.achados || {},
   };
   // O estado vai para o disco antes do spawn: o filho o lê no construtor.
   salvarEstado(dir, novo);
@@ -311,6 +373,19 @@ const aspasShell = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const comandoDoVigia = (dir) => `node ${aspasShell(ESTE_ARQUIVO)} avisos --dir ${aspasShell(dir)} --seguir`;
 
 // ── estado ──────────────────────────────────────────────────────────────────
+// O orçamento da frente que um achado despachou (R7), lido do estado dela; sem frente ou ilegível → null.
+function orcamentoDoAchado(chave, resultado) {
+  if (resultado !== "despachada" && resultado !== "ja-conduzido") return null;
+  const card = parseCard(chave);
+  if (!card) return null;
+  try {
+    const o = carregarEstado(pastaDeEstado(card))?.orcamento;
+    return o ? { reservado: o.reservado, teto: o.teto } : null;
+  } catch {
+    return null;
+  }
+}
+
 const resumoDasUnidades = (est) =>
   (est.unidades || []).map((u) => ({ card: u.card, estacao: u.estacao, pr: u.pr ?? null, resultado: u.resultado ?? null, motivo: u.motivo ?? null, caso: u.caso ?? null }));
 async function estadoCmd(o) {
@@ -357,6 +432,14 @@ async function estadoCmd(o) {
       condutor: vivo(est) ? "vivo" : "morto",
       orcamento: est.orcamento ? { reservado: est.orcamento.reservado, teto: est.orcamento.teto } : null,
       unidades: resumoDasUnidades(est),
+      cadeia: est.cadeia ?? 0,
+      achados: Object.entries(est.achados || {}).map(([card, a]) => ({
+        card,
+        resultado: a.resultado,
+        caso: a.caso ?? null,
+        cadeia: a.cadeia ?? null,
+        orcamento: orcamentoDoAchado(card, a.resultado),
+      })),
       avisos: (est.avisos || []).map(({ id, unidade, caso, em, notificacao, sessao }) => ({ id, unidade, caso, em, notificacao, sessao })),
     }),
   );
@@ -442,6 +525,32 @@ class Semaforo {
     else this.livres++;
   }
 }
+
+// Achado vira frente (#161): o caso de cada resultado que para algo, e onde o card do achado também ganha comentário.
+const CASO_DO_ACHADO = Object.freeze({ s1: "a", "teto-cadeia": "d", "teto-achados": "d" });
+const COMENTA_NO_ACHADO = new Set(["autor", "outro-board", "s1", "desligado", "teto-cadeia", "teto-achados"]);
+// O `## Board` de um CLAUDE.md, do cabeçalho até o próximo `## `; sem a seção, null.
+function secaoBoard(texto) {
+  const i = texto.search(/^## Board[ \t]*$/m);
+  if (i < 0) return null;
+  const resto = texto.slice(texto.indexOf("\n", i) + 1 || texto.length);
+  const j = resto.search(/^## /m);
+  return j < 0 ? resto : resto.slice(0, j);
+}
+// O resultado de um `gm:achado-frente card=<chave> ` já comentado por autor com escrita (R5), ou null.
+function resultadoRegistrado(comentarios, chave) {
+  const re = new RegExp(`<!-- gm:achado-frente card=${chave.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} resultado=([a-z0-9-]+) -->`);
+  for (const c of comentarios) {
+    const m = re.exec(c.body);
+    if (m) return m[1];
+  }
+  return null;
+}
+// `#<m>` para card do repo da frente; o de outro repo vai entre crases, para não virar referência cruzada lá.
+const chaveCurta = (chave, repo) => {
+  const c = parseCard(chave);
+  return c && c.repoCompleto === repo ? `#${c.n}` : `\`${chave}\``;
+};
 
 class Condutor {
   constructor(dir) {
@@ -975,7 +1084,14 @@ class Condutor {
   // `via`: "ship" segura também o semáforo do passo entregar (um por repo). Ordem, para a retomada (task 6) ter
   // o que reconciliar: orçamento gravado → vaga → intenção gravada → spawn → PID gravado e a vaga passa
   // ao PID da filha (E2), para continuar ocupada se o condutor cair com a filha viva.
-  async sessao(u, { estacao, arg, cwd, branchTxt, task, taskId, via }) {
+  // A varredura de achados (#161) roda depois, com a vaga e o semáforo do ship já soltos, só no card da unidade.
+  async sessao(u, opts) {
+    const r = await this.sessaoUma(u, opts);
+    this.varrerAchados([u.card]);
+    return r;
+  }
+
+  async sessaoUma(u, { estacao, arg, cwd, branchTxt, task, taskId, via }) {
     const prefixo = `${u.card}-${estacao}${taskId ? `-t${taskId}` : ""}`;
     const k = u.sessoes.filter((x) => x.id.startsWith(`${prefixo}-`) && /^\d+$/.test(x.id.slice(prefixo.length + 1))).length + 1;
     const id = `${prefixo}-${k}`;
@@ -1369,6 +1485,8 @@ class Condutor {
           this.salvar();
         }
         await this.resumirEntrega(u, pr);
+        // Emenda 1 do #161: a frente despachada por achado segue a mesma regra das outras; quem decide o merge
+        // na dev é o `merge-dev.mjs` do passo entregar (para com caso=c quando ele recusa).
         await this.esperarCi(u, pr);
         const rodada = await this.prepararEntrega(u, pasta, guardas);
         if (!rodada) return;
@@ -2066,8 +2184,289 @@ class Condutor {
     return true;
   }
 
+  // ─ achado vira frente (#161) ────────────────────────────────────────────────
+  // `## Board` de origin/<base>:CLAUDE.md (as sessões não mudam o que conta como "no board" nem para onde o card
+  // vai); sem a seção lá, o do workspace. Devolve as coordenadas que a varredura usa; ausente → null.
+  lerBoard() {
+    const { checkout, workspace, base } = this.est;
+    const textos = [];
+    const r = git(checkout, "show", `origin/${base}:CLAUDE.md`);
+    if (r.status === 0) textos.push(r.stdout);
+    if (existsSync(join(workspace, "CLAUDE.md"))) textos.push(readFileSync(join(workspace, "CLAUDE.md"), "utf8"));
+    const secao = textos.map(secaoBoard).find((x) => x !== null) ?? "";
+    const pega = (re) => re.exec(secao)?.[1] ?? null;
+    const projeto = pega(/^- Project:\s*number\s*`?(\d+)`?/m);
+    return {
+      projeto: projeto === null ? null : Number(projeto),
+      projectId: pega(/project-id\s*`(PVT_\w+)`/),
+      statusField: pega(/\*\*Status\*\*\s*field\s*`(\w+)`/),
+      opcaoEspecificacao: pega(/Especifica[çc][ãa]o=`(\w+)`/),
+    };
+  }
+
+  // Varre os anúncios `gm:achado` dos `cards` (números do repo da frente) e, com `rede` (só no fim()), as issues
+  // novas do repo com a linha fixa de `## Origem` sem anúncio; trata cada achado novo pela ordem de R3: despacha (`iniciar` de uma frente própria) ou registra o motivo. Síncrona de propósito (invariante: duas
+  // varreduras nunca se intercalam neste processo de uma thread só); `this.salvar()` antes de cada chamada externa
+  // renova o batimento, e cada uma tem prazo de GH_VARREDURA_MS. Nada aqui para a unidade nem a frente (R6).
+  varrerAchados(cards, { rede = false } = {}) {
+    try {
+      const est = this.est;
+      est.achados ||= {};
+      const R = this.card.repoCompleto;
+      const k = est.cadeia ?? 0;
+
+      // 1. Anúncios, só de autor com escrita; os comentários válidos de cada card de origem ficam para o passo 3.
+      const validos = new Map();
+      const anuncios = [];
+      const vistos = new Set();
+      for (const o of cards) {
+        let lista;
+        try {
+          this.salvar();
+          lista = ghVJson("api", `repos/${R}/issues/${o}/comments`, "--paginate");
+        } catch (e) {
+          log(`#${o} achados: não li os comentários (${e.message}); fica para a próxima varredura`);
+          continue;
+        }
+        const deEscrita = (Array.isArray(lista) ? lista : []).filter(valeParaAchado);
+        validos.set(o, deEscrita);
+        for (const c of deEscrita) {
+          for (const m of c.body.matchAll(MARCA_ACHADO)) {
+            const repo = `${m[1]}/${m[2]}`;
+            const chave = `${repo.toLowerCase() === R.toLowerCase() ? R : repo}#${Number(m[3])}`;
+            if (vistos.has(chave)) continue;
+            vistos.add(chave);
+            anuncios.push({ chave, o });
+          }
+        }
+      }
+
+      // 2. Rede de segurança (só no fim): issue aberta do repo da frente, criada depois do início, com a linha fixa
+      // de `## Origem` apontando um card desta varredura e sem anúncio do passo 1. Autor sem escrita → só log.
+      if (rede) {
+        let paginas = [];
+        try {
+          this.salvar();
+          const desde = new Date(est.inicio || 0).toISOString();
+          paginas = ghVJson("api", "--paginate", "--slurp", `repos/${R}/issues?state=open&since=${desde}&per_page=100`);
+        } catch (e) {
+          log(`achados: não li as issues do repo para a rede de segurança (${e.message}); fica para a próxima varredura`);
+        }
+        const issues = (Array.isArray(paginas) ? paginas : []).flat();
+        for (const i of issues) {
+          if (!i || typeof i !== "object" || i.pull_request || typeof i.body !== "string" || !Number.isInteger(i.number)) continue;
+          const criada = Date.parse(i.created_at);
+          if (!(criada >= Number(est.inicio || 0))) continue;
+          const m = ORIGEM_ACHADO.exec(i.body);
+          if (!m || m[1].toLowerCase() !== R.toLowerCase()) continue;
+          const o = cards.find((c) => Number(c) === Number(m[2]));
+          if (o === undefined) continue;
+          const chave = `${R}#${i.number}`;
+          if (vistos.has(chave)) continue;
+          if (!AUTORES_DE_ESCRITA.has(i.author_association)) {
+            log(`#${i.number} casa a linha de origem mas é de autor sem escrita; ignorado`);
+            continue;
+          }
+          // Sem os comentários do card de origem não há como conferir o registro (R5): no fim() não há próxima
+          // varredura neste processo, então fica no log para o próximo `iniciar`.
+          if (!validos.has(o)) {
+            log(`#${i.number} achado pelo ## Origem, mas sem os comentários de #${o}; fica para o próximo iniciar`);
+            continue;
+          }
+          vistos.add(chave);
+          const ja = est.achados[chave];
+          if (!ja || ja.resultado === "erro") log(`#${o}: anúncio ausente para #${i.number}; achado pelo ## Origem`);
+          anuncios.push({ chave, o });
+        }
+      }
+
+      // 3 e 4. Cada achado novo: já registrado no card de origem → só o estado (R5); senão decide pela ordem de R3.
+      // Todos são decididos antes dos comentários, que saem juntos, um por card de origem.
+      const decididos = [];
+      let board = null;
+      const lerBoard = () => (board ??= this.lerBoard());
+      // Uma chave conta uma vez: a despachada de comentário pendente está no estado e volta a ser decidida aqui.
+      const despachadas = () =>
+        new Set([...Object.entries(est.achados).filter(([, a]) => a.resultado === "despachada").map(([c]) => c), ...decididos.filter((d) => d.resultado === "despachada").map((d) => d.chave)]).size;
+      for (const { chave, o } of anuncios) {
+        const ja = est.achados[chave];
+        if (ja && ja.resultado !== "erro" && !ja.comentarioPendente) continue;
+        const marcado = resultadoRegistrado(validos.get(o) || [], chave);
+        if (marcado) {
+          est.achados[chave] = { origem: o, resultado: marcado, caso: CASO_DO_ACHADO[marcado] ?? null, cadeia: k + 1, motivo: "já registrado no card de origem", em: agora() };
+          this.salvar();
+          log(`#${o}: achado ${chave} já registrado no card de origem (${marcado}); só gravo o estado`);
+          continue;
+        }
+        let d;
+        try {
+          d = this.decidirAchado(chave, o, k, lerBoard, despachadas);
+        } catch (e) {
+          d = { resultado: "erro", caso: null, motivo: e.message };
+        }
+        log(`#${o}: achado ${chave} → ${d.resultado}${d.resultado === "erro" ? ` (${d.motivo}); tento de novo na próxima varredura` : ""}`);
+        decididos.push({ chave, o, ...d });
+      }
+      if (!decididos.length) return;
+
+      // 5. Comentários: no card do achado (só do repo da frente e só nos resultados que pedem), depois um por card
+      // de origem com as linhas de todos os achados dele. O card do achado é conferido antes: se o comentário da
+      // origem falhou numa varredura anterior, o do achado já saiu e não se repete (R5). Sem ler, comenta.
+      for (const d of decididos) {
+        const alvo = parseCard(d.chave);
+        if (!COMENTA_NO_ACHADO.has(d.resultado) || alvo.repoCompleto !== R) continue;
+        let doAchado = [];
+        try {
+          this.salvar();
+          const lista = ghVJson("api", `repos/${R}/issues/${alvo.n}/comments`, "--paginate");
+          doAchado = (Array.isArray(lista) ? lista : []).filter(valeParaAchado);
+        } catch (e) {
+          log(`#${alvo.n}: não li os comentários do card do achado (${e.message}); comento assim mesmo`);
+        }
+        if (resultadoRegistrado(doAchado, d.chave) === d.resultado) {
+          log(`#${alvo.n}: o card do achado já tem o motivo (${d.resultado}); não repito`);
+          continue;
+        }
+        const linhas = [marcaFrente(d.chave, d.resultado)];
+        if (d.caso) linhas.push(`<!-- gm:parada caso=${d.caso} -->`);
+        linhas.push(`${d.motivo[0].toUpperCase()}${d.motivo.slice(1)}.`, "", `Achado da frente #${d.o} (cadeia ${k + 1}).`);
+        this.comentarAchado(alvo.n, linhas, `${alvo.n}-${d.resultado}`);
+      }
+      const registrados = new Set();
+      for (const o of [...new Set(decididos.map((d) => d.o))]) {
+        const dele = decididos.filter((d) => d.o === o && d.resultado !== "erro");
+        if (!dele.length) continue;
+        const linhas = [`**[esteira] #${o} — achados desta frente**`];
+        for (const d of dele) linhas.push("", `${marcaFrente(d.chave, d.resultado)} Achado ${chaveCurta(d.chave, R)}: ${d.motivo}`);
+        if (this.comentarAchado(o, linhas, `origem-${o}-${agora()}`)) for (const d of dele) registrados.add(d.chave);
+      }
+
+      // 6. O estado, depois do comentário no card de origem (a queda entre os dois cai no passo 3 ou no `origem`
+      // do estado da frente despachada). Comentário que falhou: nada gravado, a próxima varredura refaz; menos a
+      // despachada, que já tem frente e grava com `comentarioPendente`, para contar no teto de achados de toda
+      // varredura até lá (a de outra unidade também), e a próxima varredura do card de origem refaz só o comentário.
+      for (const d of decididos) {
+        const pendente = d.resultado === "despachada" && !registrados.has(d.chave);
+        if (d.resultado !== "erro" && !registrados.has(d.chave) && !pendente) continue;
+        est.achados[d.chave] = { origem: d.o, resultado: d.resultado, caso: d.caso ?? null, cadeia: k + 1, motivo: d.motivo, em: agora(), ...(pendente ? { comentarioPendente: true } : {}) };
+        if (pendente) log(`#${d.o}: comentário do achado ${d.chave} pendente no card de origem; a frente já foi despachada e conta no teto`);
+      }
+      this.salvar();
+    } catch (e) {
+      log(`achados: a varredura falhou (${e.stack || e.message}); a frente segue`);
+    }
+  }
+
+  // A ordem de R3 para um achado; a primeira que casa vale. Despachável → despacha. Erro de gh, de parse ou do
+  // `iniciar` sobe para quem chamou, que grava `erro`.
+  decidirAchado(chave, o, k, lerBoard, despachadas) {
+    const est = this.est;
+    const R = this.card.repoCompleto;
+    const c = parseCard(chave);
+    const tetoCadeia = est.tetoCadeia ?? TETO_CADEIA_PADRAO;
+    const tetoAchados = est.tetoAchados ?? TETO_ACHADOS_PADRAO;
+    const res = (resultado, motivo, caso = null) => ({ resultado, motivo, caso });
+    if (c.repoCompleto !== R) return res("outro-repo", "card de outro repo: esta frente não o despacha nem escreve lá");
+    const pasta = pastaDeEstado(c);
+    if (existsSync(join(pasta, "estado.json"))) {
+      let dela = null;
+      try {
+        dela = carregarEstado(pasta);
+      } catch (e) {
+        log(`#${o}: estado da frente de ${chave} ilegível (${e.message}); conta como já conduzido`);
+      }
+      if (dela?.origem !== `${R}#${o}`) return res("ja-conduzido", "já tem frente própria");
+      // Queda entre o `iniciar` e o registro: o despacho já aconteceu; não relança e conta no teto.
+      // A despachada de comentário pendente já está no estado e já conta em `despachadas()`.
+      const n = despachadas() + (est.achados[chave]?.resultado === "despachada" ? 0 : 1);
+      return res("despachada", `frente própria despachada (cadeia ${k + 1} de ${tetoCadeia}, despacho ${n} de ${tetoAchados}): #${c.n}`);
+    }
+    if (existsSync(semDespacho())) return res("desligado", "despacho desligado nesta máquina (esteira/sem-despacho): fica em Triagem");
+    this.salvar();
+    const issue = ghVJson("api", `repos/${R}/issues/${c.n}`);
+    if (issue?.state !== "open") return res("fechado", "card já fechado");
+    if (!AUTORES_DE_ESCRITA.has(issue?.author_association)) return res("autor", "card aberto por autor sem escrita no repo: é dado, não frente");
+    const b = lerBoard();
+    const q = `{repository(owner:"${c.owner}",name:"${c.repo}"){issue(number:${c.n}){projectItems(first:20){nodes{id project{number} sev:fieldValueByName(name:"Severidade"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}`;
+    this.salvar();
+    const nos = ghVJson("api", "graphql", "-f", `query=${q}`)?.data?.repository?.issue?.projectItems?.nodes || [];
+    const item = b.projeto === null ? null : nos.find((x) => x?.project?.number === b.projeto);
+    if (!item) return res("outro-board", "card fora do board desta frente");
+    if (/^S1/.test(item.sev?.name || "")) return res("s1", "S1: vai para o modo S1 do gm-release, do humano", "a");
+    if (k + 1 > tetoCadeia) return res("teto-cadeia", `passou do teto da cadeia (${k + 1} > ${tetoCadeia}): fica em Triagem para o mantenedor`, "d");
+    const d = despachadas();
+    if (d >= tetoAchados) return res("teto-achados", `esta frente já despachou ${tetoAchados} achados (teto): fica em Triagem para o mantenedor`, "d");
+    this.despacharAchado(chave, item, k, o, b);
+    return res("despachada", `frente própria despachada (cadeia ${k + 1} de ${tetoCadeia}, despacho ${d + 1} de ${tetoAchados}): #${c.n}`);
+  }
+
+  // Escreve a entrega herdada, lança o `iniciar` da frente nova com a cadeia, a origem e os tetos (sem
+  // `--orcamento`, R4) e, com ela de pé, move o card para Especificação (coordenadas do `## Board`). Falha do
+  // `iniciar` → erro, e o card fica onde estava.
+  despacharAchado(chave, item, k, o, b) {
+    const est = this.est;
+    const R = this.card.repoCompleto;
+    const c = parseCard(chave);
+    const tetoCadeia = est.tetoCadeia ?? TETO_CADEIA_PADRAO;
+    const tetoAchados = est.tetoAchados ?? TETO_ACHADOS_PADRAO;
+    const SEP = "--- entrega herdada ---";
+    const i = this.entrega.lastIndexOf(SEP);
+    const herdada = (i >= 0 ? this.entrega.slice(i + SEP.length) : this.entrega).trim();
+    const arq = join(this.dir, `entrega-achado-${c.n}.txt`);
+    writeFileSync(
+      arq,
+      [
+        `Frente despachada pelo condutor a partir de um achado: o card ${R}#${c.n} nasceu durante a frente ${R}#${o} (cadeia ${k + 1} de ${tetoCadeia}).`,
+        `Conduza o ${R}#${c.n} pela esteira, decidindo o que o ## Modo despachado marca como decide.`,
+        SEP,
+        herdada,
+        "",
+      ].join("\n"),
+      { mode: 0o600 },
+    );
+    const args = [
+      ESTE_ARQUIVO, "iniciar", "--card", chave, "--workspace", est.workspace, "--checkout", est.checkout, "--base", est.base,
+      "--entrega-arquivo", arq, "--cadeia", String(k + 1), "--origem", `${R}#${o}`,
+      "--teto-cadeia", String(tetoCadeia), "--teto-achados", String(tetoAchados),
+      ...(est.paralelo ? ["--paralelo", String(est.paralelo)] : []),
+    ];
+    this.salvar();
+    const r = spawnSync(process.execPath, args, { encoding: "utf8", env: process.env, timeout: GH_VARREDURA_MS });
+    let json = null;
+    try {
+      json = JSON.parse((r.stdout || "").trim().split("\n").pop());
+    } catch {}
+    if (r.status !== 0 || !json?.dir) {
+      throw new Error(`iniciar da frente de #${c.n} falhou (${r.error ? r.error.code || r.error.message : `código ${r.status}`}: ${(r.stderr || r.stdout || "").trim().split("\n")[0]})`);
+    }
+    log(`#${o}: achado #${c.n} despachado como frente própria (cadeia ${k + 1}, pid ${json.pid})`);
+    // O Status só muda com a frente de pé: um `iniciar` que falha não deixa o card em Especificação sem frente.
+    if (b.projectId && b.statusField && b.opcaoEspecificacao && item?.id) {
+      this.salvar();
+      const m = ghV("project", "item-edit", "--project-id", b.projectId, "--id", item.id, "--field-id", b.statusField, "--single-select-option-id", b.opcaoEspecificacao);
+      if (m.status !== 0) log(`#${c.n}: não movi para Especificação (${m.error?.code || (m.stderr || "").trim().split("\n")[0]}); o passo especificar move o card`);
+    } else {
+      log(`#${c.n}: o ## Board não dá as coordenadas do Status; o passo especificar move o card`);
+    }
+  }
+
+  // Um comentário da varredura, sempre no repo da frente; corpo em arquivo na pasta de estado (molde de `resumir`).
+  comentarAchado(n, linhas, nome) {
+    const arq = join(this.dir, `achado-${String(nome).replace(/[^\w.-]/g, "_")}.md`);
+    writeFileSync(arq, `${linhas.map(saneado).join("\n")}\n`, { mode: 0o600 });
+    this.salvar();
+    const r = ghV("api", "-X", "POST", `repos/${this.card.repoCompleto}/issues/${n}/comments`, "-F", `body=@${arq}`);
+    if (r.status !== 0) {
+      log(`#${n}: não consegui comentar os achados (${r.error?.code || (r.stderr || "").trim().split("\n")[0]}); a próxima varredura refaz`);
+      return false;
+    }
+    return true;
+  }
+
   async fim() {
     const est = this.est;
+    // Achado vira frente (#161): a última varredura, com rede, antes de soltar as travas.
+    this.varrerAchados([...new Set([this.card.n, ...est.unidades.map((u) => u.card)])], { rede: true });
     // Unidade ainda sem decisão na saída (uma parada da raiz antes de conduzir as herdadas de outra partida): vira
     // parada `c` aqui, e não saída sem `terminal` — essa o vigia leria como `condutor: morto`, e a skill relançaria o
     // condutor em laço (achado revisor-1). Um aviso só, e nenhum se esta partida já avisou a parada que a causou.

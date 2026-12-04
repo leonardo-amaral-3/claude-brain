@@ -99,6 +99,38 @@ count; it says so on stderr. On `main`, what compensates is the human merge, an 
 than a technical control. A card PR with base `main` outside those formats is still judged against `main`,
 and a deny there with findings from another card has that cause.
 
+**A finding becomes a front (#161).** When a dispatched session creates a card through `gm-triage` from a
+finding, it announces it: a `<!-- gm:achado card=<owner>/<repo>#<m> -->` comment on the origin card,
+and the fixed `## Origem` line `achado durante o passo <id> do card <R>#<n> · <date>` in the new card.
+The conductor scans for findings after each session (outside the slot, on that unit's card only) and
+when the front ends (root card and every unit, plus a **safety net**: an open issue of the front's
+repo, by an author with write access, created after the front started, carrying the `## Origem` line
+but no announcement). Only announcements and issues by authors with write access count. Each
+dispatchable finding moves to 🎯 Especificação and gets **its own front**: another conductor, with its
+own state and budget (its spending never counts against the origin's), under the same slot semaphore,
+starting at `especificar`. It is not dispatched, with the reason commented on the origin card (and on
+the finding's card when it is in the front's repo), when the card is in another repo (the conductor
+never writes outside the front's repo), already has a front from another origin, is closed, was opened
+by an author without write access, is off the board, is S1 (`caso=a`) or is past a ceiling (`caso=d`).
+The ceilings are inherited by the dispatched front and set by flag: `--teto-cadeia` (default **2**, how
+many findings separate a front from the human's) and `--teto-achados` (default **3**, dispatches per
+front). The worst case is **12 dispatched fronts** per front the human launched (3 + 9), each with its
+own budget, competing for slots **with no priority** over the human's front: while dispatched fronts
+run, the human's may move slower. The file `<CLAUDE_HOME>/esteira/sem-despacho` turns dispatching off
+for every front on the machine at the next scan, killing nothing (findings stay in 📥 Triagem with the
+reason `desligado`); deleting it turns it back on for the findings that come next, and the ones already
+`desligado` stay in Triagem until someone launches their front. A dispatched front follows the same merge rule as
+any front: it merges on `dev` when `merge-dev.mjs` returns `pode: true` and stops with `caso=c` when it
+refuses (sensitive spec, a check, G4). The accepted risk is that everything a session publishes comes
+out as OWNER, and no author filter tells a card a human read from one an induced session created; the
+brakes are the two ceilings, `sem-despacho` and the sensitive spec, which `merge-dev.mjs` refuses.
+`sem-despacho` only prevents new fronts: one already launched goes on to `dev`, and its brake is
+killing its conductor's `pid` (in the front's `estado.json`).
+Each finding is handled once (restarting the
+conductor neither relaunches nor re-comments), and a failure handling it goes to the log and never
+stops the origin front. `condutor.mjs estado` shows the front's `cadeia` and its `achados`, each with
+`card`, `resultado`, `caso`, `cadeia` and the dispatched front's `orcamento`.
+
 **No green local validation on the head, no PR for the card.** With `--card` and a pipeline signal
 (`--exigir-qa`, which the `entregar` step always passes, or the `<git-common-dir>/esteira/pareceres/` or
 `esteira/qa/` folders, written only by the panel and the `qa` step), `portao-pr.mjs --local` reads the head
