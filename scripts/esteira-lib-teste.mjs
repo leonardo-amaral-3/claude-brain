@@ -337,5 +337,68 @@ console.log("tratamento.mjs: o formato de rodadas/ (ida e volta)");
   }
 }
 
+console.log("sem-caminho.mjs: caminho de máquina fora do que vai para o GitHub (#193)");
+{
+  const { ROTULO_CAMINHO, PADROES_CAMINHO, caminhosDeMaquina, semCaminhos, caminhoPublicavel, parecerPublicavel } = await import(pathToFileURL(doPlugin("sem-caminho.mjs")).href);
+  afirmar(PADROES_CAMINHO.map(([n]) => n).join(" ") === "/home/ /Users/ C:/Users/ ~/ /tmp/claude- /root/" && PADROES_CAMINHO.every(([, re]) => re.flags.includes("g")), "seis padrões, nesta ordem, todos /g");
+  const casam = [
+    ["/home/x", "/home/"], ["/var/home/x", "/home/"], ["file:///home/x", "/home/"], ["cwd:/home/x", "/home/"],
+    ["/Users/x", "/Users/"], ["/users/x", "/Users/"], ["/mnt/c/Users/x", "/Users/"],
+    ["C:\\Users\\x", "C:/Users/"], ["c:\\users\\x", "C:/Users/"], ["C:\\\\Users\\\\x", "C:/Users/"], ["C:/Users/x", "C:/Users/"],
+    ["~/x", "~/"], ["/tmp/claude-1000/x", "/tmp/claude-"], ["/private/tmp/claude-501/x", "/tmp/claude-"], ["/root/x", "/root/"],
+    ["http://localhost:8080/?f=/home/fulano/x", "/home/"], ["https://github.com/o/r?f=/home/fulano/x", "/home/"],
+  ];
+  for (const [texto, nome] of casam) {
+    // Duas vezes: a RegExp /g não pode guardar estado entre chamadas.
+    const a = caminhosDeMaquina(`ver ${texto} aqui`);
+    const b = caminhosDeMaquina(`ver ${texto} aqui`);
+    // `C:/Users/x` casa também `/Users/` (o `:` não barra o lookbehind): basta o padrão esperado estar entre os nomes.
+    afirmar(a.includes(nome) && a.join() === b.join(), `casa ${texto} → [${a.join()}]`);
+    const limpo = semCaminhos(`ver ${texto} aqui`);
+    afirmar(limpo.includes(ROTULO_CAMINHO) && caminhosDeMaquina(limpo).length === 0 && !/fulano|Users|users|home|claude-|root/.test(limpo), `semCaminhos troca ${texto} → ${limpo}`);
+  }
+  const naoCasam = ["https://github.com/home/x", "github.com/home/x", "planning/193-x/spec.md", "plugins/gm/x.mjs", "src/root/x", "a~/b", "o padrão `/home/` citado"];
+  for (const texto of naoCasam) {
+    afirmar(caminhosDeMaquina(texto).length === 0 && semCaminhos(texto) === texto, `não casa nem troca: ${texto}`);
+  }
+  afirmar(caminhosDeMaquina("").length === 0 && caminhosDeMaquina("/home/x e ~/y e /home/z").join() === "/home/,~/", "vazio → []; nomes sem repetição, na ordem dos padrões");
+  const misto = "ver https://github.com/home/x e /home/fulano/x.md";
+  afirmar(semCaminhos(misto) === `ver https://github.com/home/x e ${ROTULO_CAMINHO}`, "semCaminhos mantém a URL pública e troca o resto");
+  afirmar(semCaminhos("a /home/x b", "$&-[X]") === "a $&-[X] b", "rótulo é literal (sem $& do replace)");
+  afirmar(!caminhosDeMaquina("C:\\Users\\fulano\\x").some((n) => n.includes("fulano")), "devolve o nome do padrão, nunca o trecho casado");
+
+  // caminhoPublicavel: os quatro ramos.
+  afirmar(caminhoPublicavel("/home/fulano/ws/planning/193-x/spec.md") === "planning/193-x/spec.md" && caminhoPublicavel("planning/193-x/spec.md") === "planning/193-x/spec.md", "planning/: o que vem depois do planning/");
+  afirmar(caminhoPublicavel("/home/fulano/planning/a/planning/193-x/spec.md") === "planning/193-x/spec.md", "dois planning/ no caminho: fica o último");
+  afirmar(caminhoPublicavel("C:\\Users\\fulano\\ws\\planning\\193-x\\spec.md") === "planning/193-x/spec.md", "barra invertida normalizada antes do planning/");
+  afirmar(caminhoPublicavel("/tmp/x/spec.md") === "spec.md" && caminhoPublicavel("~/x/spec.md") === "spec.md" && caminhoPublicavel("C:/x/spec.md") === "spec.md" && caminhoPublicavel("../x/spec.md") === "spec.md", "absoluto (/, ~, X:/) ou ../ sem planning/: só o nome");
+  afirmar(caminhoPublicavel("docs/x.md") === "docs/x.md", "relativo comum: como veio");
+
+  // parecerPublicavel: (a)–(d), sem mutar a entrada.
+  const art = "/home/fulano/ws/planning/193-x/spec.md";
+  const raizWt = "/srv/obra/ws-193";
+  const p = {
+    id_parecer: "r-1/seguranca",
+    artefato: { caminho: art, sha256: "a".repeat(64), sha256_corpo: "b".repeat(64) },
+    achados: [
+      { titulo: `abre ${art}`, onde: "/home/fulano/ws/planning/193-x/tasks/1.md:3", evidencia: [`${raizWt}/plugins/gm/x.mjs:9`, "cita /home/outra/coisa"] },
+    ],
+    resumo: "ok",
+  };
+  const antes = JSON.stringify(p);
+  const q = parecerPublicavel(p, { raizes: ["/srv/obra", raizWt, ""] });
+  afirmar(JSON.stringify(p) === antes, "parecerPublicavel não muta a entrada");
+  afirmar(q.artefato.caminho === "planning/193-x/spec.md" && q.artefato.sha256 === p.artefato.sha256 && q.artefato.sha256_corpo === p.artefato.sha256_corpo, "artefato.caminho publicável; sha256 e sha256_corpo iguais");
+  afirmar(q.achados[0].titulo === "abre planning/193-x/spec.md", "(a) o caminho do artefato vira o publicável");
+  afirmar(q.achados[0].onde === "planning/193-x/tasks/1.md:3", "(b) a pasta do artefato vira a pasta do publicável");
+  afirmar(q.achados[0].evidencia[0] === "plugins/gm/x.mjs:9", "(c) a raiz da worktree sai (a mais longa primeiro)");
+  afirmar(q.achados[0].evidencia[1] === `cita ${ROTULO_CAMINHO}`, "(d) o que sobra vira rótulo");
+  afirmar(caminhosDeMaquina(JSON.stringify(q)).length === 0 && Object.keys(q).join() === Object.keys(p).join(), "nenhum caminho sobra no JSON; chaves intocadas");
+  const soNome = parecerPublicavel({ artefato: { caminho: "/tmp/x/spec.md", sha256: "c" }, achados: [{ t: "ver /tmp/x/notas.md" }] });
+  afirmar(soNome.artefato.caminho === "spec.md" && soNome.achados[0].t === "ver notas.md", "(b) publicável só com o nome: a pasta sai inteira");
+  const rel = parecerPublicavel({ artefato: { caminho: "planning/1-x/spec.md" }, achados: ["ok"] });
+  afirmar(rel.artefato.caminho === "planning/1-x/spec.md" && rel.achados[0] === "ok", "artefato já relativo: nada muda");
+}
+
 console.log(falhas === 0 ? "\ntudo certo" : `\n${falhas} falha(s)`);
 process.exit(falhas === 0 ? 0 : 1);
