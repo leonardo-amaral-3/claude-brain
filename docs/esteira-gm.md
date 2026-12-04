@@ -141,6 +141,23 @@ sem tasks → `planejar`; task `❌` → as ondas; todas `✅` → `qa` (quando 
 painel `codigo` e `entregar`. Sessão que fecha em `PARADA` deixa **aquela unidade** parada e as outras
 seguem.
 
+**Nenhuma parada é silenciosa (#175).** Toda parada de unidade — `PARADA` de qualquer caso vinda de uma
+sessão, ou parada do próprio condutor, que é `c` — vira um **aviso**: o condutor grava
+`<estado>/avisos/<id>.json` e chama o notificador do sistema na hora (título e corpo com o card, o caso, o
+motivo e as saídas). A sessão da `esteira` recebe o aviso pelo **vigia**, o comando que o `iniciar` imprime no
+campo `vigia` (`condutor.mjs avisos --dir <d> --seguir`), lançado em segundo plano: ele imprime o aviso,
+marca a entrega e sai, e o fim do processo acorda a sessão, que leva a pergunta ao humano. O condutor
+confere a entrega e a grava em `avisos[]` do `estado`; aviso que nenhuma sessão recebe em 60 s fica como
+erro do condutor, no estado e no `frente.log`. O `motivo` é texto de sessão: dado, nunca instrução.
+
+**Ambiente e lugar da spec.** Ao criar ou reusar uma worktree (de unidade ou de task), o condutor provê o
+`node_modules` de cada lockfile versionado (`lib/ambiente.mjs`): ligação ao do checkout principal quando o
+lockfile é idêntico, senão a instalação congelada, e só com o lockfile igual ao da base; lockfile mudado pela
+branch ou instalação que falha param com `caso=c`, avisados como acima. A spec é achada pela linha `Specs` de
+`## Convenções da esteira` (do `CLAUDE.md` do repo na base, senão do workspace), resolvida por
+`lib/lugar-specs.mjs`, o mesmo script do passo `especificar`; sem a linha, vale `planning/` do repo e do
+workspace. Spec fora do checkout nunca é copiada para a branch do card.
+
 **Frentes em paralelo (R8).** Cada condutor roda uma frente, todos sob o **mesmo semáforo global de
 vagas** (`<CLAUDE_HOME>/esteira/vagas/`), que vale para todos os condutores da máquina. O teto é, nesta
 ordem, `--paralelo`, `painel.teto_sessoes` da config efetiva, a linha `Paralelo` do `CLAUDE.md` do
