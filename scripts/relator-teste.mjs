@@ -290,6 +290,26 @@ console.log("R1/R4: atalho, validações da passada 1 e parecer falhou");
   afirmar(m5.relatar("plano-inexistente-20261203T000000").status === 2, "rodada inexistente → 2");
 }
 
+console.log("Prazo total: as passadas cabem abaixo do timeout de Bash da skill");
+{
+  const ctx = { prazoFinal: 1000, prazoMs: 1000, timeoutMs: 180_000 };
+  afirmar(R.timeoutDaChamada(ctx, { id: "relator" }, 400) === 600, "a chamada recebe o que sobra do prazo quando é menor que o timeout do painel");
+  afirmar(R.timeoutDaChamada({ ...ctx, prazoFinal: 10_000_000 }, { id: "relator" }, 0) === 180_000, "com prazo folgado, vale o timeout do painel");
+  let lancou = null;
+  try {
+    R.timeoutDaChamada(ctx, { id: "arquiteto" }, 1000);
+  } catch (e) {
+    lancou = e;
+  }
+  afirmar(lancou instanceof R.ErroDeExecutor && /prazo total/.test(lancou.message), "prazo estourado → erro de executor (código 1)");
+  afirmar(R.PRAZO_TOTAL_MS < 600_000, `o prazo padrão (${R.PRAZO_TOTAL_MS} ms) fica abaixo dos 600 s do Bash da skill`);
+  const m = mundo();
+  const r = m.rodada("plano", { arquiteto: [["alta", "trocar módulo"]], "dev-dominio": [["media", "nome"]] });
+  m.casos({ "relator:1": P1_DIVIDIDO(r) });
+  const s = m.relatar(r, { extraEnv: { BRAIN_RELATOR_PRAZO_MS: "0" } });
+  afirmar(s.status === 1 && /prazo total do relator/.test(s.stderr) && m.chamadas().length === 0 && !existsSync(join(m.relatos, `${r}.json`)), `prazo esgotado → 1 sem chamar executor nem gravar relato (${s.status} ${s.stderr.trim().slice(0, 200)})`);
+}
+
 console.log("R1/R4: etapa codigo — evidência do nao-aplicar e restrição do G4");
 {
   const m = mundo();

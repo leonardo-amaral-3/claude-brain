@@ -24,8 +24,11 @@
 // O Relator e os votos rodam só com Claude (TD-4), sem o brain (`sem_brain: true`), pelo executor do painel.
 // Este arquivo só importa de `_esteira/` e `_esteira/lib/` (a instalação leva só essas pastas).
 //
-// Testes: `BRAIN_PAINEL_FALSO`, `BRAIN_PAINEL_TIMEOUT_MS` e `BRAIN_PAINEL_AGORA` valem como no painel; o `gh` é
-// o primeiro do PATH (o falso dos testes).
+// Prazo total: as passadas e os votos cabem em `PRAZO_TOTAL_MS` (480 s), contado do início; cada chamada tem
+// o timeout do painel ou o que sobra do prazo, o menor. Estourou → código 1 (o passo roda o Bash com 600 s).
+//
+// Testes: `BRAIN_PAINEL_FALSO`, `BRAIN_PAINEL_TIMEOUT_MS` e `BRAIN_PAINEL_AGORA` valem como no painel;
+// `BRAIN_RELATOR_PRAZO_MS` troca o prazo total; o `gh` é o primeiro do PATH (o falso dos testes).
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -54,6 +57,8 @@ const aqui = dirname(fileURLToPath(import.meta.url));
 export const MANDATO = join(aqui, "relator.md");
 export const ETAPAS_DE_SPEC = ["spec-feature", "spec-correcao"];
 export const TIMEOUT_GH_MS = 30_000;
+// Abaixo dos 600 s do Bash da skill: o processo sai 1 com a mensagem, e não morto pelo Bash sem relato.
+export const PRAZO_TOTAL_MS = 480_000;
 export const LIMITE_TEXTO = 800;
 export const LIMITE_TEMA = 120;
 export const JANELA_PRIVADA = 40;
@@ -557,11 +562,19 @@ export function validarPassada2(obj, { pontos, ctx }) {
 // Executor (§1.1): Claude, sem o brain, uma nova tentativa
 // ---------------------------------------------------------------------------------------------
 
+/** O timeout de uma chamada: o do painel ou o que sobra do prazo total, o menor. Prazo estourado → executor falhou. */
+export function timeoutDaChamada(ctx, papel, agoraMs = Date.now()) {
+  const resta = ctx.prazoFinal - agoraMs;
+  if (resta <= 0) throw new ErroDeExecutor(`prazo total do relator (${ctx.prazoMs} ms) estourou antes de ${papel.id === "relator" ? "o Relator" : `o papel ${papel.id}`}: rode de novo`);
+  return Math.min(ctx.timeoutMs, resta);
+}
+
 async function chamar({ ctx, papel, prompt, validar }) {
   let ultimo = "sem resposta";
   let texto = prompt;
   for (let tentativa = 0; tentativa < 2; tentativa++) {
-    const r = await executarClaude({ papel, entrada: null, prompt: texto, cwd: ctx.cwd, env: ctx.env, timeoutMs: ctx.timeoutMs, falso: ctx.env.BRAIN_PAINEL_FALSO || null });
+    const timeoutMs = timeoutDaChamada(ctx, papel);
+    const r = await executarClaude({ papel, entrada: null, prompt: texto, cwd: ctx.cwd, env: ctx.env, timeoutMs, falso: ctx.env.BRAIN_PAINEL_FALSO || null });
     if (r.falha) ultimo = `${r.falha}${r.detalhe ? ` (${String(r.detalhe).slice(0, 200)})` : ""}`;
     else {
       const obj = extrairJson(r.texto);
@@ -742,6 +755,9 @@ export async function relatar(o, { gh = ghPadrao, env = process.env } = {}) {
   if (!RE_RODADA.test(o.rodada || "")) throw new ErroDeUso(`--rodada fora do formato: "${o.rodada}"`);
   const agora = env.BRAIN_PAINEL_AGORA ? new Date(env.BRAIN_PAINEL_AGORA) : new Date();
   if (Number.isNaN(agora.getTime())) throw new ErroDeUso("BRAIN_PAINEL_AGORA inválida");
+  const inicioMs = Date.now();
+  const prazoMs = env.BRAIN_RELATOR_PRAZO_MS !== undefined ? Number(env.BRAIN_RELATOR_PRAZO_MS) : PRAZO_TOTAL_MS;
+  if (!Number.isFinite(prazoMs) || prazoMs < 0) throw new ErroDeUso("BRAIN_RELATOR_PRAZO_MS inválido");
   const comum = gitComum(o.cwd);
   const relatos = o.relatos ? resolve(o.cwd, o.relatos) : join(comum, "esteira", "relatos");
   const dirRodada = join(comum, "esteira", "pareceres", o.rodada);
@@ -799,6 +815,8 @@ export async function relatar(o, { gh = ghPadrao, env = process.env } = {}) {
     papeis: pareceres.map((p) => p.papel),
     resumos: Object.fromEntries(pareceres.map((p) => [p.papel, p.resumo])),
     timeoutMs: env.BRAIN_PAINEL_TIMEOUT_MS ? Number(env.BRAIN_PAINEL_TIMEOUT_MS) : TIMEOUT_MS,
+    prazoMs,
+    prazoFinal: inicioMs + prazoMs,
   };
 
   // 3–6. Atalho, ou passada 1, 2ª rodada e passada 2.
