@@ -119,7 +119,7 @@ function ambiente({ workspace = {}, pack = null, spec = "# Spec\n\nUma spec de t
 }
 
 // ---------------------------------------------------------------------------------------------
-console.log("os seis papéis: carregados e conferidos contra a tabela de `### Papel` da spec");
+console.log("os dez papéis: carregados e conferidos contra a tabela de `### Papel` da spec (e a dos quatro novos do #176)");
 {
   const papeis = P.carregarPapeis([P.PASTA_PAPEIS]);
   const tabela = {
@@ -129,13 +129,29 @@ console.log("os seis papéis: carregados e conferidos contra a tabela de `### Pa
     qa: [["spec-feature", "spec-correcao", "qa"], false],
     "dev-dominio": [["spec-feature", "spec-correcao", "plano"], true],
     revisor: [["codigo"], false],
+    // #176: os quatro papéis novos.
+    dados: [["spec-feature", "spec-correcao", "plano"], true],
+    ux: [["spec-feature", "spec-correcao"], false],
+    operacao: [["spec-feature", "spec-correcao", "plano"], false],
+    "norma-dominio": [["spec-feature", "spec-correcao", "plano"], true],
   };
-  afirmar(igual([...papeis.keys()].sort(), Object.keys(tabela).sort()), "as pastas trazem exatamente os seis papéis");
+  afirmar(igual([...papeis.keys()].sort(), Object.keys(tabela).sort()), "as pastas trazem exatamente os dez papéis");
   for (const [id, [etapas, brain]] of Object.entries(tabela)) {
     const p = papeis.get(id);
     afirmar(p && igual(p.etapas, etapas), `${id}: etapas da tabela`);
     afirmar(p && p.precisa_brain === brain, `${id}: precisa_brain ${brain}`);
     afirmar(p && p.mandato.length > 200, `${id}: tem mandato`);
+  }
+  // #176: os mandatos são lidos direto dos arquivos (o objeto carregado só ganha `area`/`exige_pack` na task 3).
+  const texto = (id) => readFileSync(join(P.PASTA_PAPEIS, `${id}.md`), "utf8");
+  for (const id of ["dados", "ux", "operacao", "norma-dominio"]) {
+    afirmar(texto(id).includes("The question you always ask"), `${id}: mandato com a pergunta de sempre`);
+  }
+  for (const [id, termo] of [["seguranca", "LGPD"], ["arquiteto", "Performance"], ["revisor", "Documentation"], ["produto", "Support"]]) {
+    afirmar(texto(id).includes(termo), `${id}: mandato cita ${termo} (critério 3)`);
+  }
+  for (const id of ["arquiteto", "dev-dominio"]) {
+    afirmar(texto(id).includes("Areas the spec declares"), `${id}: confere os "não" de ## Áreas tocadas`);
   }
   const dir = join(tmp, "papeis-ruins");
   gravar(join(dir, "x.md"), "---\nid: y\nnome: n\netapas: [plano]\nprecisa_brain: false\n---\ncorpo\n");
