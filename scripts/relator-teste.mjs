@@ -290,6 +290,24 @@ console.log("R1/R4: atalho, validações da passada 1 e parecer falhou");
   afirmar(m5.relatar("plano-inexistente-20261203T000000").status === 2, "rodada inexistente → 2");
 }
 
+console.log("CA4: escolha de produto da passada 1 chega ao relato e vira item próprio na ata");
+{
+  const m = mundo();
+  const r = m.rodada("spec-feature", { produto: [["alta", "escolher o formato"]], arquiteto: [] });
+  m.casos({
+    "relator:1": {
+      decisoes: [{ achados: [`${r}/produto-1`], tema: "Formato da ata", decisao: "aplicar", porque: "o card não fixa; a.txt:1", descartado: "um comentário por decisão", contradiz_pedido: false, trecho_pedido: null, escolha_de_produto: true }],
+      pontos: [],
+      artefato: { porque: "a spec cobre o pedido", descartado: "—" },
+    },
+  });
+  const s = m.relatar(r, { tema: "Spec" });
+  const d = s.saida?.decisoes?.[0];
+  afirmar(s.status === 0 && s.saida.atalho === false && d?.escolha_de_produto === true && d.fechamento === "consenso" && lerRelato(m, r).decisoes[0].escolha_de_produto === true, `escolha_de_produto da passada 1 vai para o relato gravado (${s.status} ${s.stderr.trim().slice(0, 200)})`);
+  const it = ATA.itensDoRelato(s.saida).find((x) => x.id === d?.id);
+  afirmar(it?.decisao.startsWith("Escolha de produto: ") && it.fechamento === "consenso", "a escolha vira item próprio na ata, mesmo fechada por consenso");
+}
+
 console.log("Prazo total: as passadas cabem abaixo do timeout de Bash da skill");
 {
   const ctx = { prazoFinal: 1000, prazoMs: 1000, timeoutMs: 180_000 };
