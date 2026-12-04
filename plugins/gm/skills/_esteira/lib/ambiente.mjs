@@ -10,7 +10,10 @@
 //   de ciclo de vida do pacote raiz e o `.npmrc` não estão no lockfile. Qualquer um mudado pela branch →
 //   `falhou` (pede olho humano). O instalador recebe só as variáveis de `ENV_INSTALADOR`: tokens e chaves do
 //   ambiente do condutor não chegam aos scripts dos pacotes. `HOME` passa (o instalador precisa dele), então o
-//   que mora em arquivo na casa do usuário continua legível por eles — por isso só roda código já mergeado.
+//   que mora em arquivo na casa do usuário continua legível por eles. A guarda cobre o lockfile, o `package.json`
+//   e a configuração do instalador — não um arquivo do repo que um script de ciclo de vida chame (`node
+//   scripts/x.js` num `postinstall`): esse roda na versão da branch. É o mesmo raio da sessão despachada, que já
+//   roda código da branch com o env inteiro.
 // - a instalação é `spawn` assíncrono, nunca `spawnSync`: o batimento do condutor segue durante ela.
 //
 // CUSTO: o condutor chama isto para a worktree da unidade e para cada worktree de task, sempre com o checkout
