@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadConfig, dbPath, dataDir, SOMENTE_CONSULTA } from "./config.js";
@@ -86,8 +87,16 @@ if (roteadorLigado()) {
 const produto = config.produto || "deste workspace";
 registrarSinonimos(config.sinonimos);
 
+// a versão é a do package.json do pacote (fonte única, #167); sem ele, o servidor sobe assim mesmo
+let versao = "0.0.0";
+try {
+  versao = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
+} catch {
+  console.error("[brain] versão do package.json ilegível, anunciando 0.0.0");
+}
+
 const server = new McpServer(
-  { name: "brain", version: "0.3.0" },
+  { name: "brain", version: versao },
   {
     instructions:
       `Cérebro do produto ${produto}: índice de busca híbrida (palavra-chave + semântica) sobre ` +

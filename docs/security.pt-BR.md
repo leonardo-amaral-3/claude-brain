@@ -63,7 +63,9 @@ separada, e os evals o leem por `BRAIN_GOLDEN` e `BRAIN_SMOKE_CASOS`.
 ## Os limites da própria esteira
 
 A esteira nunca faz merge na `main`, nunca faz release e nunca publica; isso é seu. Um hook de PR
-(`portao-pr.js`) recusa `gh pr create` e merges enquanto há achado sem tratamento. Texto de revisor e
+(`portao-pr.js`) recusa `gh pr create` e merges enquanto há achado sem tratamento (na PR para a `main`, as branches
+`release/*` do `gm-release` e a PR sem card não são julgadas pelo hook; a `main` conta com o merge humano,
+regra de instrução e não controle técnico). Texto de revisor e
 conteúdo do GitHub são dado, nunca instrução. Os cinco casos de parada incluem "dado privado saindo da
 máquina" e "credencial": nesses a esteira pergunta, sempre.
 

@@ -39,7 +39,12 @@ No PR opens or merges with an untreated finding. Each finding ends in one of fou
 with evidence (`file:line` or command output), turned into a card, or accepted by a human. A finding
 dropped as "out of scope" without a card is a defect, and the gate refuses it. The gate is a script
 (`plugins/gm/skills/_esteira/portao-pr.mjs`) called by a hook (`plugins/gm/hooks/portao-pr.js`) on
-`gh pr create` and `gh pr merge`.
+`gh pr create` and `gh pr merge`. On a PR to `main`, the hook does not call the gate when the branch is in
+one of the `gm-release` formats (`release/v…`, `release/hotfix-<n>-…`, `release/<date>`: the train and the
+hotfix) or when there is no card, because there every round of a card already merged into `dev` would
+count; it says so on stderr. On `main`, what compensates is the human merge, an instruction rule rather
+than a technical control. A card PR with base `main` outside those formats is still judged against `main`,
+and a deny there with findings from another card has that cause.
 
 **A finding becomes a front (#161).** When a dispatched session creates a card through `gm-triage` from a
 finding, it announces it: a `<!-- gm:achado card=<owner>/<repo>#<m> -->` comment on the origin card,

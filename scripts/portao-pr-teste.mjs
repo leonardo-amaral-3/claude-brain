@@ -21,7 +21,16 @@ function afirmar(ok, msg) {
 }
 const sha = (t) => createHash("sha256").update(t).digest("hex");
 
-// O `gh` falso: o estado inteiro mora em $GH_FALSO (JSON). `pr comment` acrescenta um comentário do dono.
+// O `gh` falso: o estado inteiro mora em $GH_FALSO (JSON). `pr comment` acrescenta um comentário do login
+// (`e.login`, padrão `dono`) com `url` (id numérico) e `createdAt` de um relógio no estado; `api user` devolve
+// o login; `api -X PATCH repos/<r>/issues/comments/<id> -F body=@<arq>` troca o corpo, anota em `e.patches` e
+// devolve o JSON do REST com `updated_at` do relógio (sem ele com `e.patchSemData`), marca o comentário com
+// `includesCreatedEdit` e guarda a data em `e.editados`, que `api repos/<r>/issues/comments/<id> --jq .updated_at`
+// devolve (`e.editadoErro` → sai 1). `e.prViewOk` (número) → o
+// `pr view` responde essa quantidade de vezes e depois sai 1.
+// `run list` lê `e.runs`, uma lista de estados sucessivos (cada chamada consome o primeiro enquanto houver mais
+// de um); `e.runsErro` (true → o 404 de workflow inexistente; texto → esse stderr) sai 1. `run rerun <id>`
+// acrescenta o id a `e.reruns` (`e.rerunErro` → sai 1).
 const GH_FALSO = `#!/usr/bin/env node
 const fs = require("node:fs");
 const f = process.env.GH_FALSO;
@@ -29,7 +38,13 @@ const e = JSON.parse(fs.readFileSync(f, "utf8"));
 const args = process.argv.slice(2);
 fs.appendFileSync(f + ".chamadas", args.join(" ") + "\\n");
 const [grupo, acao, id] = args;
-if (grupo === "pr" && acao === "view") { process.stdout.write(JSON.stringify(e.pr)); process.exit(0); }
+if (grupo === "pr" && acao === "view") {
+  if (typeof e.prViewOk === "number") {
+    if (e.prViewOk <= 0) { process.stderr.write("HTTP 502: Bad Gateway\\n"); process.exit(1); }
+    e.prViewOk -= 1; fs.writeFileSync(f, JSON.stringify(e));
+  }
+  process.stdout.write(JSON.stringify(e.pr)); process.exit(0);
+}
 if (grupo === "issue" && acao === "view") {
   const i = e.issues[id];
   if (!i) { process.stderr.write("not found\\n"); process.exit(1); }
@@ -37,7 +52,44 @@ if (grupo === "issue" && acao === "view") {
 }
 if (grupo === "pr" && acao === "comment") {
   const corpo = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
-  e.pr.comments.push({ author: { login: "dono" }, authorAssociation: "OWNER", body: corpo });
+  e.relogio = (e.relogio ?? 0) + 1;
+  e.pr.comments.push({ author: { login: e.login ?? "dono" }, authorAssociation: "OWNER", body: corpo,
+    url: "https://github.com/o/r/pull/7#issuecomment-" + (1000 + e.relogio), createdAt: new Date(Date.UTC(2026, 11, 3, 12, 0, e.relogio)).toISOString() });
+  fs.writeFileSync(f, JSON.stringify(e)); process.exit(0);
+}
+if (grupo === "api" && acao === "user") { process.stdout.write((e.login ?? "dono") + "\\n"); process.exit(0); }
+if (grupo === "api" && acao === "-X" && id === "PATCH") {
+  const m = args[3].match(/^repos\\/[^/]+\\/[^/]+\\/issues\\/comments\\/(\\d+)$/);
+  const campo = args[args.indexOf("-F") + 1];
+  const c = m && e.pr.comments.find((x) => String(x.url ?? "").endsWith("#issuecomment-" + m[1]));
+  if (!c || !campo.startsWith("body=@")) { process.stderr.write("HTTP 404: Not Found\\n"); process.exit(1); }
+  c.body = fs.readFileSync(campo.slice("body=@".length), "utf8");
+  (e.patches = e.patches ?? []).push(m[1]);
+  e.relogio = (e.relogio ?? 0) + 1;
+  const editado = new Date(Date.UTC(2026, 11, 3, 12, 0, e.relogio)).toISOString();
+  c.includesCreatedEdit = true;
+  (e.editados = e.editados ?? {})[m[1]] = editado;
+  fs.writeFileSync(f, JSON.stringify(e));
+  process.stdout.write(JSON.stringify({ id: Number(m[1]), body: c.body, created_at: c.createdAt, updated_at: e.patchSemData ? undefined : editado }));
+  process.exit(0);
+}
+if (grupo === "api" && /^repos\\/[^/]+\\/[^/]+\\/issues\\/comments\\/\\d+$/.test(acao) && id === "--jq") {
+  if (e.editadoErro) { process.stderr.write(e.editadoErro + "\\n"); process.exit(1); }
+  const n = acao.split("/").at(-1);
+  if (!(e.editados ?? {})[n]) { process.stderr.write("HTTP 404: Not Found\\n"); process.exit(1); }
+  process.stdout.write(e.editados[n] + "\\n"); process.exit(0);
+}
+if (grupo === "run" && acao === "list") {
+  if (e.runsLixo) { process.stdout.write("<html>not json</html>"); process.exit(0); }
+  if (e.runsErro) { process.stderr.write((e.runsErro === true ? "HTTP 404: workflow portao.yml not found on the default branch" : e.runsErro) + "\\n"); process.exit(1); }
+  const runs = e.runs ?? [[]];
+  const atual = runs[0] ?? [];
+  if (runs.length > 1) { runs.shift(); e.runs = runs; fs.writeFileSync(f, JSON.stringify(e)); }
+  process.stdout.write(JSON.stringify(atual)); process.exit(0);
+}
+if (grupo === "run" && acao === "rerun") {
+  if (e.rerunErro) { process.stderr.write(e.rerunErro + "\\n"); process.exit(1); }
+  (e.reruns = e.reruns ?? []).push(Number(id));
   fs.writeFileSync(f, JSON.stringify(e)); process.exit(0);
 }
 process.stderr.write("gh falso: comando não previsto: " + args.join(" ") + "\\n"); process.exit(64);
@@ -92,7 +144,8 @@ try {
   const A1 = `${RODADA}/revisor-1`;
 
   const estado = join(raiz, "estado.json");
-  const novoEstado = (extra = {}) => writeFileSync(estado, JSON.stringify({ pr: { state: "OPEN", headRefOid: head, comments: [], ...extra.pr }, issues: extra.issues ?? {} }));
+  // Sem `runs`, o `run list` do falso devolve a lista vazia (`sem-execucao`): o check não muda o que o caso testa.
+  const novoEstado = (extra = {}) => writeFileSync(estado, JSON.stringify({ pr: { state: "OPEN", headRefOid: head, headRefName: "feat/117-x", comments: [], ...extra.pr }, issues: extra.issues ?? {}, runs: extra.runs ?? [[]], ...(extra.runsErro ? { runsErro: extra.runsErro } : {}), ...(extra.rerunErro ? { rerunErro: extra.rerunErro } : {}), ...(extra.login ? { login: extra.login } : {}), ...(extra.prViewOk !== undefined ? { prViewOk: extra.prViewOk } : {}) }));
   const lerEstado = () => JSON.parse(readFileSync(estado, "utf8"));
   const rodar = (args, env = {}) => {
     const r = spawnSync(process.execPath, [script, ...args], { cwd: clone, encoding: "utf8", timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: estado, CLAUDE_CONFIG_DIR: casa, ...ambienteGit, ...env } });
@@ -298,20 +351,24 @@ try {
     gravarPareceres(head);
     writeFileSync(tratamentoArq, `${A1}: corrigido em ${correcao.slice(0, 9)}\n`);
     local(["--tratamento", tratamentoArq]);
+    const veredito = () => JSON.parse(readFileSync(join(comum, "vereditos", `${head}.json`), "utf8"));
+    afirmar(veredito().tratamento_sha256 === sha(corpoG4(`${A1}: corrigido em ${correcao.slice(0, 9)}`)), "o --local grava no veredito o sha256 do corpo do tratamento que julgou (com o marcador da rodada)");
+    const pub = (extra = []) => rodar(["--publicar", ...base, "--pr", "7", "--tratamento", tratamentoArq, ...extra]);
     novoEstado();
-    const p1 = rodar(["--publicar", ...base, "--pr", "7"]);
-    afirmar(p1.r.status === 0 && p1.saida.publicados.length === 2 && lerEstado().pr.comments.length === 2, "publica um gm:parecer por papel");
-    afirmar(lerEstado().pr.comments.every((c) => /^<!-- gm:parecer id=codigo-/.test(c.body)), "cada comentário leva o marcador gm:parecer id=<id_parecer>");
-    const p2 = rodar(["--publicar", ...base, "--pr", "7"]);
-    afirmar(p2.r.status === 0 && p2.saida.publicados.length === 0 && lerEstado().pr.comments.length === 2, "publicação idempotente: não duplica");
+    const p1 = pub();
+    const parecerComs = () => lerEstado().pr.comments.filter((c) => c.body.includes("gm:parecer"));
+    afirmar(p1.r.status === 0 && p1.saida.publicados.length === 2 && parecerComs().length === 2, "publica um gm:parecer por papel");
+    afirmar(parecerComs().every((c) => /^<!-- gm:parecer id=codigo-/.test(c.body)), "cada comentário leva o marcador gm:parecer id=<id_parecer>");
+    const p2 = pub();
+    afirmar(p2.r.status === 0 && p2.saida.publicados.length === 0 && parecerComs().length === 2, "publicação idempotente: não duplica");
     novoEstado({ pr: { headRefOid: "f".repeat(40) } });
-    const outro = rodar(["--publicar", ...base, "--pr", "7"]);
+    const outro = pub();
     afirmar(outro.r.status === 1 && outro.saida.falhas.some((f) => f.startsWith("veredito local")) && lerEstado().pr.comments.length === 0, "veredito local de outro sha não vale, e nada é publicado");
     // O veredito prende o conteúdo: um parecer trocado depois do --local não é publicado com o veredito velho.
     novoEstado();
     const arqRevisor = join(comum, "pareceres", RODADA, "revisor.json");
     writeFileSync(arqRevisor, JSON.stringify({ ...JSON.parse(readFileSync(arqRevisor, "utf8")), achados: [] }));
-    const trocado = rodar(["--publicar", ...base, "--pr", "7"]);
+    const trocado = pub();
     afirmar(trocado.r.status === 1 && trocado.saida.falhas.some((f) => f.includes("mudaram depois do --local")) && lerEstado().pr.comments.length === 0, "parecer trocado depois do --local → recusa, nada publicado");
     // Transição: o --publicar só aceita "nada a publicar" com o veredito de transição do --local no head.
     rmSync(join(comum, "pareceres"), { recursive: true, force: true });
@@ -321,17 +378,243 @@ try {
     afirmar(local().saida?.condicoes?.transicao === true, "--local sem pareceres → transição, com veredito gravado");
     const transicao = rodar(["--publicar", ...base, "--pr", "7"]);
     afirmar(transicao.r.status === 0 && transicao.saida.publicados.length === 0 && lerEstado().pr.comments.length === 0, "transição com veredito → sai 0 sem publicar nada");
+    const transicaoTrat = pub();
+    afirmar(transicaoTrat.r.status === 0 && transicaoTrat.saida.tratamento === null && transicaoTrat.saida.notas.includes("transição: o tratamento segue a regra antiga (gm:g4 sem rodada); não publicado") && lerEstado().pr.comments.length === 0, "transição com --tratamento → 0, nada publicado, com a nota");
     gravarPareceres(head);
     local(["--tratamento", tratamentoArq]);
-    const chamadas = readFileSync(estado + ".chamadas", "utf8").split("\n");
-    afirmar(chamadas.filter((c) => c.startsWith("pr comment")).length === 2, "a única escrita do script é `gh pr comment`");
+  }
+
+  console.log("--publicar: o tratamento (gm:g4 rodada=)");
+  {
+    const linhaOk = `${A1}: corrigido em ${correcao.slice(0, 9)}\n`;
+    const preparar = (texto = linhaOk) => {
+      gravarPareceres(head);
+      writeFileSync(tratamentoArq, texto);
+      const l = local(["--tratamento", tratamentoArq]);
+      if (l.r.status !== 0) throw new Error(`--local de preparo: ${l.r.stdout}${l.r.stderr}`);
+    };
+    const pub = (extra = []) => rodar(["--publicar", ...base, "--pr", "7", "--tratamento", tratamentoArq, ...extra]);
+    const g4s = () => lerEstado().pr.comments.filter((c) => c.body.includes(`gm:g4 rodada=${RODADA}`));
+    const patches = () => lerEstado().patches ?? [];
+    const esperado = (texto) => `<!-- gm:g4 rodada=${RODADA} -->\n${texto}`;
+
+    preparar();
+    novoEstado();
+    const t1 = pub();
+    afirmar(t1.r.status === 0 && t1.saida.tratamento === "publicado" && g4s().length === 1 && g4s()[0].body === esperado(linhaOk), "publica 1 gm:g4 rodada= com o corpo julgado pelo --local");
+    afirmar(lerEstado().pr.comments.at(-1).body.includes(`gm:g4 rodada=${RODADA}`), "o gm:g4 é o último comentário, depois dos gm:parecer");
+    const t2 = pub();
+    afirmar(t2.r.status === 0 && t2.saida.tratamento === "igual" && g4s().length === 1 && patches().length === 0, "2ª execução: corpo igual → nem comentário novo nem PATCH");
+
+    // Corpo diferente, último da rodada do próprio login → edita esse.
+    const linhaNova = `${linhaOk}revisado de novo\n`;
+    preparar(linhaNova);
+    const total = lerEstado().pr.comments.length;
+    const t3 = pub();
+    afirmar(t3.r.status === 0 && t3.saida.tratamento === "atualizado" && patches().length === 1 && lerEstado().pr.comments.length === total && g4s()[0].body === esperado(linhaNova), "último da rodada do próprio login com corpo diferente → um PATCH, nenhum comentário novo");
+    afirmar(readFileSync(estado + ".chamadas", "utf8").includes(`api -X PATCH repos/o/r/issues/comments/${g4s()[0].url.split("-").at(-1)} -F body=@`), "o PATCH usa o id numérico da url do comentário");
+    afirmar(t3.saida.notas.includes(`tratamento: o comentário ${g4s()[0].url.split("-").at(-1)} (do login do gh) foi editado; o GitHub guarda o corpo anterior`), "a edição por PATCH aparece na saída com o id do comentário");
+
+    // Último da rodada de OUTRO autor permitido → cria um novo, o dele intacto.
+    const deOutro = { author: { login: "outro" }, authorAssociation: "MEMBER", body: esperado(linhaOk), url: "https://github.com/o/r/pull/7#issuecomment-555", createdAt: "2026-12-03T11:00:00Z" };
+    novoEstado({ pr: { comments: [deOutro] } });
+    const comDois = ["--autores", "dono,outro"];
+    gravarPareceres(head);
+    local(["--tratamento", tratamentoArq, ...comDois]);
+    const t4 = pub(comDois);
+    afirmar(t4.r.status === 0 && t4.saida.tratamento === "publicado" && patches().length === 0 && g4s().length === 2 && g4s()[0].body === deOutro.body && g4s().at(-1).author.login === "dono" && g4s().at(-1).body === esperado(linhaNova), "último da rodada de outro autor permitido → comentário novo do dono, nenhum PATCH, o dele intacto");
+
+    // gm:g4 da rodada de autor NÃO permitido é ignorado: o do dono é criado.
+    novoEstado({ pr: { comments: [{ ...deOutro, author: { login: "intruso" }, authorAssociation: "NONE", body: esperado("x: y\n") }] } });
+    const t5 = pub();
+    afirmar(t5.r.status === 0 && t5.saida.tratamento === "publicado" && patches().length === 0 && g4s().length === 2 && g4s().at(-1).author.login === "dono", "gm:g4 da rodada de autor não permitido é ignorado (cria o do dono)");
+
+    // Recusas antes de qualquer escrita.
+    novoEstado();
+    writeFileSync(tratamentoArq, `${linhaNova}mais uma linha\n`);
+    const t6 = pub();
+    afirmar(t6.r.status === 1 && t6.saida.falhas.includes("tratamento: o arquivo mudou depois do --local (rode --local de novo)") && lerEstado().pr.comments.length === 0, "arquivo trocado depois do --local → 1, nenhuma escrita (nem gm:parecer)");
+    rmSync(tratamentoArq);
+    const t6b = pub();
+    afirmar(t6b.r.status === 1 && t6b.saida.falhas.includes("tratamento: o arquivo julgado pelo --local não existe mais (rode --local de novo)") && lerEstado().pr.comments.length === 0, "arquivo apagado depois do --local → 1, nenhuma escrita (nem gm:parecer)");
+    writeFileSync(tratamentoArq, linhaNova);
+    const t7 = rodar(["--publicar", ...base, "--pr", "7"]);
+    afirmar(t7.r.status === 1 && t7.saida.falhas.includes("tratamento: o --local julgou um tratamento; passe o mesmo arquivo em --tratamento") && lerEstado().pr.comments.length === 0, "veredito com tratamento e --publicar sem --tratamento → 1, nenhuma escrita");
+    const arqVeredito = join(comum, "vereditos", `${head}.json`);
+    const { tratamento_sha256: _, ...antigo } = JSON.parse(readFileSync(arqVeredito, "utf8"));
+    writeFileSync(arqVeredito, JSON.stringify(antigo));
+    const t8 = pub();
+    afirmar(t8.r.status === 1 && t8.saida.falhas.some((f) => f.startsWith("tratamento: o arquivo mudou")) && lerEstado().pr.comments.length === 0, "veredito antigo (sem tratamento_sha256) e --tratamento → 1, nenhuma escrita");
+    afirmar(readFileSync(estado + ".chamadas", "utf8").split("\n").filter((c) => c.startsWith("api user")).length === 2, "o login do gh só é lido quando o último gm:g4 da rodada tem corpo diferente (os dois casos acima)");
+
+    // O --local seguinte do --so-comentarios parte de um veredito do head com o tratamento de hoje.
+    preparar();
+  }
+
+  console.log("--publicar: reexecução do check portao");
+  {
+    const linhaOk = `${A1}: corrigido em ${correcao.slice(0, 9)}\n`;
+    const preparar = () => {
+      gravarPareceres(head);
+      writeFileSync(tratamentoArq, linhaOk);
+      const l = local(["--tratamento", tratamentoArq]);
+      if (l.r.status !== 0) throw new Error(`--local de preparo: ${l.r.stdout}${l.r.stderr}`);
+    };
+    const pub = (env = {}) => rodar(["--publicar", ...base, "--pr", "7", "--tratamento", tratamentoArq], env);
+    // Os comentários do falso nascem em 2026-12-03T12:00:0N; ANTES e DEPOIS ficam dos dois lados.
+    const ANTES = "2026-12-03T11:00:00Z";
+    const DEPOIS = "2026-12-03T13:00:00Z";
+    const corrida = (status, conclusion, startedAt, extra = {}) => ({ databaseId: 900, status, conclusion, event: "pull_request", headBranch: "feat/117-x", startedAt, createdAt: "2026-12-03T10:00:00Z", ...extra });
+    const chamadas = () => (existsSync(estado + ".chamadas") ? readFileSync(estado + ".chamadas", "utf8").split("\n").filter(Boolean) : []);
+    const desde = (n) => chamadas().slice(n);
+    const lists = (cs) => cs.filter((c) => c.startsWith("run list ")).length;
+    const reruns = () => lerEstado().reruns ?? [];
+    const comEstado = (mudar) => { const e = lerEstado(); mudar(e); writeFileSync(estado, JSON.stringify(e)); };
+
+    preparar();
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]] });
+    let n = chamadas().length;
+    const c1 = pub();
+    afirmar(c1.r.status === 0 && c1.saida.check?.acao === "reexecutado" && c1.saida.check.run === 900 && reruns().length === 1 && reruns()[0] === 900, "publicou + execução completed/failure iniciada antes → um run rerun com o id, `reexecutado`");
+    afirmar(desde(n).some((c) => c === "run rerun 900 --repo o/r") && desde(n).some((c) => c.startsWith(`run list --repo o/r --workflow portao.yml --commit ${head} `)), "o run list filtra pelo workflow portao.yml e pelo head; o rerun leva o repo");
+
+    novoEstado({ runs: [[corrida("completed", "success", ANTES)]] });
+    const c2 = pub();
+    afirmar(c2.r.status === 0 && c2.saida.check?.acao === "reexecutado" && reruns().length === 1, "completed/success iniciada antes de um gm:parecer → rerun (verde anterior não vale)");
+
+    // Nada novo a publicar: a sessão que morreu entre publicar e reexecutar.
+    novoEstado();
+    pub();
+    comEstado((e) => { e.runs = [[corrida("completed", "failure", ANTES)]]; });
+    const c3 = pub();
+    afirmar(c3.r.status === 0 && c3.saida.publicados.length === 0 && c3.saida.tratamento === "igual" && c3.saida.check?.acao === "reexecutado" && reruns().length === 1, "nada novo + completed/failure iniciada antes do último comentário → rerun");
+    comEstado((e) => { e.runs = [[corrida("completed", "failure", DEPOIS)]]; e.reruns = []; });
+    const c4 = pub();
+    afirmar(c4.r.status === 0 && c4.saida.check?.acao === "ja-le" && c4.saida.check.run === 900 && reruns().length === 0, "nada novo + completed/failure iniciada depois do último comentário (vermelho de verdade) → nenhum rerun, `ja-le`");
+
+    // Logo depois de um rerun, a tentativa nova começou depois dos comentários.
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)], [corrida("completed", "failure", DEPOIS, { attempt: 2 })]] });
+    const c5a = pub();
+    const c5b = pub();
+    afirmar(c5a.saida?.check?.acao === "reexecutado" && c5b.r.status === 0 && c5b.saida.check?.acao === "ja-le" && reruns().length === 1, "segundo --publicar logo depois de um rerun (startedAt posterior) → nenhum rerun");
+
+    // Tratamento editado por PATCH: o createdAt não muda, e uma execução que começou entre ele e a edição leu o
+    // corpo antigo. O marco é o updated_at do PATCH.
+    {
+      const linhaEditada = `${linhaOk}editado depois do check\n`;
+      novoEstado();
+      pub();
+      const criadoEm = lerEstado().pr.comments.at(-1).createdAt;
+      const entre = new Date(Date.parse(criadoEm) + 500).toISOString();
+      comEstado((e) => { e.runs = [[corrida("completed", "failure", entre)]]; e.reruns = []; });
+      writeFileSync(tratamentoArq, linhaEditada);
+      local(["--tratamento", tratamentoArq]);
+      const cp = pub();
+      afirmar(cp.r.status === 0 && cp.saida.tratamento === "atualizado" && cp.saida.check?.acao === "reexecutado" && reruns().length === 1, "tratamento editado por PATCH depois de uma execução posterior ao createdAt → rerun (o marco é o updated_at)");
+      writeFileSync(tratamentoArq, linhaOk);
+      local(["--tratamento", tratamentoArq]);
+      comEstado((e) => { e.patchSemData = true; e.runs = [[corrida("completed", "failure", DEPOIS)]]; e.reruns = []; });
+      const cq = pub();
+      afirmar(cq.r.status === 0 && cq.saida.tratamento === "atualizado" && cq.saida.check?.acao === "reexecutado" && reruns().length === 1, "PATCH sem updated_at na resposta → marco conservador: a execução concluída é reexecutada");
+      // A chamada do PATCH não reexecutou (a execução ainda rodava, ou a sessão morreu): o --publicar repetido
+      // vê "igual", e o marco tem de vir da data da edição relida, não do createdAt.
+      writeFileSync(tratamentoArq, linhaEditada);
+      local(["--tratamento", tratamentoArq]);
+      comEstado((e) => { delete e.patchSemData; e.runs = [[corrida("in_progress", null, entre)]]; e.reruns = []; });
+      const cr1 = pub({ BRAIN_PORTAO_ESPERA_S: "0" });
+      comEstado((e) => { e.runs = [[corrida("completed", "failure", entre)]]; });
+      const cr2 = pub();
+      afirmar(cr1.r.status === 1 && cr1.saida.check?.acao === "em-andamento" && cr2.r.status === 0 && cr2.saida.tratamento === "igual" && cr2.saida.check?.acao === "reexecutado" && reruns().length === 1, "PATCH, execução entre o createdAt e a edição ainda rodando (1), --publicar de novo → igual e reexecutada (o marco é a data da edição relida)");
+      afirmar(readFileSync(estado + ".chamadas", "utf8").includes(`api repos/o/r/issues/comments/${lerEstado().pr.comments.find((c) => c.includesCreatedEdit).url.split("-").at(-1)} --jq .updated_at`), "a data da edição vem do REST do comentário (`--jq .updated_at`)");
+      comEstado((e) => { e.editadoErro = "HTTP 502: Bad Gateway"; e.reruns = []; });
+      const cr3 = pub();
+      afirmar(cr3.r.status === 1 && cr3.saida.check?.acao === "erro" && cr3.saida.falhas.some((f) => f.startsWith("check: não consegui ler a data da edição do comentário")) && reruns().length === 0, "data da edição ilegível → 1 com `check:`, nenhum rerun, rodar de novo");
+      writeFileSync(tratamentoArq, linhaOk);
+      local(["--tratamento", tratamentoArq]);
+      preparar();
+    }
+
+    // gh pr view que falha depois das escritas → falha `check:` e código 1, não código 2.
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]], prViewOk: 1 });
+    const cv = pub();
+    afirmar(cv.r.status === 1 && cv.saida?.check?.acao === "erro" && cv.saida.falhas.some((f) => f.startsWith("check: gh pr view falhou antes de reexecutar o check: HTTP 502")) && reruns().length === 0, "gh pr view que falha antes de reexecutar → 1 com `check:`, rodar de novo");
+
+    novoEstado({ runs: [[corrida("queued", null, null)]] });
+    const c6 = pub();
+    afirmar(c6.r.status === 0 && c6.saida.check?.acao === "ja-le" && reruns().length === 0, "execução na fila (`queued`) → nenhum rerun, `ja-le`");
+
+    novoEstado({ runs: [[corrida("in_progress", null, DEPOIS)]] });
+    n = chamadas().length;
+    const c7 = pub({ BRAIN_PORTAO_ESPERA_S: "30", BRAIN_PORTAO_INTERVALO_S: "1" });
+    afirmar(c7.r.status === 0 && c7.saida.check?.acao === "ja-le" && reruns().length === 0 && lists(desde(n)) === 1, "in_progress iniciada depois → nenhum rerun, sem esperar (um só run list)");
+
+    novoEstado({ runs: [[corrida("in_progress", null, ANTES)], [corrida("completed", "failure", ANTES)]] });
+    n = chamadas().length;
+    const c8 = pub({ BRAIN_PORTAO_ESPERA_S: "5", BRAIN_PORTAO_INTERVALO_S: "1" });
+    afirmar(c8.r.status === 0 && c8.saida.check?.acao === "reexecutado" && reruns().length === 1 && lists(desde(n)) === 2, "in_progress iniciada antes, depois completed → espera e reexecuta");
+
+    novoEstado({ runs: [[corrida("in_progress", null, ANTES)]] });
+    const c9 = pub({ BRAIN_PORTAO_ESPERA_S: "1", BRAIN_PORTAO_INTERVALO_S: "1" });
+    afirmar(c9.r.status === 1 && c9.saida.check?.acao === "em-andamento" && c9.saida.falhas.some((f) => f.startsWith("check: a execução 900 do portao começou antes dos comentários e ainda roda")) && reruns().length === 0, "in_progress iniciada antes e sempre → 1 com `check:` e `em-andamento`");
+
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES, { headBranch: "feat/70-outro" }), corrida("completed", "failure", ANTES, { databaseId: 901, event: "push" })]] });
+    const c10 = pub();
+    afirmar(c10.r.status === 0 && c10.saida.check?.acao === "sem-execucao" && reruns().length === 0, "execução de outra headBranch (ou de outro evento) → ignorada");
+
+    novoEstado({ runs: [[]] });
+    n = chamadas().length;
+    const c11 = pub({ BRAIN_PORTAO_ESPERA_S: "30" });
+    afirmar(c11.r.status === 0 && c11.saida.check?.acao === "sem-execucao" && lists(desde(n)) === 1 && c11.saida.notas.some((x) => x.startsWith(`nenhuma execução do portao para o head ${head.slice(0, 9)}`)), "lista vazia → 0, `sem-execucao`, sem esperar (uma só chamada a run list)");
+
+    novoEstado({ runsErro: true });
+    const c12 = pub();
+    afirmar(c12.r.status === 0 && c12.saida.check?.acao === "sem-workflow" && c12.saida.notas.includes("o repo não tem o workflow portao.yml na branch padrão: nada a reexecutar"), "workflow inexistente (404) → 0, `sem-workflow`");
+    novoEstado({ runsErro: "HTTP 502: Bad Gateway" });
+    const c12b = pub();
+    afirmar(c12b.r.status === 1 && c12b.saida.check?.acao === "erro" && c12b.saida.falhas.some((f) => f.startsWith("check: gh run list falhou: HTTP 502")), "outra falha do run list → 1, `erro`, rodar de novo");
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]] });
+    comEstado((e) => { e.runsLixo = true; });
+    const c12d = pub();
+    afirmar(c12d.r.status === 1 && c12d.saida?.check?.acao === "erro" && c12d.saida.falhas.some((f) => f.startsWith("check: gh run list falhou: gh run list: resposta que não é JSON") && f.includes("rode --publicar de novo")), "run list que não responde JSON depois das escritas → 1 com `check:`, rodar de novo (não código 2)");
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]], rerunErro: "HTTP 403: forbidden" });
+    const c12c = pub();
+    afirmar(c12c.r.status === 1 && c12c.saida.check?.acao === "erro" && c12c.saida.falhas.some((f) => f.startsWith("check: gh run rerun falhou: HTTP 403")), "run rerun que falha → 1, `erro`, rodar de novo");
+
+    const { configDaEspera } = await import(script);
+    const padrao = configDaEspera({});
+    afirmar(padrao.espera === 120 && padrao.intervalo === 10, "padrões: espera 120 s, intervalo 10 s");
+    afirmar(configDaEspera({ BRAIN_PORTAO_ESPERA_S: "99999", BRAIN_PORTAO_INTERVALO_S: "61" }).espera === 120 && configDaEspera({ BRAIN_PORTAO_INTERVALO_S: "61" }).intervalo === 10, "BRAIN_PORTAO_ESPERA_S=99999 (e intervalo acima do teto) cai no padrão");
+    afirmar(configDaEspera({ BRAIN_PORTAO_ESPERA_S: "-1", BRAIN_PORTAO_INTERVALO_S: "x" }).espera === 120 && configDaEspera({ BRAIN_PORTAO_ESPERA_S: "600", BRAIN_PORTAO_INTERVALO_S: "0" }).espera === 600 && configDaEspera({ BRAIN_PORTAO_INTERVALO_S: "0" }).intervalo === 0, "negativo ou não inteiro → padrão; 600 e 0 valem");
+
+    // Recusa antes de qualquer escrita: nem o run list roda.
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]] });
+    writeFileSync(tratamentoArq, `${linhaOk}trocado\n`);
+    n = chamadas().length;
+    const c13 = pub();
+    afirmar(c13.r.status === 1 && c13.saida.check === null && lists(desde(n)) === 0 && reruns().length === 0, "--publicar recusado → nenhuma chamada a run list, `check` null");
+    writeFileSync(tratamentoArq, linhaOk);
+
+    // Transição: nada reexecutado.
+    rmSync(join(comum, "pareceres"), { recursive: true, force: true });
+    rmSync(join(comum, "vereditos"), { recursive: true, force: true });
+    local();
+    novoEstado({ runs: [[corrida("completed", "failure", ANTES)]] });
+    n = chamadas().length;
+    const c14 = rodar(["--publicar", ...base, "--pr", "7"]);
+    afirmar(c14.r.status === 0 && c14.saida.condicoes.transicao === true && c14.saida.check?.acao === "transicao" && c14.saida.notas.includes("transição: o check segue a regra antiga; nada reexecutado") && desde(n).every((c) => !c.startsWith("run ")), "transição com veredito verde → 0, `check.acao=transicao`, nenhum run list nem run rerun");
+
+    const escritas = chamadas().filter((c) => !/^(pr view|issue view|api user|run list|api repos\/\S+ --jq) /.test(c));
+    const tipos = ["pr comment ", "api -X PATCH ", "run rerun "];
+    afirmar(escritas.length > 0 && escritas.every((c) => tipos.some((t) => c.startsWith(t))) && tipos.every((t) => escritas.some((c) => c.startsWith(t))), "as escritas do script são `pr comment`, `api -X PATCH` e `run rerun`");
+    preparar();
   }
 
   console.log("--so-comentarios (o check do CI)");
   {
     // Os pareceres e o veredito moram na máquina; o CI só tem os comentários.
     novoEstado();
-    rodar(["--publicar", ...base, "--pr", "7"]);
+    rodar(["--publicar", ...base, "--pr", "7", "--tratamento", tratamentoArq]);
+    { const e = lerEstado(); e.pr.comments = e.pr.comments.filter((c) => !c.body.includes("gm:g4")); writeFileSync(estado, JSON.stringify(e)); }
     rmSync(join(comum, "pareceres"), { recursive: true, force: true });
     rmSync(join(comum, "vereditos"), { recursive: true, force: true });
     const g4 = { author: { login: "dono" }, authorAssociation: "OWNER", body: corpoG4(`${A1}: corrigido em ${correcao.slice(0, 9)}`) };
@@ -343,6 +626,20 @@ try {
     const verde = ci();
     afirmar(verde.r.status === 0 && verde.saida.ok && verde.saida.rodada === RODADA, "pareceres nos comentários + tratamento válido → verde, sem ler a pasta local");
     afirmar(!existsSync(join(raiz, "nao-existe")), "não lê nem cria <CLAUDE_HOME>");
+    // Da config, o hook só leva os `autores`: um `por_etapa.codigo` mais curto não afrouxa os papéis do CI.
+    {
+      const ws = join(raiz, "workspaces-papeis.json");
+      writeFileSync(ws, JSON.stringify({ workspaces: [{ nome: "t", prefixo: raiz, autores: ["dono"], painel: { por_etapa: { codigo: ["revisor"] } } }] }));
+      const hook = () => rodar(["--so-comentarios", "--autores-da-config", "--repo", "o/r", "--base", "dev", "--pr", "7"], { BRAIN_WORKSPACES: ws });
+      afirmar(hook().r.status === 0, "--autores-da-config com todos os pareceres → verde");
+      const completo = lerEstado();
+      const soRevisor = lerEstado();
+      soRevisor.pr.comments = soRevisor.pr.comments.filter((c) => !c.body.includes("gm:parecer") || /revisor/.test(c.body.match(/gm:parecer\s+id=(\S+)/)?.[1] ?? ""));
+      writeFileSync(estado, JSON.stringify(soRevisor));
+      const curto = hook();
+      afirmar(curto.r.status === 1 && curto.saida.falhas.some((f) => /^pareceres:/.test(f)), "--autores-da-config com `por_etapa.codigo` mais curto no workspace: os papéis seguem os do CI → recusa");
+      writeFileSync(estado, JSON.stringify(completo));
+    }
     afirmar(verde.saida.notas.some((n) => /QA e falas/.test(n)) && verde.saida.condicoes.qa === undefined, "não confere QA nem falas, e a saída diz isso");
     const e = comG4(); poe(e, { ...g4, author: { login: "intruso" }, authorAssociation: "NONE" });
     afirmar(ci().r.status === 1, "gm:g4 de autor não permitido é ignorado → recusa");
@@ -356,6 +653,22 @@ try {
     afirmar(legado(g4Antigo(head, ["| a1 | x.mjs:1 | talvez |"])).r.status === 1, "transição: achado sem tratamento no gm:g4 antigo → recusa");
     afirmar(legado(g4Antigo("0".repeat(40), [])).r.status === 1, "transição: Head final que não é o head → recusa");
     afirmar(legado(g4Antigo(head, []), "NONE", "intruso").r.status === 1, "transição: gm:g4 de autor não permitido → recusa");
+
+    // O hook, na máquina: `--autores-da-config` lê os `autores` do workspace (repo de organização: o dono não é gente).
+    const wsArq = join(raiz, "workspaces.json");
+    const doHook = (corpo, login, flag = true) => {
+      novoEstado({ pr: { comments: [{ author: { login }, authorAssociation: "MEMBER", body: corpo }] } });
+      return rodar(["--so-comentarios", ...(flag ? ["--autores-da-config"] : []), "--repo", "o/r", "--base", "dev", "--pr", "7"], { BRAIN_WORKSPACES: wsArq });
+    };
+    const valido = g4Antigo(head, [`| a1 | x.mjs:1 | corrigido em ${correcao.slice(0, 9)} |`]);
+    writeFileSync(wsArq, JSON.stringify({ workspaces: [{ nome: "t", prefixo: raiz, autores: ["pessoa"] }] }));
+    afirmar(doHook(valido, "pessoa").r.status === 0, "--autores-da-config: gm:g4 de autor configurado no workspace → verde");
+    const fora = doHook(valido, "intruso");
+    afirmar(fora.r.status === 1 && fora.saida.falhas.some((f) => /autores: pessoa/.test(f)), "--autores-da-config: gm:g4 de autor de fora → recusa, e a falha diz quem pode");
+    afirmar(doHook(valido, "pessoa", false).r.status === 1, "sem a flag (o CI), a config não é lida: só o dono do repo");
+    writeFileSync(wsArq, JSON.stringify({ workspaces: [{ nome: "t", prefixo: raiz }] }));
+    const semAutores = doHook(valido, "pessoa");
+    afirmar(semAutores.r.status === 1 && semAutores.saida.falhas.some((f) => /autores: o\)/.test(f)), "workspace sem `autores`: vale o dono do repo, e a falha mostra isso");
   }
 
   console.log("uso");

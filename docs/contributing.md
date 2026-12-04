@@ -37,6 +37,31 @@ red, and `2` means the measurement did not happen (also red).
 
 No test calls `claude`, `codex` or `gh` for real, and none touches the network or your `~/.claude`.
 
+## Releasing
+
+- The version lives in `packages/brain-mcp/package.json`. `package-lock.json`, both `plugin.json` and
+  both entries of `.claude-plugin/marketplace.json` carry the same number, the MCP server reads it at
+  runtime, and `node scripts/plugins-teste.mjs` fails when they differ. Bump them together, on a card
+  branch, before the release PR.
+- Semver: a new feature bumps the minor, a fix the patch. A hotfix to `main` bumps the patch in its own
+  PR.
+- The release tag is `v<that version>` (e.g. `v0.2.0`) on `main` after the release PR merges — not the
+  calendar tag the `release` skill uses by default (this repo declares it in `CLAUDE.md`, item
+  **Tag do release**).
+- The `v0.2.0` notes carry one line telling whoever already had the `gm` plugin installed to reinstall
+  it: `main` already announced `gm` 0.2.0 with older content, and a client that compares numbers may
+  not update.
+- Before the first semver release, the maintainer protects the `v*` tags in the repository settings (the
+  tag checks above are instructions to the `release` skill, not code).
+- `npm publish` runs **after** the merge into `main`, by hand, by the maintainer (the npm account has
+  2FA), inside `packages/brain-mcp`, from a checkout where `git status --porcelain` is empty and `HEAD`
+  is the tag (`git rev-parse HEAD` = `git rev-parse v<version>^{}`). Before it: `node
+  scripts/plugins-teste.mjs` exits `0`; `rm -rf dist && npm ci && npm run build`, then `npm run smoke`
+  against the maintainer's own config and index (the smoke starts the server and checks that
+  `initialize` announces the version); `npm pack --dry-run` lists what goes out. `dist/` is not
+  versioned, so a stale build would otherwise be published, and npm never accepts the same number
+  twice. Nothing in the pipeline publishes.
+
 ## What never goes in
 
 The repo is public. No customer, company or product data: not in specs, fixtures, goldens, commit

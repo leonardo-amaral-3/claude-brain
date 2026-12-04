@@ -40,7 +40,7 @@ esteira ─────── entende (consulta o cérebro), divide em frentes,
         🧪 Validação em Dev (itens [comando] e [humano])
      ▼
 /gm-release ─── o trem: fila no corte → G5 por trem → PR do corte → main →
-        🚂 → ✅   tag calver → notas → verificação pós-deploy (do humano)
+        🚂 → ✅   tag (calver, ou a Tag do release do CLAUDE.md) → notas → verificação pós-deploy (do humano)
 ```
 
 Os cinco gates continuam, e o que mudou foi quem os atravessa. **G1** (critérios de aceite) e **G3**
@@ -261,9 +261,19 @@ formas, escrita no comentário `<!-- gm:g4 rodada=<rodada> -->`, uma linha por i
 
 Achado largado como “fora do escopo” sem card é defeito, e o portão recusa. Quem recusa é um script
 (`plugins/gm/skills/_esteira/portao-pr.mjs`) chamado por um hook (`plugins/gm/hooks/portao-pr.js`) em `gh pr create` e
-`gh pr merge`, e o `merge-dev.mjs` só aceita o G4 de **autor com escrita no repo**: comentário forjado
+`gh pr merge`. Na PR para a `main`, o hook não chama o portão quando a branch está num dos formatos do
+`gm-release` (`release/v…`, `release/hotfix-<n>-…`, `release/<data>`: o trem e o hotfix) ou quando não há
+card, porque ali toda rodada de card já mesclado na `dev` contaria; ele diz isso no stderr. Na `main`, o
+que compensa é o merge humano, regra de instrução e não controle técnico. Uma PR de card com base `main`
+fora desses formatos segue julgada contra a `main`, e um deny com achados de outro card ali tem essa causa.
+O `merge-dev.mjs` só aceita o G4 de **autor com escrita no repo**: comentário forjado
 de quem não está na lista de `autores` da política não conta. Em um repo com a `dev` protegida, o mesmo
 script pode ser o status check.
+
+Depois de aberta a PR, o `portao-pr.mjs --publicar` publica os pareceres e o tratamento (os mesmos bytes
+que o `--local` julgou) e reexecuta o check `portao` quando a execução dele é anterior a esses
+comentários. O tratamento e os critérios que o `--local` recebe moram por card, em
+`<git-common-dir>/esteira/card/<card>/` (`tratamento.md` e `criterios.json`), a pasta que o hook lê.
 
 **Sem validação local verde no head, a PR do card não abre.** Com `--card` e sinal de esteira (o
 `--exigir-qa`, que o passo `entregar` sempre passa, ou as pastas `<git-common-dir>/esteira/pareceres/` ou

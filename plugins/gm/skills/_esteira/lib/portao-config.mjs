@@ -1,16 +1,19 @@
 // O que o portão da F2 lê da config efetiva (`### Config` do contrato): os papéis da etapa `codigo`, os
-// `autores` e o `qa`. A CLI `painel --cwd` é da F1; enquanto ela não responde, vale o padrão escrito no
-// contrato, e a saída diz isso (`origem`). Nunca uma lista vazia: sem papéis o portão aprovaria no vazio.
+// `autores` e o `qa`. Quem responde é o modo de consulta do resolvedor da config (`config-efetiva.cjs painel
+// --cwd <dir> [--repo <owner/repo>]`), o mesmo que o `painel.mjs` usa por dentro. Quando ele não responde
+// (sem preset, no CI, sem o arquivo), vale o padrão escrito no contrato, e a saída diz isso (`origem`).
+// Nunca uma lista vazia: sem papéis o portão aprovaria no vazio.
 //
 // Tudo que toca o mundo (rodar a CLI) entra por `executar`, injetável; o resto é puro.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { acharConfigEfetiva } from "./caminhos.mjs";
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
-// `skills/_esteira/painel.mjs`: a CLI da F1, um nível acima de `lib/`, no repo e na instalação.
-export const PAINEL_CLI = join(AQUI, "..", "painel.mjs");
+// O resolvedor da config, nos dois layouts (plugin: `<raiz>/lib/`, instalação: `<raiz>/hooks/`); de `lib/` são 3 níveis.
+export const RESOLVEDOR_CLI = acharConfigEfetiva(AQUI, 3);
 
 // Os padrões do contrato (`### Config`). `seguranca?` = só quando a spec é sensível.
 export const PADRAO_POR_ETAPA = Object.freeze({
@@ -23,25 +26,29 @@ export const PADRAO_POR_ETAPA = Object.freeze({
 });
 
 /**
- * Pede a config efetiva à CLI da F1. Devolve `{ config, origem, nota }`:
- * `origem` é "painel" quando a CLI respondeu com JSON, "padrao-do-contrato" quando não.
+ * Pede a config efetiva ao resolvedor (`config-efetiva.cjs painel`). Devolve `{ config, origem, nota }`:
+ * `origem` é "painel" quando ele respondeu com JSON, "padrao-do-contrato" quando não. `repo` (owner/repo)
+ * resolve os `autores` não declarados como o dono do repo, sem depender do `origin` do cwd.
  */
-export function lerConfig({ cwd, executar = executarPadrao, cli = PAINEL_CLI, existe = existsSync } = {}) {
-  if (!existe(cli)) return padrao(`a CLI do painel (${cli}) ainda não existe`);
+export function lerConfig({ cwd, repo = null, executar = executarPadrao, cli = RESOLVEDOR_CLI, existe = existsSync } = {}) {
+  if (!existe(cli)) return padrao(`o resolvedor da config (${cli}) não existe`);
   let r;
   try {
-    r = executar(process.execPath, [cli, "--cwd", cwd]);
+    r = executar(process.execPath, [cli, "painel", "--cwd", cwd, ...(repo ? ["--repo", repo] : [])]);
   } catch (erro) {
-    return padrao(`a CLI do painel não rodou: ${erro.message}`);
+    return padrao(`o resolvedor da config não rodou: ${erro.message}`);
   }
-  if (r.status !== 0) return padrao(`a CLI do painel saiu com ${r.status}`);
+  if (r.status !== 0) {
+    const motivo = String(r.stderr ?? "").trim().split("\n")[0];
+    return padrao(`o resolvedor da config saiu com ${r.status}${motivo ? ` (${motivo})` : ""}`);
+  }
   try {
-    const bruta = JSON.parse(String(r.stdout).trim().split("\n").at(-1) ?? "");
-    const config = bruta?.config ?? bruta;
-    if (config === null || typeof config !== "object") return padrao("a CLI do painel respondeu fora da forma");
+    // A saída é um JSON indentado, em várias linhas: o stdout inteiro é o documento.
+    const config = JSON.parse(String(r.stdout).trim());
+    if (config === null || typeof config !== "object" || Array.isArray(config)) return padrao("o resolvedor da config respondeu fora da forma");
     return { config, origem: "painel", nota: null };
   } catch {
-    return padrao("a CLI do painel respondeu algo que não é JSON");
+    return padrao("o resolvedor da config respondeu algo que não é JSON");
   }
 }
 
