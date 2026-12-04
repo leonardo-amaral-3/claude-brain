@@ -32,7 +32,7 @@ import { createHash } from "node:crypto";
 import { escolherRodada, gitPadrao, lerPareceresDeComentarios, lerPareceresLocais } from "./pareceres.mjs";
 import { autoresDaConfig, lerConfig, papeisDaEtapa, qaDaConfig } from "./portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, lerFalas } from "./qa-evidencia.mjs";
-import { mexeNaLinha, rodadaDaSpec, segundoHumano, sha256Corpo } from "./segundo-humano.mjs";
+import { mesmoCard, mexeNaLinha, rodadaDaSpec, segundoHumano, sha256Corpo } from "./segundo-humano.mjs";
 import { autoresPermitidos, cardDaIssue, cardDaPrConferido, comentarioPermitido, lerTratamento, refutacaoAnteriorValida, validarTratamento } from "./tratamento.mjs";
 
 export const ACOES = ["merge", "atualizar", "esperar-ci", "parar"];
@@ -280,7 +280,8 @@ const ETAPAS_DE_CODIGO = new Set(["codigo", "codigo-delta"]);
 
 /**
  * O id do primeiro `alta` do `seguranca` em qualquer rodada de código do card (#177): os `elos` da cadeia, os
- * `pareceres` publicados na PR e os `locais` cujo `card` é `card` (`<owner>/<repo>#<n>`; null = nenhum local conta).
+ * `pareceres` publicados na PR e os `locais` cujo `card` é `card` (`{ numero, repo: "<owner>/<repo>" }`; null = nenhum
+ * local conta). O `card` do parecer local casa nas duas formas que o painel grava, `<owner>/<repo>#<n>` e `<repo>#<n>`.
  * Devolve null quando não há.
  */
 export function altaDeSegurancaDoCard({ elos = [], pareceres = [], locais = [], card = null }) {
@@ -288,7 +289,7 @@ export function altaDeSegurancaDoCard({ elos = [], pareceres = [], locais = [], 
   const achados = [
     ...elos.flatMap((e) => e.achados ?? []).filter((x) => x.papel === "seguranca"),
     ...pareceres.filter(doCodigo).flatMap((p) => p.achados),
-    ...(card === null ? [] : locais.filter((p) => doCodigo(p) && p.card === card).flatMap((p) => p.achados)),
+    ...(card === null ? [] : locais.filter((p) => doCodigo(p) && mesmoCard(p.card, card)).flatMap((p) => p.achados)),
   ];
   return achados.find((x) => x?.severidade === "alta")?.id ?? null;
 }
@@ -323,7 +324,7 @@ function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base
   const elos = rodada.rodada ? (rodada.cadeia?.length ? rodada.cadeia : [rodada]) : [];
   const cardDaPr = cardDaPrConferido(pr.body, pr.headRefName);
   const altaDeSegurancaNoCodigo = altaDeSegurancaDoCard({
-    elos, pareceres, card: cardDaPr === null ? null : `${a.repo}#${cardDaPr}`, locais: pareceresLocaisDoCodigo(git),
+    elos, pareceres, card: cardDaPr === null ? null : { numero: cardDaPr, repo: a.repo }, locais: pareceresLocaisDoCodigo(git),
   });
   const eloSemSeguranca = elos.map((e) => e.rodada)
     .find((r) => !pareceres.some((p) => p.rodada === r && p.papel === "seguranca" && p.estado === "ok")) ?? null;

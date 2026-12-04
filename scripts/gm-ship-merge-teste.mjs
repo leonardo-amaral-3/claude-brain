@@ -579,6 +579,11 @@ try {
     writeFileSync(join(dirPareceres, R1, "seguranca.json"), JSON.stringify({ ...pc(R1, "seguranca", corrigido, { achados: [alta1] }), card: "o/r#81" }));
     saida = pr177({ comentarios: [...rodada3(), g4r(R3)] });
     afirmar(saida?.condicoes.sensivel === false && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${R1}/seguranca-1)`)), "`alta` do seguranca só num parecer local do card → recusa");
+    writeFileSync(join(dirPareceres, R1, "seguranca.json"), JSON.stringify({ ...pc(R1, "seguranca", corrigido, { achados: [alta1] }), card: "r#81" }));
+    saida = pr177({ comentarios: [...rodada3(), g4r(R3)] });
+    afirmar(saida?.condicoes.sensivel === false && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${R1}/seguranca-1)`)), "`alta` do seguranca num parecer local gravado como `<repo>#<n>` → recusa");
+    writeFileSync(join(dirPareceres, R1, "seguranca.json"), JSON.stringify({ ...pc(R1, "seguranca", corrigido, { achados: [alta1] }), card: "outro/r#81" }));
+    afirmar(pr177({ comentarios: [...rodada3(), g4r(R3)] })?.pode === true, "`alta` local de outro dono não conta");
     writeFileSync(join(dirPareceres, R1, "seguranca.json"), JSON.stringify({ ...pc(R1, "seguranca", corrigido, { achados: [alta1] }), card: "o/r#82" }));
     afirmar(pr177({ comentarios: [...rodada3(), g4r(R3)] })?.pode === true, "`alta` local de outro card não conta");
     rmSync(join(dirPareceres, R1), { recursive: true, force: true });

@@ -71,6 +71,16 @@ function cardDe(texto) {
   return m ? { dono: m[1] ?? null, repo: m[2], numero: Number(m[3]) } : null;
 }
 
+/**
+ * O `card` de um parecer (`<owner>/<repo>#<n>` ou `<repo>#<n>`, como o `--card` do painel veio) é o card `numero`
+ * do repo `repo` (`<owner>/<repo>`)? Mesmo número, mesmo nome de repo, dono ausente ou igual.
+ */
+export function mesmoCard(texto, { numero, repo }) {
+  const [dono, nome] = String(repo).split("/");
+  const c = cardDe(texto);
+  return c !== null && c.numero === Number(numero) && c.repo === nome && (c.dono === null || c.dono === dono);
+}
+
 const ETAPAS_DA_SPEC = ["spec-feature", "spec-correcao"];
 const instante = (rodada) => String(rodada).split("-").at(-1);
 
@@ -80,11 +90,7 @@ const instante = (rodada) => String(rodada).split("-").at(-1);
  * Devolve `{ ok, rodada, motivo, alta, pareceres }`: `ok` só com o `seguranca` `ok` e sem achado `alta`.
  */
 export function rodadaDaSpec({ pareceres, card, repo, shaCorpo }) {
-  const [dono, nome] = String(repo).split("/");
-  const doCard = (p) => {
-    const c = cardDe(p.card);
-    return c !== null && c.numero === card && c.repo === nome && (c.dono === null || c.dono === dono);
-  };
+  const doCard = (p) => card !== null && mesmoCard(p.card, { numero: card, repo });
   const casam = pareceres.filter((p) => ETAPAS_DA_SPEC.includes(p.etapa) && doCard(p) && p.artefato?.sha256_corpo === shaCorpo);
   if (card === null || casam.length === 0) return { ok: false, rodada: null, motivo: "sem rodada do painel da spec na versão atual", alta: null, pareceres: [] };
   const rodada = [...new Set(casam.map((p) => p.rodada))].sort((a, b) => instante(a).localeCompare(instante(b)) || a.localeCompare(b)).at(-1);
