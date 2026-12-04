@@ -1667,7 +1667,15 @@ for (const [nome, comp, re] of [
   const mu = mundoEmenda({ claude: { comportamento: { "implement:5:2": { acao: "emenda" } } } });
   mu.iniciar();
   await ate(() => existsSync(mu.wtTask(2)), 20000, 50);
-  git(mu.checkout, "worktree", "lock", mu.wtTask(2));
+  // A pasta aparece antes de o `worktree add` terminar, que a deixa travada com o motivo `initializing`:
+  // tenta de novo só por esse motivo; qualquer outro erro do `lock` sobe.
+  const travou = await ate(() => {
+    try { git(mu.checkout, "worktree", "lock", mu.wtTask(2)); return true; } catch (e) {
+      if (/already locked, reason: initializing/.test(e.message)) return false;
+      throw e;
+    }
+  }, 20000, 20);
+  afirmar(travou, "o `worktree lock` da -t2 entra depois que o `worktree add` termina");
   const u = unidade(await esperarCondutor(mu, 5, 90000), 5);
   afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "a task 2 deixou feat/5-solo-t2 depois do desvio", `branch -t<id> que sobra depois da limpeza → caso c (${u.motivo})`);
   git(mu.checkout, "worktree", "unlock", mu.wtTask(2));
