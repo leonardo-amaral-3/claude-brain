@@ -82,7 +82,15 @@ As skills `gm-*` não conhecem as regras deste workspace; elas leem daqui. Decla
   local verde e "entregue" é o CI verde. Sem esta linha, ele roda a suíte inteira local.
 - **Ambiente**: espaço livre mínimo (padrão 2 GB), como prover dependências numa worktree nova
   (ex.: junction para uma que já tem) e cada serviço de teste com o comando que prova que está de
-  pé. Os passos `entregar` e `implementar` checam na entrada e param cedo com o motivo.
+  pé. Os passos `entregar` e `implementar` checam na entrada e param cedo com o motivo. O condutor
+  da `esteira` já provê o `node_modules` de cada lockfile versionado antes do passo (ligação ao do
+  checkout principal quando o lockfile é idêntico, senão a instalação congelada); fora dele, declare
+  `node <skills>/_esteira/lib/ambiente.mjs --worktree . --checkout <checkout principal>`.
+- **Specs** (opcional): onde ficam as specs, `` - **Specs**: `<caminho>` `` — relativo à pasta deste
+  `CLAUDE.md`, absoluto, ou começando com `<WS>` (o `prefixo` do único workspace de
+  `brain-workspaces.json` que não contém o repo). O condutor e o passo `especificar` resolvem pelo
+  mesmo script, `_esteira/lib/lugar-specs.mjs`; spec fora do repo nunca vai para a branch do card.
+  Sem esta linha, `planning/` do repo.
 - **Segundo humano**: há alguém, além de você, para revisar spec sensível (uma das categorias
   sensíveis da política)? `sim` / `não`. O passo `especificar` dispara um revisor de IA independente em toda spec
   sensível; com `não`, ele é o único olhar além do seu antes do G2.

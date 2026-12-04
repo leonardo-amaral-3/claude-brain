@@ -334,6 +334,17 @@ if (a[0] === "api" && m && metodo === "GET" && !issues[m[1]]) {
 const r = spawnSync(process.execPath, [${JSON.stringify(join(aqui, "gh-falso.mjs"))}, ...a], { stdio: "inherit" });
 process.exit(r.status ?? 1);
 `);
+// Notificador falso (#175): o `GM_ESTEIRA_NOTIFICADOR` de todo mundo, para nenhum teste abrir um
+// `notify-send` de verdade (P5). Registra `[titulo, corpo]` em `$FALSO_DIR/notificacoes.jsonl`.
+const NOTIFICADOR_JS = join(falsosDir, "notificador-falso.mjs");
+writeFileSync(NOTIFICADOR_JS, `
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+appendFileSync(join(process.env.FALSO_DIR, "notificacoes.jsonl"), JSON.stringify({ args: process.argv.slice(2), t: Date.now() }) + "\\n");
+`);
+const NOTIFICADOR_FALSO = join(falsosDir, "notificador-falso");
+writeFileSync(NOTIFICADOR_FALSO, `#!/bin/sh\nexec "${process.execPath}" "${NOTIFICADOR_JS}" "$@"\n`);
+chmodSync(NOTIFICADOR_FALSO, 0o755);
 const CLAUDE_CORRIGE = join(falsosDir, "claude-corrige.mjs");
 writeFileSync(CLAUDE_CORRIGE, `
 import { spawnSync } from "node:child_process";
@@ -432,11 +443,16 @@ function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd
     GIT_CONFIG_GLOBAL: "/dev/null",
     GM_FRENTE_ESPERA_MS: "200",
     GM_FRENTE_CI_POLL_MS: "200",
+    // #175: a espera do aviso curta (a suíte não ganha 60 s por parada) e o notificador falso.
+    GM_FRENTE_AVISO_ESPERA_MS: "300",
+    GM_FRENTE_AVISO_PASSO_MS: "100",
+    GM_ESTEIRA_NOTIFICADOR: NOTIFICADOR_FALSO,
   };
   const m = { w, origem, ws, checkout, cfg, falso, bin, env, passos };
   m.estadoDir = (n) => join(cfg, "gm-frente", `${OWNER}-${REPO}-${n}`);
   m.sessoes = () => (existsSync(join(falso, "sessoes.jsonl")) ? readFileSync(join(falso, "sessoes.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   m.prs = () => (existsSync(join(falso, "prs")) ? readdirSync(join(falso, "prs")).map((f) => lerJson(join(falso, "prs", f))) : []);
+  m.notificacoes = () => (existsSync(join(falso, "notificacoes.jsonl")) ? readFileSync(join(falso, "notificacoes.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   m.comentarios = (n) => (existsSync(join(falso, "comentarios", `${n}.json`)) ? lerJson(join(falso, "comentarios", `${n}.json`)) : []);
   return m;
 }
@@ -1259,6 +1275,114 @@ console.log("G4: planning no workspace (fora do repo), da spec à PR");
   const u = unidade(est, 6);
   afirmar(!/ENOENT|erro do condutor/.test(u.motivo || "") && /branch da unidade não declarada/.test(u.motivo || ""), `estação 3 com o o passo especificar escrevendo no workspace: sem ENOENT, a spec é achada lá (${u.motivo})`);
   afirmar(est.spec === join(pl, "6-novo", "spec.md") && !existsSync(join(mu.ws, `${REPO}-6-spec`)), "a spec da frente é a do workspace e a worktree -spec saiu");
+}
+
+// #175, critério 4: a linha `Specs` do `## Convenções da esteira` (CLAUDE.md de origin/<base>) diz onde a spec mora.
+const claudeMdComSpecs = (valor) =>
+  `# repo\n\n## Board\n\n- Project: number \`7\` ("Teste"), owner \`own\`\n\n## Convenções da esteira\n\n- **Specs**: \`${valor}\`\n\n## Branches\n\n\`dev\` é a base de integração e \`main\` é produção.\n`;
+const arquivosDaBranch = (mu, branch) => git(mu.checkout, "log", `origin/${branch}`, "--name-only", "--format=").split("\n").filter(Boolean);
+console.log("#175: Specs fora do checkout — o especificar escreve lá e o condutor segue sem --spec, sem copiar para a branch");
+{
+  const w = temp("specs-fora");
+  const raiz = join(w, "privado", "planning");
+  const mu = mundo({
+    issues: { "6": {} },
+    comentarios: { "6": ["<!-- gm:tasks -->\n- [ ] 1 — a"] },
+    claude: { duracaoMs: 200, planning: raiz, cards: { "6": { pasta: "6-novo", tasks: [{ nome: "1-a.md" }] } } },
+    claudeMd: claudeMdComSpecs(raiz),
+  });
+  // A spec falsa não declara Feature branch: a branch do card já existe na origin (uma só, `feat/6-*`).
+  git(mu.checkout, "push", "-q", "origin", "dev:refs/heads/feat/6-novo");
+  iniciarFrente(mu, 6);
+  const est = await esperarCondutor(mu, 6);
+  const u = unidade(est, 6);
+  afirmar(u.resultado === "concluida", `Specs fora: a unidade chega a concluida (${u.motivo || "concluida"})`);
+  afirmar(est.spec === join(raiz, "6-novo", "spec.md"), `a spec da frente é a da raiz declarada, achada sem --spec (${est.spec})`);
+  afirmar(intervalos(mu).some((x) => x.estacao === "plan-tasks"), "do especificar o condutor seguiu para o planejar");
+  afirmar(!existsSync(join(mu.estadoDir(6), "spec")), "nada foi copiado para a pasta de estado (a worktree -spec não tinha a spec)");
+  const arqs = arquivosDaBranch(mu, "feat/6-novo");
+  afirmar(arqs.length > 0 && !arqs.some((f) => f.startsWith("planning/") || f.includes("spec.md") || f.includes("/tasks/")), `a branch do card não leva a spec nem as tasks (${arqs.join(", ")})`);
+  afirmar(readFileSync(join(raiz, "6-novo", "tasks", "1-a.md"), "utf8").startsWith("✅"), "a task ✅ fica na raiz declarada, lida do disco");
+}
+{
+  // P7: --spec fora do checkout, sem a linha `Specs` → "workspace", nunca copiada nem commitada.
+  const fora = join(temp("spec-externa"), "specs");
+  const mu = mundo({ issues: { "5": {} }, comentarios: { "5": ["<!-- gm:tasks -->\n- [ ] 1 — a"] }, claude: { duracaoMs: 200, planning: fora, cards: { "5": { pasta: "5-solo", tasks: [{ nome: "1-a.md" }] } } } });
+  mkdirSync(join(fora, "5-solo"), { recursive: true });
+  writeFileSync(join(fora, "5-solo", "spec.md"), "# spec\n\n## Execution\n- Feature branch: `feat/5-solo`\n");
+  iniciarFrente(mu, 5, ["--spec", join(fora, "5-solo", "spec.md")]);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `--spec externo: a unidade chega a concluida (${u.motivo || "concluida"})`);
+  const arqs = arquivosDaBranch(mu, "feat/5-solo");
+  const msgs = git(mu.checkout, "log", "origin/feat/5-solo", "--format=%s");
+  afirmar(!arqs.some((f) => f.startsWith("planning/")) && !/docs\(planning\)/.test(msgs), `--spec fora do checkout não é copiado nem commitado na branch (${arqs.join(", ")})`);
+}
+{
+  // Specs fora do checkout e uma frente retomada com a cópia em <estado>/spec (de antes da linha `Specs`):
+  // a cópia é de fora, e não vai para a branch.
+  const w = temp("specs-fora-copia");
+  const raiz = join(w, "privado", "planning");
+  const mu = mundo({
+    issues: { "6": {} },
+    comentarios: { "6": ["<!-- gm:tasks -->\n- [ ] 1 — a"] },
+    claude: { duracaoMs: 200, planning: raiz, cards: { "6": { pasta: "6-novo", tasks: [{ nome: "1-a.md" }] } } },
+    claudeMd: claudeMdComSpecs(raiz),
+  });
+  git(mu.checkout, "push", "-q", "origin", "dev:refs/heads/feat/6-novo");
+  const copia = join(mu.estadoDir(6), "spec", "6-novo");
+  mkdirSync(copia, { recursive: true });
+  // O planejar falso escreve as tasks ao lado da spec da frente (a cópia), como o passo de verdade faz.
+  escreverJson(join(mu.falso, "claude.json"), { ...lerJson(join(mu.falso, "claude.json")), planning: join(mu.estadoDir(6), "spec") });
+  writeFileSync(join(copia, "spec.md"), "# spec\n\n## Execution\n- Feature branch: `feat/6-novo`\n");
+  iniciarFrente(mu, 6, ["--spec", join(copia, "spec.md")]);
+  const est = await esperarCondutor(mu, 6);
+  const u = unidade(est, 6);
+  afirmar(u.resultado === "concluida", `cópia em <estado>/spec com Specs fora: a unidade chega a concluida (${u.motivo || "concluida"})`);
+  const arqs = arquivosDaBranch(mu, "feat/6-novo");
+  // A branch local também: o commit indevido nasce na worktree antes de qualquer push.
+  const local = git(mu.checkout, "log", "feat/6-novo", "--name-only", "--format=%s");
+  afirmar(!arqs.some((f) => f.startsWith("planning/")) && !/planning\//.test(local) && !/docs\(planning\)/.test(local), `a cópia em <estado>/spec não é commitada na branch quando Specs fica fora (${arqs.join(", ")})`);
+}
+console.log("#175: Specs relativo dentro do repo (docs/specs) — o condutor acha e copia dessa pasta");
+{
+  const mu = mundo({
+    issues: { "6": {} },
+    comentarios: { "6": ["<!-- gm:tasks -->\n- [ ] 1 — a"] },
+    claude: { duracaoMs: 200, planning: "docs/specs", cards: { "6": { pasta: "6-novo", tasks: [{ nome: "1-a.md" }] } } },
+    claudeMd: claudeMdComSpecs("docs/specs"),
+  });
+  // A spec falsa não declara Feature branch: a branch do card já existe na origin (uma só, `feat/6-*`).
+  git(mu.checkout, "push", "-q", "origin", "dev:refs/heads/feat/6-novo");
+  iniciarFrente(mu, 6);
+  const est = await esperarCondutor(mu, 6);
+  const u = unidade(est, 6);
+  afirmar(u.resultado === "concluida", `Specs docs/specs: a unidade chega a concluida (${u.motivo || "concluida"})`);
+  afirmar(est.spec === join(mu.estadoDir(6), "spec", "6-novo", "spec.md"), "o estacaoSpec achou a pasta em docs/specs/ da worktree -spec e a copiou para a pasta de estado");
+  const arqs = arquivosDaBranch(mu, "feat/6-novo");
+  afirmar(arqs.includes("docs/specs/6-novo/spec.md") && arqs.includes("docs/specs/6-novo/tasks/1-a.md") && !arqs.some((f) => f.startsWith("planning/")), `a spec e as tasks entram na branch em docs/specs/, não em planning/ (${arqs.join(", ")})`);
+  const msgs = git(mu.checkout, "log", "origin/feat/6-novo", "--format=%s");
+  afirmar(/docs\(planning\): spec do #6/.test(msgs), "o copiarSpec commitou a spec com o prefixo declarado");
+}
+{
+  const mu = mundo({ issues: { "6": {} }, claude: { cards: { "6": { pasta: "6-novo" } } }, claudeMd: claudeMdComSpecs("~/specs") });
+  iniciarFrente(mu, 6);
+  const est = await esperarCondutor(mu, 6);
+  const u = unidade(est, 6);
+  afirmar(u.resultado === "parada" && u.caso === "c" && /^Specs do CLAUDE\.md sem resolução: valor de Specs não suportado/.test(u.motivo || ""), `Specs sem resolução → parada caso c na unidade raiz (${u.motivo})`);
+  afirmar(mu.sessoes().length === 0 && (est.avisos || []).length === 1, "nenhuma sessão abre, e a parada avisa");
+  // Retomada com uma unidade herdada sem decisão (revisor-1): a raiz para de novo antes de conduzi-la. O condutor
+  // sai terminal, com a herdada parada sem um segundo aviso, e o vigia não lê a saída como `condutor: morto`.
+  const herdada = { ...u, card: 7, estacao: "implement", resultado: null, motivo: null, caso: null };
+  escreverJson(join(mu.estadoDir(6), "estado.json"), { ...est, terminal: false, batimento: 0, unidades: [...est.unidades, herdada] });
+  iniciarFrente(mu, 6);
+  const est2 = await esperarCondutor(mu, 6);
+  const u7 = unidade(est2, 7);
+  afirmar(est2.terminal === true && u7.resultado === "parada" && u7.caso === "c" && u7.motivo === "o condutor saiu sem decidir a unidade", `unidade herdada sem decisão → parada c, frente terminal (${JSON.stringify({ terminal: est2.terminal, u7 })})`);
+  afirmar((est2.avisos || []).length === 2 && est2.avisos[1].unidade === 6, `um aviso só nesta partida, o da raiz (${JSON.stringify(est2.avisos)})`);
+  const v = rodar("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(6), "--seguir", "--prazo", "5"], { env: mu.env });
+  const linhas = v.stdout.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  afirmar(!linhas.some((l) => l.condutor === "morto") && linhas.some((l) => l.terminal === true), `o vigia não diz morto (${v.stdout.trim()})`);
 }
 
 console.log("G4: fase concluída e fechada depois não vira pulada numa rodada nova");
@@ -2102,6 +2226,180 @@ try {
       } catch {}
     }
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #175, critério 1: toda parada avisa.
+const vigia = (mu, n, extras = []) => {
+  const filho = spawn("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(n), "--seguir", ...extras], { env: mu.env });
+  let out = "";
+  filho.stdout.on("data", (c) => (out += c));
+  const fim = new Promise((r) => filho.on("close", (codigo) => r({ codigo, linhas: out.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) })));
+  return { filho, fim };
+};
+const estadoJson = (mu, n) => JSON.parse(rodar("node", [CONDUTOR, "estado", "--dir", mu.estadoDir(n)], { env: mu.env }).stdout);
+
+console.log("#175 aviso: PARADA caso=b com o vigia rodando — notificado, entregue e visível no estado");
+{
+  const mu = mundoSolo({ claude: { comportamento: { "implement:5:1": { acao: "parada", motivo: "escolha de produto sem consenso", caso: "b" } } } });
+  mu.env = { ...mu.env, GM_FRENTE_AVISO_ESPERA_MS: "20000" };
+  const ini = mu.iniciar();
+  afirmar(ini.json && ini.json.vigia === `node '${CONDUTOR}' avisos --dir '${mu.estadoDir(5)}' --seguir`, `iniciar imprime vigia com o caminho absoluto entre aspas (${ini.json && ini.json.vigia})`);
+  if (process.platform !== "win32") {
+    // O shell devolve os caminhos intactos, mesmo com espaço e aspas simples (o vigia é rodado no Bash pela sessão).
+    const esquisito = "/tmp/com espaço/it's $HOME";
+    const cmd = ini.json.vigia.replace(`'${mu.estadoDir(5)}'`, `'${esquisito.replace(/'/g, `'\\''`)}'`).replace(/^node /, "printf '%s\\n' ");
+    const r = rodar("sh", ["-c", cmd]);
+    afirmar(r.stdout.split("\n")[3] === esquisito, `aspas do vigia sobrevivem ao shell (${JSON.stringify(r.stdout)})`);
+  }
+  const t0 = Date.now();
+  const v = vigia(mu, 5);
+  const r = await Promise.race([v.fim, dormir(60000).then(() => null)]);
+  afirmar(r && r.codigo === 0 && Date.now() - t0 < 60000, `o vigia sai 0 em menos de 60 s (${r && r.codigo})`);
+  const linha = r && r.linhas[0];
+  afirmar(r && r.linhas.length === 1 && linha.aviso && linha.aviso.caso === "b" && linha.aviso.unidade === 5 && linha.aviso.card === `${OWNER}/${REPO}#5`, "o vigia imprime uma linha JSON com o aviso (card, unidade, caso b)");
+  afirmar(linha && linha.texto.includes("«escolha de produto sem consenso»") && linha.texto.includes("Saídas:"), "o texto leva o motivo entre aspas e as saídas");
+  const est = await esperarCondutor(mu, 5);
+  const viaEstado = estadoJson(mu, 5);
+  const a = viaEstado.avisos && viaEstado.avisos[0];
+  afirmar(viaEstado.avisos.length === 1 && a.id === linha.aviso.id && a.notificacao.ok === true && a.notificacao.via === "GM_ESTEIRA_NOTIFICADOR" && typeof a.sessao.entregue === "number", `estado mostra avisos[] com notificacao.ok e sessao.entregue (${JSON.stringify(a)})`);
+  afirmar(est.terminal === true, "o condutor sai terminal depois de conferir a entrega");
+  const notif = mu.notificacoes();
+  afirmar(notif.length === 1 && notif[0].args[0] === "esteira: #5 parou (caso b)" && notif[0].args[1].startsWith("escolha de produto sem consenso\nSaídas: "), `o notificador recebe [titulo, corpo] com o motivo e as saídas (${JSON.stringify(notif)})`);
+}
+
+console.log("#175 aviso: sem vigia, a parada sem entrega é erro do condutor; dois vigias entregam uma vez só");
+{
+  const mu = mundoSolo({ claude: { comportamento: { "implement:5:1": { acao: "parada", motivo: "ninguém ouviu" } } } });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const a = (est.avisos || [])[0];
+  afirmar(a && a.sessao && /nenhuma sessão recebeu o aviso/.test(a.sessao.erro) && !a.sessao.entregue, `sem vigia: sessao.erro no estado (${JSON.stringify(a && a.sessao)})`);
+  const log_ = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
+  afirmar(a && log_.includes(`erro do condutor: aviso ${a.id} sem entrega na sessão`), "e a linha `erro do condutor: aviso <id> sem entrega na sessão` no frente.log");
+  afirmar((statSync(join(mu.estadoDir(5), "avisos", `${a.id}.json`)).mode & 0o777) === 0o600, "o arquivo do aviso é 0600");
+  // O aviso vencido fica fechado (`.expirado`): um vigia de uma partida seguinte não entrega parada velha.
+  afirmar(a && existsSync(join(mu.estadoDir(5), "avisos", `${a.id}.expirado`)), "o aviso vencido ganha <id>.expirado");
+  const velho = rodar("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(5)], { env: mu.env });
+  afirmar(velho.status === 0 && velho.stdout.trim() === "", `aviso vencido não volta como pendente (${JSON.stringify(velho.stdout)})`);
+  // Dois vigias ao mesmo tempo sobre um aviso novo, ainda não recebido: um imprime, o outro não.
+  const novo = { versao: 1, id: "5-qa-1", card: "x/y#5", unidade: 5, estacao: "qa", caso: "c", motivo: "m", saidas: "s", em: 1 };
+  writeFileSync(join(mu.estadoDir(5), "avisos", "5-qa-1.json"), JSON.stringify(novo), { mode: 0o600 });
+  const dois = await Promise.all([0, 1].map(() => new Promise((res) => {
+    const f = spawn("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(5)], { env: mu.env });
+    let out = "";
+    f.stdout.on("data", (c) => (out += c));
+    f.on("close", (codigo) => res({ codigo, linhas: out.trim().split("\n").filter(Boolean) }));
+  })));
+  afirmar(dois.every((x) => x.codigo === 0) && dois.reduce((s, x) => s + x.linhas.length, 0) === 1, `dois vigias ao mesmo tempo → o aviso sai em um só (${dois.map((x) => x.linhas.length)})`);
+  const terminal = await vigia(mu, 5).fim;
+  afirmar(terminal.codigo === 0 && terminal.linhas.length === 1 && terminal.linhas[0].terminal === true && terminal.linhas[0].unidades[0].card === 5, "avisos --seguir com estado terminal e nada pendente → terminal, código 0");
+  afirmar(rodar("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(5), "--seguir", "--prazo"], { env: mu.env }).status === 2, "avisos --prazo sem valor → 2 (e não um vigia de 1 s)");
+  afirmar(rodar("node", [CONDUTOR, "avisos"], { env: mu.env }).status === 2 && rodar("node", [CONDUTOR, "avisos", "--dir", join(mu.w, "nada")], { env: mu.env }).status === 2, "avisos sem --dir ou sem estado → 2");
+}
+
+console.log("#175 aviso: erro do condutor com duas unidades vira um aviso só");
+{
+  const mu = mundoDuasFases({ comportamento: { "implement:79:1": { acao: "parada", motivo: "para a 79" }, "implement:80:1": { acao: "parada", motivo: "para a 80" } } });
+  iniciarFrente(mu, 78);
+  const est1 = await esperarCondutor(mu, 78);
+  afirmar(unidade(est1, 79).resultado === "parada" && unidade(est1, 80).resultado === "parada" && (est1.avisos || []).length === 2, `duas paradas de sessão → dois avisos (${(est1.avisos || []).length})`);
+  // Sem origin, o fetch do começo falha: erro do condutor nas duas unidades reabertas.
+  rmSync(mu.origem, { recursive: true, force: true });
+  const n0 = mu.notificacoes().length;
+  iniciarFrente(mu, 78, ["--reabrir"]);
+  const est2 = await esperarCondutor(mu, 78);
+  const novos = (est2.avisos || []).slice(2);
+  afirmar(/^erro do condutor:/.test(unidade(est2, 79).motivo) && /^erro do condutor:/.test(unidade(est2, 80).motivo), "as duas unidades param com erro do condutor");
+  afirmar(novos.length === 1 && novos[0].unidade === 79 && novos[0].caso === "c" && mu.notificacoes().length === n0 + 1, `um aviso e uma notificação só, da primeira unidade (${JSON.stringify(novos.map((x) => x.unidade))})`);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #175, critério 2: o condutor provê o ambiente das worktrees. O `npm` falso fica no bin do mundo; como o
+// instalador só recebe o ambiente de `ENV_INSTALADOR`, ele é configurado por variáveis `npm_config_falso_*`.
+function comPacote(mu, { nmNoCheckout = false, dormeS = 0, falha = false } = {}) {
+  writeFileSync(join(mu.checkout, "package.json"), '{ "name": "x" }\n');
+  writeFileSync(join(mu.checkout, "package-lock.json"), '{ "lockfileVersion": 3 }\n');
+  writeFileSync(join(mu.checkout, ".gitignore"), "node_modules\n");
+  git(mu.checkout, "add", "package.json", "package-lock.json", ".gitignore");
+  git(mu.checkout, "commit", "-q", "-m", "pacote");
+  git(mu.checkout, "push", "-q", "origin", "dev");
+  if (nmNoCheckout) mkdirSync(join(mu.checkout, "node_modules"));
+  const npm = join(mu.bin, "npm");
+  writeFileSync(
+    npm,
+    [
+      "#!/bin/sh",
+      'echo "$(pwd) $*" >> "$npm_config_falso_log"',
+      ': > "$npm_config_falso_log.inicio"',
+      'sleep "${npm_config_falso_dorme:-0}"',
+      'if [ -n "$npm_config_falso_falha" ]; then echo "linha secreta do stderr" >&2; exit 1; fi',
+      "mkdir node_modules",
+      ': > "$npm_config_falso_log.fim"',
+      "",
+    ].join("\n"),
+  );
+  chmodSync(npm, 0o755);
+  mu.npmLog = join(mu.w, "npm.log");
+  mu.env = {
+    ...mu.env,
+    npm_config_falso_log: mu.npmLog,
+    npm_config_falso_dorme: String(dormeS),
+    ...(falha ? { npm_config_falso_falha: "1" } : {}),
+  };
+  return mu;
+}
+const npmChamadas = (mu) => (existsSync(mu.npmLog) ? readFileSync(mu.npmLog, "utf8").trim().split("\n").filter(Boolean) : []);
+
+console.log("#175 ambiente: worktree de unidade sem node_modules, instalação lenta — o batimento anda e o vigia não diz morto");
+{
+  const mu = comPacote(mundoSolo(), { dormeS: 4 });
+  mu.env = { ...mu.env, GM_FRENTE_BATIMENTO_VIVO_MS: "1500", GM_FRENTE_BATIMENTO_RENOVA_MS: "300" };
+  mu.iniciar();
+  const v = vigia(mu, 5);
+  const comecou = await ate(() => existsSync(`${mu.npmLog}.inicio`), 20000, 50);
+  const b1 = comecou && lerJson(join(mu.estadoDir(5), "estado.json")).batimento;
+  // Espera por estado (#184): o batimento seguinte, e não um tempo fixo.
+  let b2 = b1;
+  await ate(() => (b2 = lerJson(join(mu.estadoDir(5), "estado.json")).batimento) > b1, 20000, 50);
+  afirmar(Boolean(comecou) && !existsSync(`${mu.npmLog}.fim`) && b2 > b1, `durante a instalação o batimento anda (${b1} → ${b2})`);
+  const r = await v.fim;
+  afirmar(r.codigo === 0 && !r.linhas.some((l) => l.condutor === "morto") && r.linhas.some((l) => l.terminal === true), `o vigia não diz morto e sai em terminal (${JSON.stringify(r.linhas)})`);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `a unidade segue sem PARADA (${u.motivo || "concluida"})`);
+  afirmar(Array.isArray(u.ambiente) && u.ambiente.length === 1 && u.ambiente[0].acao === "instalado" && u.ambiente[0].detalhe === "npm ci", `u.ambiente registra a instalação (${JSON.stringify(u.ambiente)})`);
+  afirmar(npmChamadas(mu).length === 1 && npmChamadas(mu)[0] === `${join(mu.ws, `${REPO}-5-solo`)} ci`, `npm ci rodou uma vez, na worktree da unidade (${npmChamadas(mu)})`);
+  afirmar(readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8").includes("#5 ambiente: . instalado npm ci"), "uma linha de ambiente no frente.log");
+}
+
+console.log("#175 ambiente: worktrees de task ligadas ao node_modules do checkout, e removidas sem --force");
+{
+  const mu = comPacote(mundoOnda({ duracaoMs: 300 }), { nmNoCheckout: true });
+  mu.iniciar();
+  const ligadas = await ate(() => existsSync(join(mu.wtTask(1), "node_modules")) && existsSync(join(mu.wtTask(2), "node_modules")), 20000, 50);
+  afirmar(Boolean(ligadas), "as worktrees -t1 e -t2 nascem com node_modules antes da sessão");
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `a unidade chega ao fim (${u.motivo || "concluida"})`);
+  const linhas = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8").split("\n").filter((l) => l.includes("#5 ambiente: . ligado"));
+  afirmar(linhas.length === 3, `três ligações: a unidade e as duas tasks (${linhas.length})`);
+  afirmar(npmChamadas(mu).length === 0, "lockfile igual ao do checkout: nenhuma instalação");
+  afirmar(!listaWt(mu).includes("-t1") && !listaWt(mu).includes("-t2") && existsSync(join(mu.checkout, "node_modules")), "as worktrees de task saem (a ligação não as suja) e o alvo fica intacto");
+}
+
+console.log("#175 ambiente: instalação que falha → parada c com o motivo curto, avisada; o stderr fica no estado");
+{
+  const mu = comPacote(mundoSolo(), { falha: true });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "ambiente: .: npm ci falhou (código 1)", `parada c com o motivo curto (${u.caso}: ${u.motivo})`);
+  afirmar(u.ambiente && u.ambiente[0].acao === "falhou" && /linha secreta do stderr/.test(u.ambiente[0].detalhe || ""), "o stderr fica em u.ambiente");
+  afirmar(!mu.sessoes().some((x) => x.estacao === "implement"), "nenhuma sessão é despachada");
+  const avisos = est.avisos || [];
+  afirmar(avisos.length === 1 && avisos[0].caso === "c" && avisos[0].unidade === 5 && mu.notificacoes().length === 1, `um aviso caso c e uma notificação (${JSON.stringify(avisos)})`);
+  afirmar(!JSON.stringify(mu.notificacoes()).includes("linha secreta"), "o stderr não vai à notificação");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
