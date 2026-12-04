@@ -89,7 +89,8 @@ export const TETO_ACHADOS_PADRAO = 3;
 export const GH_VARREDURA_MS = 60_000;
 // O anúncio vale só numa linha que é o marcador inteiro (R1), nunca no meio de uma frase.
 export const MARCA_ACHADO = /^<!-- gm:achado card=([\w.-]+)\/([\w.-]+)#(\d+) -->\r?$/gm;
-export const ORIGEM_ACHADO = /achado durante o passo [a-z-]+ do card ([\w.-]+\/[\w.-]+)#(\d+)/;
+// A linha de origem também só vale inteira (a fixa do Step 5b do gm-triage), nunca citada numa frase.
+export const ORIGEM_ACHADO = /^achado durante o passo [a-z-]+ do card ([\w.-]+\/[\w.-]+)#(\d+) · \d{4}-\d{2}-\d{2}\r?$/m;
 export const marcaFrente = (card, resultado) => `<!-- gm:achado-frente card=${card} resultado=${resultado} -->`;
 export const semDespacho = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "esteira", "sem-despacho");
 // Marca no ambiente das sessões de papel do painel: a retomada acha por ela as que o condutor caído deixou.

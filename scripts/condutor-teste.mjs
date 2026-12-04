@@ -1929,6 +1929,14 @@ try {
     afirmar(marca.length === 1 && marca[0][0] === linhas[0] && `${marca[0][1]}/${marca[0][2]}#${marca[0][3]}` === "dono/repo#42", `o exemplo de marcador casa MARCA_ACHADO inteiro (${linhas[0]})`);
     const origem = ORIGEM_ACHADO.exec(linhas[1] || "");
     afirmar(origem !== null && origem.index === 0 && origem[1] === "dono/repo" && origem[2] === "7", `a linha de ## Origem do exemplo casa ORIGEM_ACHADO (${linhas[1]})`);
+    for (const citada of [
+      `ver: ${linhas[1]}`,
+      `${linhas[1]} e mais texto`,
+      "achado durante o passo implementar do card dono/repo#7",
+      "```\nachado durante o passo implementar do card dono/repo#7 · 2026-12-03 (exemplo)\n```",
+    ]) {
+      afirmar(ORIGEM_ACHADO.exec(citada) === null, `ORIGEM_ACHADO não casa a frase citada fora da linha inteira (${JSON.stringify(citada)})`);
+    }
   }
 
   // Critério 6: rede de segurança pela linha de `## Origem` no fim(), sem anúncio.
