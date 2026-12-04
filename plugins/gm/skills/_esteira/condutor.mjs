@@ -34,6 +34,11 @@
 // `GM_FRENTE_AVISO_ESPERA_MS` (60 s) renovando o batimento; aviso sem entrega no prazo vira `sessao.erro` e a
 // linha `erro do condutor: aviso <id> sem entrega na sessão` no `frente.log`. O `estado` mostra `avisos[]`.
 //
+// Ambiente (#175): toda worktree de unidade (depois do `copiarSpec`) e de task (criada ou reusada) passa por
+// `proverDependencias` (`lib/ambiente.mjs`) antes da sessão: ligação ao `node_modules` do checkout com lockfile
+// igual, senão instalação congelada do lockfile de `origin/<base>`. É assíncrona: o batimento segue. O resultado
+// fica em `u.ambiente` e no `frente.log`; `falhou` → parada `c` com o `motivoCurto` (o stderr nunca vai ao motivo).
+//
 // Reta final da unidade (task 7, E4, R10), depois das ondas e antes de cada `entregar`:
 //   - QA: o passo `qa` (F3) roda sempre, no head, antes do painel (#154, D1); sem `qa.superficie` na config
 //     efetiva do repo, o argumento leva `--superficie cli`. `PARADA caso=c` (ou qualquer PARADA) para a unidade;
@@ -58,6 +63,7 @@ import {
   carregarEstado, devolverOrcamento, ORCAMENTO_PADRAO, reconciliar, registrarGasto, registrarIntencao, registrarPid, reservarOrcamentoGravando, salvarEstado, VERSAO,
 } from "./lib/frente-estado.mjs";
 import { entrega as entregaDoAviso, gravarAviso, marcarEntregue, notificar, pendentes, textoDoAviso } from "./lib/aviso.mjs";
+import { proverDependencias } from "./lib/ambiente.mjs";
 
 // Estação do condutor → passo do protocolo. `ship-merge` é o `entregar` com `--merge` no argumento.
 const PASSO_DA_ESTACAO = Object.freeze({
@@ -73,8 +79,9 @@ const VOLTAS_QA = 3;
 const VOLTAS_PAINEL = 4;
 const VAGA_ESPERA_MS = Number(process.env.GM_FRENTE_VAGA_ESPERA_MS) || 24 * 60 * 60_000;
 const VAGA_PASSO_MS = Number(process.env.GM_FRENTE_VAGA_PASSO_MS) || 250;
-const BATIMENTO_VIVO_MS = 90_000;
-const BATIMENTO_RENOVA_MS = 30_000;
+// O teste encurta os dois por ambiente (#175: instalação lenta não pode fazer o condutor parecer morto).
+const BATIMENTO_VIVO_MS = Number(process.env.GM_FRENTE_BATIMENTO_VIVO_MS) || 90_000;
+const BATIMENTO_RENOVA_MS = Number(process.env.GM_FRENTE_BATIMENTO_RENOVA_MS) || 30_000;
 // Aviso de parada (#175): prazo para a sessão receber o aviso, e o passo da espera do `fim()` e do vigia.
 const AVISO_ESPERA_MS = Number(process.env.GM_FRENTE_AVISO_ESPERA_MS) || 60_000;
 const AVISO_PASSO_FIM_MS = Number(process.env.GM_FRENTE_AVISO_PASSO_MS) || 500;
@@ -621,7 +628,7 @@ class Condutor {
     return join(this.est.workspace, `${this.card.repo}-${u.card}-${slug}`);
   }
 
-  prepararWorktree(u, spec) {
+  async prepararWorktree(u, spec) {
     const { checkout, base } = this.est;
     const wt = u.worktree;
     gitOk(checkout, "fetch", "-q", "origin");
@@ -649,6 +656,21 @@ class Condutor {
       }
     }
     this.copiarSpec(u, spec);
+    await this.proverAmbiente(u, wt);
+  }
+
+  // #175, critério 2: o `node_modules` de cada lockfile versionado, antes da sessão. Assíncrono (o batimento e as
+  // outras unidades seguem durante uma instalação de minutos). O `detalhe` (pode levar stderr) fica no estado e
+  // no log; o motivo da parada, que vai à notificação e ao card, leva só o `motivoCurto`.
+  async proverAmbiente(u, wt) {
+    const r = await proverDependencias({ wt, checkout: this.est.checkout, base: `origin/${this.est.base}`, env: process.env });
+    u.ambiente = r;
+    for (const i of r) if (i.acao !== "presente") log(`#${u.card} ambiente: ${i.pasta} ${i.acao}${i.detalhe ? ` ${i.detalhe}` : ""}`);
+    const falha = r.find((i) => i.acao === "falhou");
+    if (falha) {
+      this.salvar();
+      throw new Parada(`ambiente: ${falha.pasta}: ${falha.motivoCurto || "falhou"}`, "c");
+    }
   }
 
   // createLinkedBranch a partir de origin/<base> (a mutação do passo `implementar`, `## Guarantee the branch`);
@@ -813,7 +835,7 @@ class Condutor {
         if (!u.branch) return this.parar(u, "branch da unidade não declarada");
         u.worktree = this.worktreeDe(u, u.branch);
       }
-      this.prepararWorktree(u, this.spec);
+      await this.prepararWorktree(u, this.spec);
       this.salvar();
       await this.reconciliarRetomada(u);
       await this.avaliarUnidade(u);
@@ -1564,10 +1586,12 @@ class Condutor {
       for (const t of alvos) {
         const { branch, cwd } = pasta_t(t);
         const listada = gitOk(this.est.checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${cwd}`);
-        if (listada && existsSync(cwd)) continue;
-        const existe = git(this.est.checkout, "rev-parse", "--verify", "-q", `refs/heads/${branch}`).status === 0;
-        if (existe) gitOk(this.est.checkout, "worktree", "add", "-q", cwd, branch);
-        else gitOk(this.est.checkout, "worktree", "add", "-q", "-b", branch, cwd, u.branch);
+        if (!(listada && existsSync(cwd))) {
+          const existe = git(this.est.checkout, "rev-parse", "--verify", "-q", `refs/heads/${branch}`).status === 0;
+          if (existe) gitOk(this.est.checkout, "worktree", "add", "-q", cwd, branch);
+          else gitOk(this.est.checkout, "worktree", "add", "-q", "-b", branch, cwd, u.branch);
+        }
+        await this.proverAmbiente(u, cwd); // criada ou reusada (#175)
       }
       const resultados = await Promise.all(alvos.map((t) => this.rodarTask(u, pasta, t, pasta_t(t))));
       for (let i = 0; i < alvos.length; i++) {

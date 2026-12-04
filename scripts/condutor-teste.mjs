@@ -1661,5 +1661,92 @@ console.log("#175 aviso: erro do condutor com duas unidades vira um aviso só");
   afirmar(novos.length === 1 && novos[0].unidade === 79 && novos[0].caso === "c" && mu.notificacoes().length === n0 + 1, `um aviso e uma notificação só, da primeira unidade (${JSON.stringify(novos.map((x) => x.unidade))})`);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// #175, critério 2: o condutor provê o ambiente das worktrees. O `npm` falso fica no bin do mundo; como o
+// instalador só recebe o ambiente de `ENV_INSTALADOR`, ele é configurado por variáveis `npm_config_falso_*`.
+function comPacote(mu, { nmNoCheckout = false, dormeS = 0, falha = false } = {}) {
+  writeFileSync(join(mu.checkout, "package.json"), '{ "name": "x" }\n');
+  writeFileSync(join(mu.checkout, "package-lock.json"), '{ "lockfileVersion": 3 }\n');
+  writeFileSync(join(mu.checkout, ".gitignore"), "node_modules\n");
+  git(mu.checkout, "add", "package.json", "package-lock.json", ".gitignore");
+  git(mu.checkout, "commit", "-q", "-m", "pacote");
+  git(mu.checkout, "push", "-q", "origin", "dev");
+  if (nmNoCheckout) mkdirSync(join(mu.checkout, "node_modules"));
+  const npm = join(mu.bin, "npm");
+  writeFileSync(
+    npm,
+    [
+      "#!/bin/sh",
+      'echo "$(pwd) $*" >> "$npm_config_falso_log"',
+      ': > "$npm_config_falso_log.inicio"',
+      'sleep "${npm_config_falso_dorme:-0}"',
+      'if [ -n "$npm_config_falso_falha" ]; then echo "linha secreta do stderr" >&2; exit 1; fi',
+      "mkdir node_modules",
+      ': > "$npm_config_falso_log.fim"',
+      "",
+    ].join("\n"),
+  );
+  chmodSync(npm, 0o755);
+  mu.npmLog = join(mu.w, "npm.log");
+  mu.env = {
+    ...mu.env,
+    npm_config_falso_log: mu.npmLog,
+    npm_config_falso_dorme: String(dormeS),
+    ...(falha ? { npm_config_falso_falha: "1" } : {}),
+  };
+  return mu;
+}
+const npmChamadas = (mu) => (existsSync(mu.npmLog) ? readFileSync(mu.npmLog, "utf8").trim().split("\n").filter(Boolean) : []);
+
+console.log("#175 ambiente: worktree de unidade sem node_modules, instalação lenta — o batimento anda e o vigia não diz morto");
+{
+  const mu = comPacote(mundoSolo(), { dormeS: 4 });
+  mu.env = { ...mu.env, GM_FRENTE_BATIMENTO_VIVO_MS: "1500", GM_FRENTE_BATIMENTO_RENOVA_MS: "300" };
+  mu.iniciar();
+  const v = vigia(mu, 5);
+  const comecou = await ate(() => existsSync(`${mu.npmLog}.inicio`), 20000, 50);
+  const b1 = comecou && lerJson(join(mu.estadoDir(5), "estado.json")).batimento;
+  await dormir(2000);
+  const b2 = lerJson(join(mu.estadoDir(5), "estado.json")).batimento;
+  afirmar(Boolean(comecou) && !existsSync(`${mu.npmLog}.fim`) && b2 > b1, `durante a instalação o batimento anda (${b1} → ${b2})`);
+  const r = await v.fim;
+  afirmar(r.codigo === 0 && !r.linhas.some((l) => l.condutor === "morto") && r.linhas.some((l) => l.terminal === true), `o vigia não diz morto e sai em terminal (${JSON.stringify(r.linhas)})`);
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `a unidade segue sem PARADA (${u.motivo || "concluida"})`);
+  afirmar(Array.isArray(u.ambiente) && u.ambiente.length === 1 && u.ambiente[0].acao === "instalado" && u.ambiente[0].detalhe === "npm ci", `u.ambiente registra a instalação (${JSON.stringify(u.ambiente)})`);
+  afirmar(npmChamadas(mu).length === 1 && npmChamadas(mu)[0] === `${join(mu.ws, `${REPO}-5-solo`)} ci`, `npm ci rodou uma vez, na worktree da unidade (${npmChamadas(mu)})`);
+  afirmar(readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8").includes("#5 ambiente: . instalado npm ci"), "uma linha de ambiente no frente.log");
+}
+
+console.log("#175 ambiente: worktrees de task ligadas ao node_modules do checkout, e removidas sem --force");
+{
+  const mu = comPacote(mundoOnda({ duracaoMs: 300 }), { nmNoCheckout: true });
+  mu.iniciar();
+  const ligadas = await ate(() => existsSync(join(mu.wtTask(1), "node_modules")) && existsSync(join(mu.wtTask(2), "node_modules")), 20000, 50);
+  afirmar(Boolean(ligadas), "as worktrees -t1 e -t2 nascem com node_modules antes da sessão");
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `a unidade chega ao fim (${u.motivo || "concluida"})`);
+  const linhas = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8").split("\n").filter((l) => l.includes("#5 ambiente: . ligado"));
+  afirmar(linhas.length === 3, `três ligações: a unidade e as duas tasks (${linhas.length})`);
+  afirmar(npmChamadas(mu).length === 0, "lockfile igual ao do checkout: nenhuma instalação");
+  afirmar(!listaWt(mu).includes("-t1") && !listaWt(mu).includes("-t2") && existsSync(join(mu.checkout, "node_modules")), "as worktrees de task saem (a ligação não as suja) e o alvo fica intacto");
+}
+
+console.log("#175 ambiente: instalação que falha → parada c com o motivo curto, avisada; o stderr fica no estado");
+{
+  const mu = comPacote(mundoSolo(), { falha: true });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "ambiente: .: npm ci falhou (código 1)", `parada c com o motivo curto (${u.caso}: ${u.motivo})`);
+  afirmar(u.ambiente && u.ambiente[0].acao === "falhou" && /linha secreta do stderr/.test(u.ambiente[0].detalhe || ""), "o stderr fica em u.ambiente");
+  afirmar(!mu.sessoes().some((x) => x.estacao === "implement"), "nenhuma sessão é despachada");
+  const avisos = est.avisos || [];
+  afirmar(avisos.length === 1 && avisos[0].caso === "c" && avisos[0].unidade === 5 && mu.notificacoes().length === 1, `um aviso caso c e uma notificação (${JSON.stringify(avisos)})`);
+  afirmar(!JSON.stringify(mu.notificacoes()).includes("linha secreta"), "o stderr não vai à notificação");
+}
+
 console.log(falhas === 0 ? "\ntudo verde" : `\n${falhas} falha(s)`);
 process.exit(falhas === 0 ? 0 : 1);
