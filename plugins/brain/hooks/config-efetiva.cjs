@@ -73,9 +73,9 @@ const PRESETS = congelar({
         gpt: false,
         distribuicao: { arquiteto: "alternar", revisor: "alternar" },
         por_etapa: {
-          "spec-feature": ["produto", "arquiteto", "seguranca"],
-          "spec-correcao": ["dev-dominio", "qa", "seguranca?"],
-          plano: ["arquiteto", "dev-dominio"],
+          "spec-feature": ["produto", "arquiteto", "seguranca", "dados?", "ux?", "operacao?"],
+          "spec-correcao": ["dev-dominio", "qa", "seguranca?", "dados?", "ux?", "operacao?"],
+          plano: ["arquiteto", "dev-dominio", "dados?", "operacao?"],
           codigo: ["revisor", "arquiteto", "seguranca?"],
           "sob-demanda": ["arquiteto", "seguranca"],
           qa: ["qa"],
