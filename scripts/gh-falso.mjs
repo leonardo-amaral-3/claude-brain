@@ -5,7 +5,9 @@
 //
 // Estado: a pasta $FALSO_DIR, escrita pelo teste e alterada por este arquivo e pelo claude-falso.mjs:
 //   config.json              {owner, repo, origin, projeto, bloqueado: {"<n>": "texto"}}   (só leitura)
-//   issues.json              {"<n>": {number, title, state, labels: [nomes], body, parent, subs: [n]}} (só leitura)
+//   issues.json              {"<n>": {number, title, state, labels: [nomes], body, parent, subs: [n],
+//                             author, authorAssociation}}; `parent` é <n> (mesmo repo) ou {repo, number};
+//                             a issue de outro repo mora na chave "<owner>/<repo>#<n>" (só leitura)
 //   comentarios/<n>.json     [{id, body, user, author, authorAssociation}]                  (mutável)
 //   fixados.json             [node_id]   os comentários fixados por pinIssueComment         (mutável)
 //   prs/<pr>.json            {number, state, url, headRefName, baseRefName, mergedAt}       (mutável)
@@ -13,7 +15,7 @@
 //   gh-chamadas.log          uma linha JSON por chamada
 //
 // A superfície é a que o condutor usa:
-//   issue view <n> --repo R --json …
+//   issue view <n> --repo R --json …   (com `author`, `authorAssociation` e `parent` {number, url} além do resto)
 //   api repos/R/issues/<n>/sub_issues | /parent | /comments
 //   api -X POST repos/R/issues/<n>/comments -F body=@arquivo   (o ensaio: resumos do condutor, paradas com marcador)
 //   api -X PATCH repos/R/issues/comments/<id> -F body=@arquivo
@@ -70,8 +72,23 @@ const issue = (n) => issues[String(n)] || falha(`gh-falso: issue ${n} não exist
 const [cmd, sub] = args;
 
 if (cmd === "issue" && sub === "view") {
-  const i = issue(args[2]);
-  saida({ number: i.number, title: i.title, state: i.state, body: i.body || "", labels: (i.labels || []).map((name) => ({ name })) });
+  // `--repo` de outro repo: a issue `"<owner>/<repo>#<n>"` do estado, quando existe (o pai de outro repo do #174).
+  const repoPedido = valorDe("--repo");
+  const deFora = repoPedido && repoPedido !== `${config.owner}/${config.repo}` ? issues[`${repoPedido}#${args[2]}`] : undefined;
+  const i = deFora || issue(args[2]);
+  const dono = config.owner || "own";
+  // `parent` como o `gh` de verdade: objeto com `number` e `url` (número → mesmo repo; {repo, number} → outro).
+  const pai = i.parent === undefined || i.parent === null ? null : typeof i.parent === "object" ? i.parent : { repo: `${dono}/${config.repo || "repo"}`, number: i.parent };
+  saida({
+    number: i.number,
+    title: i.title,
+    state: i.state,
+    body: i.body || "",
+    labels: (i.labels || []).map((name) => ({ name })),
+    author: { login: i.author || dono },
+    authorAssociation: i.authorAssociation || "OWNER",
+    parent: pai ? { number: pai.number, url: `https://github.com/${pai.repo}/issues/${pai.number}` } : null,
+  });
 }
 
 if (cmd === "pr" && sub === "list") {
