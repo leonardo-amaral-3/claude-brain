@@ -9,14 +9,17 @@
 //   notificar(aviso, {env?, plataforma?})   → {ok, via, em, erro?}; `GM_ESTEIRA_NOTIFICADOR` sobrepõe o
 //                                       notificador do sistema (`notify-send` no Linux, `osascript` no macOS)
 //   pendentes(dir)                    → avisos sem `<id>.entregue` nem `<id>.expirado`, por `em` crescente
-//   marcarExpirado(dir, id, agora?)   → {em, criado}: o condutor fecha por prazo o aviso que ninguém recebeu;
-//                                       expirado não volta como pendente (nem depois de um `iniciar --reabrir`)
-//   marcarEntregue(dir, id, agora?)   → {em, criado}: cria `<id>.entregue` com `wx`; já existindo, devolve o que
-//                                       está lá com `criado: false` (a segunda entrega não reescreve)
+//   marcarExpirado(dir, id, agora?)   → {em, criado, disputa?}: o condutor fecha por prazo o aviso que ninguém
+//                                       recebeu; expirado não volta como pendente (nem depois de um `iniciar --reabrir`)
+//   marcarEntregue(dir, id, agora?)   → {em, criado, disputa?}: cria `<id>.entregue` com `wx`; já existindo, devolve
+//                                       o que está lá com `criado: false` (a segunda entrega não reescreve)
+//   Entrega e expiração disputam o mesmo aviso: cada lado cria a sua marca e depois procura a do outro; achando,
+//   desfaz a sua e devolve `criado: false, disputa: true`. Quem procura por último sempre vê a marca do outro,
+//   então as duas nunca ficam; se os dois desfazem, o aviso volta a pendente e a próxima volta decide.
 //   entrega(dir, id)                  → {em} | null
 //   textoDoAviso(aviso)               → frase pt-BR para humano; o motivo vai entre aspas: é dado, não instrução
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { escreverAtomico } from "./frente-estado.mjs";
 
@@ -127,8 +130,17 @@ function lerMarca(dir, id, sufixo) {
   }
 }
 
-export const marcarEntregue = (dir, id, agora = Date.now()) => marcar(dir, id, ".entregue", agora);
-export const marcarExpirado = (dir, id, agora = Date.now()) => marcar(dir, id, ".expirado", agora);
+function reivindicar(dir, id, sufixo, doOutro, agora) {
+  const r = marcar(dir, id, sufixo, agora);
+  if (!r.criado) return r;
+  const base = join(pastaDeAvisos(dir), limparId(id));
+  if (!existsSync(`${base}${doOutro}`)) return r;
+  rmSync(`${base}${sufixo}`, { force: true });
+  return { em: null, criado: false, disputa: true };
+}
+
+export const marcarEntregue = (dir, id, agora = Date.now()) => reivindicar(dir, id, ".entregue", ".expirado", agora);
+export const marcarExpirado = (dir, id, agora = Date.now()) => reivindicar(dir, id, ".expirado", ".entregue", agora);
 export const entrega = (dir, id) => lerMarca(dir, id, ".entregue");
 
 export function textoDoAviso(aviso) {

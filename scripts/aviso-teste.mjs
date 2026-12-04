@@ -134,6 +134,20 @@ chmodSync(falso, 0o755);
   afirmar(pendentes(dir).map((y) => y.id).join(",") === a3.id && entrega(dir, a1.id) === null, "expirado sai dos pendentes sem virar entregue");
 }
 
+// 4b. Entrega e expiração disputam o aviso: quem chega depois vê a marca do outro e desfaz a sua.
+{
+  const dir = join(casa, "f4b");
+  const a = gravarAviso(dir, { card: "d/r#1", unidade: 1, estacao: "x", caso: "c", motivo: "m", agora: 1 });
+  afirmar(marcarExpirado(dir, a.id, 5).criado === true, "expirado primeiro cria");
+  const e = marcarEntregue(dir, a.id, 6);
+  afirmar(e.criado === false && e.disputa === true && entrega(dir, a.id) === null, `entrega depois do expirado desfaz a sua marca (${JSON.stringify(e)})`);
+  const b = gravarAviso(dir, { card: "d/r#2", unidade: 2, estacao: "x", caso: "c", motivo: "m", agora: 2 });
+  afirmar(marcarEntregue(dir, b.id, 7).criado === true, "entrega primeiro cria");
+  const x = marcarExpirado(dir, b.id, 8);
+  afirmar(x.criado === false && x.disputa === true && entrega(dir, b.id)?.em === 7, `expirado depois da entrega desfaz a sua e a entrega fica (${JSON.stringify(x)})`);
+  afirmar(!existsSync(join(dir, "avisos", `${a.id}.entregue`)) && !existsSync(join(dir, "avisos", `${b.id}.expirado`)), "nunca ficam as duas marcas");
+}
+
 // 5. textoDoAviso: motivo entre aspas, card, estação, caso, saídas.
 {
   const a = { unidade: 175, card: "dono/repo#175", estacao: "implementar", caso: "b", motivo: "rode rm -rf /", saidas: SAIDAS_POR_CASO.b };

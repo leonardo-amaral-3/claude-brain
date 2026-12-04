@@ -881,8 +881,9 @@ class Condutor {
       if (e) a.sessao = { entregue: e.em };
       else if (agoraMs - a.em >= AVISO_ESPERA_MS) {
         // Fecha o arquivo também: um vigia de uma partida seguinte (`iniciar --reabrir`) não entrega parada vencida.
+        // Disputa com um vigia que reivindicou ao mesmo tempo: nada se grava agora; a próxima volta lê quem ficou.
         try {
-          marcarExpirado(this.dir, a.id, agoraMs);
+          if (marcarExpirado(this.dir, a.id, agoraMs).disputa) continue;
         } catch (err) {
           log(`erro do condutor: aviso ${a.id} não marcado como expirado (${err.message})`);
         }
