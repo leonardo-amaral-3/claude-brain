@@ -469,9 +469,9 @@ try {
     const limpos = [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), cp(parecerCod("seguranca")), g4()];
     const cfg = join(raiz, "config-177.json");
     writeFileSync(cfg, JSON.stringify({ autores: ["dono"] }));
-    const pr177 = ({ comentarios = limpos, head = hy, branch = "feat/81-y", base = "dev", spec = spec2, issues = {} } = {}) => {
+    const pr177 = ({ comentarios = limpos, head = hy, branch = "feat/81-y", base = "dev", spec = spec2, issues = {}, extra = [] } = {}) => {
       writeFileSync(arquivoCenario, JSON.stringify({ pr: { state: "OPEN", baseRefName: base, mergeable: "MERGEABLE", headRefOid: head, headRefName: branch, body: "Card: #81\nx", comments: comentarios }, checks: [], issues }));
-      const r = spawnSync(process.execPath, [script, "--repo", "o/r", "--pr", "7", "--spec", spec, "--base", base, "--ci", "nao", "--config", cfg], { cwd: c2, encoding: "utf8", timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: arquivoCenario, ...ambienteGit } });
+      const r = spawnSync(process.execPath, [script, "--repo", "o/r", "--pr", "7", "--spec", spec, "--base", base, "--ci", "nao", "--config", cfg, ...extra], { cwd: c2, encoding: "utf8", timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: raiz, GH_FALSO: arquivoCenario, ...ambienteGit } });
       try { return JSON.parse(r.stdout.trim()); } catch { return { erro: r.stderr }; }
     };
 
@@ -525,6 +525,8 @@ try {
     afirmar(saida?.condicoes.g4 === true && saida.condicoes.sensivel === false && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${RC}/seguranca-1)`)), "`alta` do seguranca no código, mesmo tratado → recusa");
     saida = pr177({ comentarios: [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), g4()] });
     afirmar(saida?.condicoes.g4 === false && saida.pode === false, "sem o parecer do seguranca no código → g4 falha (o papel é exigido com spec sensível)");
+    saida = pr177({ comentarios: [cp(parecerCod("revisor")), cp(parecerCod("arquiteto")), g4()], extra: ["--papeis", "revisor,arquiteto"] });
+    afirmar(saida?.condicoes.g4 === true && saida.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes(`dispensa negada: sem parecer ok do seguranca na rodada de código ${RC}`)), "`--papeis` sem o seguranca e rodada sem ele → g4 passa, mas a dispensa é negada");
 
     // #177 critérios 3, 5 e 7: cadeia de rodadas publicada, `alta` do seguranca num elo anterior, card de
     // follow-up que cita a PR, e herança de head depois de um merge da dev.

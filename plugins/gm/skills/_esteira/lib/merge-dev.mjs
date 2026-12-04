@@ -191,7 +191,7 @@ export function avaliar({ pr, checks, atualizada, g4, g4Novo = null, sensivel, d
  * A dispensa da condição `sensivel` (#177, critério 1). Só se aplica com `soFailClosed === true` (ausente ou de
  * outro tipo é `false`: recusa como antes, fail-closed). Devolve null quando não se aplica; senão
  * `{ok, nota, motivo}`, com o primeiro motivo de recusa na ordem: segundo humano, portão novo, `alta` do
- * `seguranca` no código, rodada da spec. A nota leva rótulos, nunca caminho (o repo pode ser público).
+ * `seguranca` no código, rodada de código, elo da cadeia sem parecer `ok` do `seguranca`, rodada da spec. A nota leva rótulos, nunca caminho (o repo pode ser público).
  */
 export function avaliarDispensa({ sensivel, humano, g4Novo, spec, base }) {
   if (sensivel?.sensivel !== true || sensivel.soFailClosed !== true) return null;
@@ -200,6 +200,9 @@ export function avaliarDispensa({ sensivel, humano, g4Novo, spec, base }) {
   if (!g4Novo) return nega("regra antiga (sem gm:parecer) nunca dispensa");
   if (g4Novo.altaDeSegurancaNoCodigo) return nega(`alta do seguranca no código (${g4Novo.altaDeSegurancaNoCodigo})`);
   if (!g4Novo.rodada) return nega("sem rodada do painel de código no head");
+  // O `seguranca` `ok` em cada elo é a prova mecânica de que o revisor de IA independente rodou (decisão 3):
+  // vale pelos pareceres publicados, não pelos papéis que `--papeis` ou `--config` pediram.
+  if (g4Novo.eloSemSeguranca) return nega(`sem parecer ok do seguranca na rodada de código ${g4Novo.eloSemSeguranca}`);
   if (!spec?.ok) return nega(spec?.motivo ?? "sem rodada do painel da spec na versão atual");
   const rastro = spec.pareceres.map((p) => `${p.papel} ${p.sha12 ?? "?"}`).join(", ");
   return {
@@ -319,6 +322,8 @@ function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base
   const altaDeSegurancaNoCodigo = altaDeSegurancaDoCard({
     elos, pareceres, card: cardDaPr === null ? null : `${a.repo}#${cardDaPr}`, locais: pareceresLocaisDoCodigo(git),
   });
+  const eloSemSeguranca = elos.map((e) => e.rodada)
+    .find((r) => !pareceres.some((p) => p.rodada === r && p.papel === "seguranca" && p.estado === "ok")) ?? null;
   let portaoVerdeEm = null;
   if (rodada.rodada) {
     const ctx = {
@@ -349,7 +354,7 @@ function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base
   const criterios = a.criterios ? jsonDe(lerDoDisco(a.criterios, "--criterios"), "--criterios") : null;
   // A evidência de um head anterior vale quando o head da PR o herda (só merge limpo da base desde então).
   const qa = avaliarQa({ criterios, head: pr.headRefOid, qa: qaCfg, falas: lerFalas({ caminho: caminhoDoLogDeFalas() }), base: cwd, git, refBase });
-  return { falhas, portaoVerdeEm, qa, rodada: rodada.rodada, altaDeSegurancaNoCodigo };
+  return { falhas, portaoVerdeEm, qa, rodada: rodada.rodada, altaDeSegurancaNoCodigo, eloSemSeguranca };
 }
 
 // A rodada do painel da spec, dos pareceres locais do `<git-common-dir>` do cwd (o passo `especificar` roda o
