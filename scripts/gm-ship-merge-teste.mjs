@@ -574,6 +574,8 @@ try {
     saida = pr177({ comentarios: jaRef(g4r(R1, `${R1}/revisor-1: refutado: feature.txt:1 cobre`, corrigido)) });
     afirmar(saida?.pode === true, "`já refutado em` de uma rodada anterior publicada, de autor permitido → aceita");
     const intruso = (body) => ({ author: { login: "intruso" }, authorAssociation: "NONE", body });
+    saida = pr177({ comentarios: jaRef(g4r(R1, `${R1}/revisor-1: refutado: não acho que seja`, corrigido)) });
+    afirmar(saida?.pode === false && saida.falhas.some((f) => f.includes(`${R2}/revisor-1`) && f.includes("não há refutação válida")), "`já refutado em` de uma refutação anterior sem evidência → recusa (a anterior é reavaliada)");
     saida = pr177({ comentarios: jaRef(intruso(g4r(R1, `${R1}/revisor-1: refutado: feature.txt:1 cobre`, corrigido).body)) });
     afirmar(saida?.pode === false && saida.falhas.some((f) => f.includes(`${R2}/revisor-1`) && f.includes("não há refutação válida")), "a refutação anterior num gm:g4 de terceiro não vale → recusa");
 

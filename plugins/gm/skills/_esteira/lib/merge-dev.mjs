@@ -33,7 +33,7 @@ import { escolherRodada, gitPadrao, lerPareceresDeComentarios, lerPareceresLocai
 import { autoresDaConfig, lerConfig, papeisDaEtapa, qaDaConfig } from "./portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, lerFalas } from "./qa-evidencia.mjs";
 import { mexeNaLinha, rodadaDaSpec, segundoHumano, sha256Corpo } from "./segundo-humano.mjs";
-import { autoresPermitidos, cardDaIssue, cardDaPrConferido, comentarioPermitido, lerTratamento, validarTratamento } from "./tratamento.mjs";
+import { autoresPermitidos, cardDaIssue, cardDaPrConferido, comentarioPermitido, lerTratamento, refutacaoAnteriorValida, validarTratamento } from "./tratamento.mjs";
 
 export const ACOES = ["merge", "atualizar", "esperar-ci", "parar"];
 // Vizinho nesta mesma pasta (`skills/_esteira/lib/`), no repo e na instalação.
@@ -239,14 +239,15 @@ export function achadoDosPareceres(pareceres, id) {
 
 /**
  * `ctx.refutadoAntes` pelos comentários da PR (#177): o achado `id` vale como refutado antes quando o último
- * `gm:g4 rodada=<rodada dele>` de autor permitido traz `<id>: refutado: …` e o `gm:parecer` (de autor permitido:
- * `pareceres` já vem filtrado) traz o achado. Comentário de terceiro nunca entra.
+ * `gm:g4 rodada=<rodada dele>` de autor permitido traz `<id>: refutado: …` válida (reavaliada com o `ctx`) e o
+ * `gm:parecer` (de autor permitido: `pareceres` já vem filtrado) traz o achado. Comentário de terceiro nunca entra.
  */
 export function refutadoAntesDeComentarios({ comentarios, autores, pareceres }) {
-  return (id) => {
+  return (id, ctx = {}) => {
     const linha = lerTratamento({ comentarios, rodada: rodadaDoAchado(id), autores }).linhas.get(id);
     if (typeof linha !== "string" || !/^refutado:/i.test(linha)) return null;
-    return achadoDosPareceres(pareceres, id);
+    // A refutação anterior é reavaliada (rodada citada fora da cadeia não passou por `validarElos`).
+    return refutacaoAnteriorValida(achadoDosPareceres(pareceres, id), linha, ctx);
   };
 }
 

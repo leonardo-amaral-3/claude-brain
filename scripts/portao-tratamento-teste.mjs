@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
-const { autoresPermitidos, lerTratamento, validarTratamento, avaliarAchado } = await import(
+const { autoresPermitidos, lerTratamento, validarTratamento, avaliarAchado, refutacaoAnteriorValida } = await import(
   join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "tratamento.mjs")
 );
 
@@ -142,6 +142,25 @@ console.log("refutado: já refutado em <id> (#177)");
   afirmar(/exige também `concorda/.test(julgaR(altaAtual, `refutado: já refutado em ${anterior.id}`).motivo ?? ""), "alta já refutado sem `concorda` da rodada atual é recusado");
   afirmar(julgaR(altaAtual, `refutado: já refutado em ${anterior.id} concorda: ${RODADA}/arquiteto`).ok, "alta já refutado com `concorda` da rodada atual vale");
   afirmar(/outra rodada|não existe/.test(julgaR(altaAtual, `refutado: já refutado em ${anterior.id} concorda: ${ANTES}/arquiteto`).motivo ?? ""), "alta: o `concorda` precisa ser da rodada atual");
+}
+
+console.log("refutação anterior reavaliada (#177, seguranca-2 e revisor-3 da rodada de código)");
+{
+  const ANTES = "codigo-0000000000bb-20261201T100000";
+  const ant = { id: `${ANTES}/revisor-1`, papel: "revisor", severidade: "media", titulo: "t", arquivo: "a/b.mjs", linha: 4 };
+  afirmar(refutacaoAnteriorValida(ant, "refutado: a/b.mjs:4 cobre o caso", ctx) === ant, "refutação anterior com evidência → vale");
+  afirmar(refutacaoAnteriorValida(ant, "refutado: não acho que seja", ctx) === null, "refutação anterior sem evidência → não vale");
+  afirmar(refutacaoAnteriorValida(ant, "corrigido em abc1234", ctx) === null, "linha que não é refutado → não vale");
+  afirmar(refutacaoAnteriorValida(null, "refutado: a/b.mjs:4", ctx) === null, "achado ausente → não vale");
+  const antAlta = { ...ant, severidade: "alta" };
+  afirmar(refutacaoAnteriorValida(antAlta, "refutado: a/b.mjs:4 cobre", ctx) === null, "alta anterior refutado sem `concorda` → não vale");
+  // Ciclo de `já refutado em`: A cita B e B cita A.
+  const B = "codigo-0000000000cc-20261201T110000";
+  const antB = { ...ant, id: `${B}/revisor-1` };
+  const linhas = new Map([[ant.id, `refutado: já refutado em ${antB.id}`], [antB.id, `refutado: já refutado em ${ant.id}`]]);
+  const achados = new Map([[ant.id, ant], [antB.id, antB]]);
+  const ctxCiclo = { ...ctx, refutadoAntes: (id, c) => refutacaoAnteriorValida(achados.get(id) ?? null, linhas.get(id), c) };
+  afirmar(refutacaoAnteriorValida(ant, linhas.get(ant.id), ctxCiclo) === null, "ciclo de `já refutado em` → não vale (sem laço infinito)");
 }
 
 console.log("aceito");

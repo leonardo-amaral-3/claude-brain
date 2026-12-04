@@ -42,7 +42,7 @@ import { achadoDosPareceres, lerG4, rodadaDoAchado, refutadoAntesDeComentarios, 
 import { escolherRodada, gitPadrao, herdaRevisao, lerPareceresDeComentarios, lerPareceresLocais } from "./lib/pareceres.mjs";
 import { autoresDaConfig, consultarSensivel, lerConfig, papeisDaEtapa, qaDaConfig } from "./lib/portao-config.mjs";
 import { avaliarQa, caminhoDoLogDeFalas, caminhoDoRegistro, criteriosDoPortao, lerFalas, lerRegistro } from "./lib/qa-evidencia.mjs";
-import { autoresPermitidos, cardDaIssue, cardDaPrConferido, caminhoDaRodada, comentarioPermitido, lerRodadaArquivada, lerTratamento } from "./lib/tratamento.mjs";
+import { autoresPermitidos, cardDaIssue, cardDaPrConferido, caminhoDaRodada, comentarioPermitido, lerRodadaArquivada, lerTratamento, refutacaoAnteriorValida } from "./lib/tratamento.mjs";
 
 const MODOS = ["--local", "--publicar", "--so-comentarios"];
 const COM_VALOR = ["--repo", "--pr", "--base", "--spec", "--tratamento", "--criterios", "--config", "--autores", "--papeis", "--head", "--card", "--cwd"];
@@ -305,10 +305,13 @@ function rodar(a) {
         const texto = lerRodadaDoArquivo({ dirComum, card: a.card, rodada: r });
         return texto === null ? { linhas: new Map(), encontrado: false } : { linhas: lerRodadaArquivada(texto).linhas, encontrado: true };
       };
-      refutadoAntes = a.card === null ? undefined : (id) => {
+      refutadoAntes = a.card === null ? undefined : (id, ctx = {}) => {
         const texto = lerRodadaDoArquivo({ dirComum, card: a.card, rodada: rodadaDoAchado(id) });
         const linha = texto === null ? undefined : lerRodadaArquivada(texto).linhas.get(id);
-        return typeof linha === "string" && /^refutado:/i.test(linha) ? achadoDosPareceres(todosLocais, id) : null;
+        if (typeof linha !== "string" || !/^refutado:/i.test(linha)) return null;
+        // Reavaliada, com o `concorda` procurado também nos pareceres locais da rodada citada.
+        const parecer = (pid) => todosLocais.find((p) => p.id_parecer === pid) ?? ctx.parecer?.(pid) ?? null;
+        return refutacaoAnteriorValida(achadoDosPareceres(todosLocais, id), linha, { ...ctx, parecer });
       };
     } else {
       linhasDe = (r) => {

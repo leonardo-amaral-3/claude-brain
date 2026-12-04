@@ -139,7 +139,7 @@ function escapar(texto) {
  *   - `cardDaPr`                → o número do card da própria PR (`Card: #n`), que não adia nada; `null` se
  *                                 não se sabe (então `card #n` é recusado); ausente = não se aplica;
  *   - `parecer(idParecer)`      → o JSON do parecer v1, ou `null`;
- *   - `refutadoAntes(id)`       → o achado `{id, papel, severidade, titulo, arquivo, linha}` de uma rodada anterior
+ *   - `refutadoAntes(id, ctx)`  → o achado `{id, papel, severidade, titulo, arquivo, linha}` de uma rodada anterior
  *                                 (da cadeia ou de `rodadas/`) cujo tratamento foi `refutado` válido, ou `null`;
  *                                 ausente = `já refutado em` não é verificável aqui (recusa).
  * `achado` traz também `titulo`, `arquivo` e `linha` (do parecer) para a correspondência do `já refutado em`.
@@ -205,7 +205,8 @@ function jaRefutado(achado, idAnterior, resto, ctx) {
     return recusa("o achado pede para retomar a refutação ([retoma …]): precisa de tratamento próprio");
   }
   if (String(idAnterior).split("/")[0] === String(achado.id).split("/")[0]) return recusa(`já refutado em ${idAnterior}: é da mesma rodada do achado`);
-  const anterior = ctx.refutadoAntes(idAnterior);
+  // O ctx vai junto: quem responde reavalia a refutação anterior com ele (`refutacaoAnteriorValida`).
+  const anterior = ctx.refutadoAntes(idAnterior, ctx);
   if (!anterior) return recusa(`já refutado em ${idAnterior}: não há refutação válida desse achado numa rodada anterior`);
   const diferente = divergenciaDoAnterior(achado, anterior);
   if (diferente) return recusa(`já refutado em ${idAnterior}: não é o mesmo achado (${diferente})`);
@@ -216,6 +217,20 @@ function jaRefutado(achado, idAnterior, resto, ctx) {
     if (falha) return recusa(falha);
   }
   return aceita("refutado", `já refutado em ${idAnterior}`);
+}
+
+/**
+ * A refutação anterior vale? `linha` é o tratamento que o `achado` (de uma rodada anterior) recebeu na rodada
+ * dele. Vale só quando, reavaliada com `ctx` (o `concorda` de um `alta` conferido, um `já refutado em` seguido),
+ * ela é um `refutado` aceito: uma linha `refutado:` sem evidência, ou um `alta` sem `concorda`, não encadeia.
+ * Devolve o `achado` ou null. `ctx.visitados` guarda os ids já no caminho (ciclo de `já refutado em` = null).
+ */
+export function refutacaoAnteriorValida(achado, linha, ctx) {
+  if (!achado || typeof linha !== "string" || !/^refutado:/i.test(linha)) return null;
+  const visitados = ctx?.visitados ?? new Set();
+  if (visitados.has(achado.id)) return null;
+  const v = avaliarAchado(achado, linha, { ...ctx, visitados: new Set([...visitados, achado.id]) });
+  return v.ok && v.tratamento === "refutado" ? achado : null;
 }
 
 // Minúsculas, sem acento, espaços colapsados.
