@@ -34,6 +34,7 @@
 // `proximo-sem-check` (implementar): escreve o Toca e commita sem virar o ✅, e fecha no `PROXIMO` de sempre.
 // `pedir-qa` (entregar): sem abrir PR, fecha em `PROXIMO: passo:qa` — com `commitar: true`, depois de commitar uma
 // correção (o head anda), como o `entregar` cujo portão recusa o head novo sem registro do QA.
+// `atualizar` (entregar --merge): a dev anda fora do card, a branch a junta e faz push; fecha em `PROXIMO: … --merge`.
 // `vezes: k` vale para as k primeiras chamadas da chave; depois ela sai do claude.json e o falso segue o de sempre.
 // chave = `<estacao>:<card>:<id da task>` | `<estacao>:<card>` | `<estacao>`, a mais específica vale;
 // estacao = spec | plan-tasks | implement | ship | ship-merge | qa. `caso` (a-e) escolhe o caso da PARADA (padrão b).
@@ -256,6 +257,25 @@ if (estacao === "ship") {
     JSON.stringify({ number: numero, state: "OPEN", url: `https://github.com/falso/falso/pull/${numero}`, headRefName: branch, baseRefName: "dev", mergedAt: null }),
   );
   fim(`PR #${numero} aberta.\n\nPROXIMO: passo:entregar ${pasta} --card ${card} --merge`);
+}
+
+// `atualizar` (entregar --merge): a `dev` da origem ganha um commit fora do card, a branch a junta (merge limpo) e
+// faz push, e o passo fecha em `PROXIMO: passo:entregar … --merge`, como o `atualizar` do `merge-dev` com CI.
+if (estacao === "ship-merge" && comportamento.acao === "atualizar") {
+  await esperar(comportamento.duracaoMs ?? 200);
+  git("fetch", "-q", "origin", "dev");
+  const env = { ...process.env, GIT_INDEX_FILE: join(dir, `index-atualizar-${process.pid}`) };
+  const g = (entrada, ...a) => spawnSync("git", ["-c", "user.name=falso", "-c", "user.email=falso@falso", ...a], { cwd: process.cwd(), encoding: "utf8", env, input: entrada });
+  g(undefined, "read-tree", "origin/dev");
+  const blob = g(`da dev ${Date.now()}\n`, "hash-object", "-w", "--stdin").stdout.trim();
+  g(undefined, "update-index", "--add", "--cacheinfo", `100644,${blob},da-dev-${process.pid}.txt`);
+  const arvore = g(undefined, "write-tree").stdout.trim();
+  const novo = g(undefined, "commit-tree", arvore, "-p", "origin/dev", "-m", "dev anda fora do card").stdout.trim();
+  git("push", "-q", "origin", `${novo}:refs/heads/dev`);
+  git("fetch", "-q", "origin", "dev");
+  git("merge", "-q", "--no-edit", "origin/dev");
+  git("push", "-q", "origin", "HEAD");
+  fim(`A PR juntou a dev.\n\nPROXIMO: passo:entregar ${pasta} --card ${card} --merge`);
 }
 
 if (estacao === "ship-merge") {

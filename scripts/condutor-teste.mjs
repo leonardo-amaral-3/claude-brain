@@ -1672,6 +1672,20 @@ console.log("#177 (d, f): o entregar pede implementar --criterio 1 → correçã
   afirmar(/Travas de sessão: 0; voltas do entregar para o implementar: 1; avisos: 1\./.test(final), `(d) o resumo final conta travas, voltas e avisos (${final.split("\n").find((l) => l.startsWith("Travas")) || "sem linha"})`);
 }
 
+console.log("#177 (critério 7): entregar --merge junta a dev (atualizar) → o head novo herda QA e painel");
+{
+  const mu = mundoSolo({ claude: { comportamento: { "ship-merge:5": { acao: "atualizar", vezes: 1 } } } });
+  mu.iniciar();
+  const u = unidade(await esperarCondutor(mu, 5), 5);
+  afirmar(u.resultado === "concluida", `(7) a unidade conclui depois do atualizar (${u.resultado}: ${u.motivo || ""})`);
+  const ordem = intervalos(mu).map((x) => x.estacao).filter((e) => e !== "plan-tasks" && e !== "implement");
+  afirmar(igual(ordem, ["qa", "ship", "ship-merge", "ship-merge"]), `(7) sem QA nem painel novos no commit de merge (${ordem.join(", ")})`);
+  afirmar(rodadasCodigo(u).length === 1 && papeisDoPainel(mu).length === 3, `(7) uma rodada só, herdada pelo head do merge (${rodadasCodigo(u).length}, ${papeisDoPainel(mu).length} papéis)`);
+  afirmar(!(u.avisos || []).length, `(7) a herança não gera aviso de rodada sem alta (${JSON.stringify(u.avisos || [])})`);
+  const pai2 = git(u.worktree, "rev-list", "--parents", "-n", "1", "HEAD").trim().split(/\s+/).length === 3;
+  afirmar(pai2, "(7) o head entregue é o commit de merge da dev");
+}
+
 console.log("#177 (e): o entregar pede implementar três vezes → parada caso=c");
 {
   const mu = mundoSolo({ claude: comCriterios({ "ship:5": { acao: "proximo", linha: linhaImpl("5-solo --card 5 --criterio 2"), vezes: 3 } }) });

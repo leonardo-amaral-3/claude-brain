@@ -42,6 +42,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { lerPasta, validarOndas } from "./lib/ondas.mjs";
+import { gitPadrao, herdaRevisao } from "./lib/pareceres.mjs";
 import { argsClaude, julgarSaida, linhaResultado, montarPrompt as montarPromptDoPasso, PASSOS_PADRAO, temResultado } from "./lib/despacho.mjs";
 import { criarVagas, inicioDoProcesso, pastaDeVagas, processoVivo, TETO_PADRAO, tomarTravaDeProcesso } from "./lib/vagas.mjs";
 import {
@@ -1458,11 +1459,19 @@ class Condutor {
   // ─ reta final (task 7) ─────────────────────────────────────────────────────
   // QA (sempre) e painel `codigo` no head da worktree. Devolve a rodada do head, ou null quando a
   // unidade parou (o motivo já foi gravado).
+  // #177 (critério 7): o head H herda a revisão (QA e rodada do painel) do head R quando só juntou merges limpos da
+  // base desde R (`herdaRevisao`, a mesma regra do portão e do `merge-dev`). Sem isso, o `atualizar` do `entregar
+  // --merge` com CI faria o condutor rodar QA e painel de novo no commit de merge. A suíte não herda: é do passo.
+  herdaDe(u, revisado, h) {
+    if (!revisado || !h || revisado === h) return false;
+    return herdaRevisao({ revisado, head: h, base: `origin/${this.est.base}`, git: gitPadrao(u.worktree) }).herda;
+  }
+
   async prepararEntrega(u, pasta, guardas) {
     const head = () => git(u.worktree, "rev-parse", "HEAD").stdout.trim();
     const config = await this.configDoRepo(u);
     const hq = head();
-    if (u.qa?.head !== hq) {
+    if (u.qa?.head !== hq && !this.herdaDe(u, u.qa?.head, hq)) {
       if (++guardas.qa > VOLTAS_QA) return this.parar(u, `o passo qa não fechou o head em ${VOLTAS_QA} voltas`), null;
       u.estacao = "qa";
       u.qaPendente = hq;
@@ -1478,7 +1487,8 @@ class Condutor {
     const h = head();
     // Rodada válida do head: todos os papéis `ok` (um `falhou` nunca vale como sem achados). Vale também a
     // rodada que a retomada achou em disco (`reconciliarPareceres`).
-    const pronta = (u.rodadas || []).find((r) => ehCodigo(r) && r.head === h && rodadaOk(r));
+    const pronta = (u.rodadas || []).find((r) => ehCodigo(r) && r.head === h && rodadaOk(r))
+      ?? (u.rodadas || []).filter((r) => ehCodigo(r) && rodadaOk(r) && this.herdaDe(u, r.head, h)).at(-1);
     if (pronta) return pronta.rodada;
     if (!(config.painel?.por_etapa?.codigo || []).length) return SEM_PAINEL;
     if (++guardas.painel > VOLTAS_PAINEL) return this.parar(u, `o painel codigo não fechou uma rodada válida em ${VOLTAS_PAINEL} voltas`), null;
