@@ -1844,6 +1844,21 @@ console.log("#175 ambiente: worktrees de task ligadas ao node_modules do checkou
   afirmar(!listaWt(mu).includes("-t1") && !listaWt(mu).includes("-t2") && existsSync(join(mu.checkout, "node_modules")), "as worktrees de task saem (a ligação não as suja) e o alvo fica intacto");
 }
 
+console.log("#175 ambiente: checkout com outro lockfile — a unidade instala uma vez e as tasks ligam à worktree dela (arquiteto-1)");
+{
+  const mu = comPacote(mundoOnda({ duracaoMs: 300 }), { nmNoCheckout: true });
+  writeFileSync(join(mu.checkout, "package-lock.json"), '{"lockfileVersion":3,"checkout":"noutra branch"}\n');
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const u = unidade(est, 5);
+  afirmar(u.resultado === "concluida", `a unidade chega ao fim (${u.motivo || "concluida"})`);
+  const wtU = mu.wtUnidade;
+  afirmar(npmChamadas(mu).length === 1 && npmChamadas(mu)[0].endsWith(" ci") && !npmChamadas(mu)[0].includes("-t"), `um npm ci só, na worktree da unidade (${npmChamadas(mu)})`);
+  const log = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
+  const ligadasNaUnidade = log.split("\n").filter((l) => l.includes("#5 ambiente: . ligado") && l.includes(wtU));
+  afirmar(ligadasNaUnidade.length === 2, `as duas tasks ligam ao node_modules da worktree da unidade (${ligadasNaUnidade.length}; ${wtU})`);
+}
+
 console.log("#175 ambiente: instalação que falha → parada c com o motivo curto, avisada; o stderr fica no estado");
 {
   const mu = comPacote(mundoSolo(), { falha: true });

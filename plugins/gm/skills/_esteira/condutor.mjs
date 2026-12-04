@@ -709,8 +709,11 @@ class Condutor {
   // #175, critério 2: o `node_modules` de cada lockfile versionado, antes da sessão. Assíncrono (o batimento e as
   // outras unidades seguem durante uma instalação de minutos). O `detalhe` (pode levar stderr) fica no estado e
   // no log; o motivo da parada, que vai à notificação e ao card, leva só o `motivoCurto`.
-  async proverAmbiente(u, wt) {
-    const r = await proverDependencias({ wt, checkout: this.est.checkout, base: `origin/${this.est.base}`, env: process.env });
+  // `fonte` é de onde a ligação sai: o checkout principal para a worktree da unidade; para a de task, a worktree da
+  // unidade, já provida — com o checkout noutra branch, as N tasks ligam à instalação da unidade em vez de rodar N
+  // `npm ci` (achado arquiteto-1). A ligação só acontece com o lockfile igual ao da fonte, como antes.
+  async proverAmbiente(u, wt, fonte = this.est.checkout) {
+    const r = await proverDependencias({ wt, checkout: fonte, base: `origin/${this.est.base}`, env: process.env });
     u.ambiente = r;
     for (const i of r) if (i.acao !== "presente") log(`#${u.card} ambiente: ${i.pasta} ${i.acao}${i.detalhe ? ` ${i.detalhe}` : ""}`);
     const falha = r.find((i) => i.acao === "falhou");
@@ -1661,7 +1664,7 @@ class Condutor {
           if (existe) gitOk(this.est.checkout, "worktree", "add", "-q", cwd, branch);
           else gitOk(this.est.checkout, "worktree", "add", "-q", "-b", branch, cwd, u.branch);
         }
-        await this.proverAmbiente(u, cwd); // criada ou reusada (#175)
+        await this.proverAmbiente(u, cwd, u.worktree); // criada ou reusada (#175); liga à worktree da unidade
       }
       const resultados = await Promise.all(alvos.map((t) => this.rodarTask(u, pasta, t, pasta_t(t))));
       for (let i = 0; i < alvos.length; i++) {
