@@ -531,6 +531,84 @@ function fsPrs(mu) {
   rmSync(join(mu.falso, "prs"), { recursive: true, force: true });
 }
 
+// Dispara um processo sem esperar (vários juntos, para a corrida); resolve no `close` com código, stdout e stderr.
+function disparar(cmd, args, { cwd, env, entrada = "" } = {}) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    p.stdout.on("data", (c) => (stdout += c));
+    p.stderr.on("data", (c) => (stderr += c));
+    p.on("error", (err) => resolve({ codigo: -1, stdout, stderr: stderr + String(err) }));
+    p.on("close", (codigo) => resolve({ codigo, stdout, stderr }));
+    p.stdin.end(entrada);
+  });
+}
+
+// #184: a janela de corrida forçada — a barreira (FALSO_BARREIRA) solta todos juntos e o atraso (FALSO_JANELA_MS)
+// abre a janela entre ler e gravar. Sem a trava do painel o achado volta à fila e sai duas vezes; sem o `link` do
+// número da PR as duas frentes gravam a mesma PR. Um nome de corrida novo por volta: a barreira conta bytes.
+console.log("falsos: escrita concorrente (#184)");
+{
+  const t0 = Date.now();
+  // (a) 3 papéis do painel falso juntos, 2 rodadas por volta, um achado enfileirado para o revisor.
+  const fd = temp("falso-corrida");
+  const achado = { estado: "ok", motivo: null, resumo: "um achado", achados: [{ severidade: "media", arquivo: "README.md", linha: 1, titulo: "um achado", evidencia: "README.md:1", sugestao: "corrigir" }] };
+  let caidos = 0;
+  let primeiroErro = "";
+  const vezesPorVolta = [];
+  for (let i = 1; i <= 3; i++) {
+    escreverJson(join(fd, "painel.json"), { revisor: [achado] });
+    let vezes = 0;
+    for (const rodada of [1, 2]) {
+      const env = { ...process.env, FALSO_DIR: fd, FALSO_BARREIRA: `a-${i}-${rodada}/3`, FALSO_JANELA_MS: "200" };
+      const rs = await Promise.all(
+        ["revisor", "arquiteto", "seguranca"].map((papel) => disparar(process.execPath, [PAINEL_FALSO, "claude"], { env, entrada: `papel=${papel}\nprompt de teste\n` })),
+      );
+      for (const r of rs) {
+        if (r.codigo !== 0) {
+          caidos++;
+          if (!primeiroErro) primeiroErro = r.stderr.trim().split("\n").slice(0, 3).join(" | ");
+        }
+        if (r.stdout.includes("um achado")) vezes++;
+      }
+    }
+    vezesPorVolta.push(vezes);
+  }
+  afirmar(caidos === 0, `falsos: 3 papéis juntos nunca caem (caídos=${caidos}; 1º stderr: ${primeiroErro || "—"})`);
+  afirmar(vezesPorVolta.every((v) => v === 1), `falsos: o achado enfileirado sai exatamente uma vez por volta (${JSON.stringify(vezesPorVolta)})`);
+
+  // (b) 2 frentes no mesmo FALSO_DIR: 2 `entregar` juntos, depois 2 `entregar --merge` juntos.
+  const mu = mundo({ issues: { "5": {}, "6": {} } });
+  const wts = {};
+  for (const n of [5, 6]) {
+    wts[n] = join(mu.w, `wt-${n}`);
+    git(mu.checkout, "worktree", "add", "-q", "-b", `feat/${n}-x`, wts[n], "origin/dev");
+  }
+  const lista = () => JSON.stringify(mu.prs().map((p) => [p.number, p.headRefName]));
+  const claudeJuntos = (sufixo, barreira) =>
+    Promise.all(
+      [5, 6].map((n) =>
+        disparar("claude", ["-p", promptDoPasso("entregar", n, `p --card ${n}${sufixo}`), "--output-format", "json"], {
+          cwd: wts[n],
+          env: { ...mu.env, FALSO_BARREIRA: barreira, FALSO_JANELA_MS: "200" },
+        }),
+      ),
+    );
+  for (let i = 1; i <= 3; i++) {
+    fsPrs(mu);
+    await claudeJuntos("", `b-${i}/2`);
+    const prs = mu.prs();
+    afirmar(
+      prs.length === 2 && new Set(prs.map((p) => p.number)).size === 2 && igual(prs.map((p) => p.headRefName).sort(), ["feat/5-x", "feat/6-x"]),
+      `falsos: 2 entregar juntos deixam 2 PRs distintas (volta ${i}: ${lista()})`,
+    );
+    await claudeJuntos(" --merge", `m-${i}/2`);
+    afirmar(mu.prs().every((p) => p.state === "MERGED"), `falsos: 2 entregar --merge juntos deixam as PRs MERGED (volta ${i}: ${lista()})`);
+  }
+  console.log(`  (cenário em ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Ferramentas do condutor
 const ENTREGA = "O humano entregou a frente nesta sessão: as sessões filhas decidem pelo ## Modo despachado das skills.";
