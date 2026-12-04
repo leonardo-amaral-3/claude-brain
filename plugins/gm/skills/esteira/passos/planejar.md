@@ -198,8 +198,8 @@ Epic: the comment goes on the **child** card, never the parent.
    before anything else. Always this path, in `_esteira/lib/` — never a shim under another skill's folder. The script
    does not exist (installation without it) → say so in one line and check the *Regra das ondas* by hand.
 3. **The panel over the plan.** Concatenate the task files (or the breakdown summary) into one artifact file outside the
-   tree and run `node "<skills>/_esteira/painel.mjs" plano --card <repo>#<n> --artefato <arquivo>`. The `plano` stage runs
-   `arquiteto` and `dev-dominio`; it exits `0` only when every opinion is `ok` (a `falhou` is never "no findings": run it
+   tree and run `node "<skills>/_esteira/painel.mjs" plano --card <repo>#<n> --artefato <arquivo> --spec <spec.md>`. The `plano` stage runs
+   `arquiteto` and `dev-dominio`, plus `dados` and `operacao` when the spec's `## Áreas tocadas` says yes; it exits `0` only when every opinion is `ok` (a `falhou` is never "no findings": run it
    again, or `PARADA caso=c` with the output). Every `alta` finding changes the plan (and the plan is validated again) or
    is refuted with evidence in the report; a divergence between roles goes to the report as it is. The opinions are
    recorded by the panel itself — do not transcribe them.

@@ -42,6 +42,34 @@ As camadas, da menos para a mais específica: padrão do produto, preset, pack, 
   (`chave não permitida em pack: <chave>`). `escrita` e `dados` só vêm do `brain.config.json`.
 - Política de pack exige preset; `"preset": null` desliga os dois.
 
+## O especialista de norma do domínio (`politica.painel.por_etapa`)
+
+Um pack também pode trazer `politica.painel` (a config do painel da esteira `gm`; `gpt: true` e `gpt_repos`
+são recusados ali, só o workspace libera o GPT). O `por_etapa` dele é o lugar onde um domínio liga o
+papel `norma-dominio`, o revisor que confere o artefato contra as regras escritas do domínio: o papel
+entra **só** quando o `por_etapa` efetivo vem da camada pack, e o painel sai com código `2` se um
+workspace ou o preset o listar. O `por_etapa` de uma camada substitui o mapa inteiro da anterior, então
+o pack traz todas as etapas — copie o mapa atual do preset e acrescente `norma-dominio` onde quiser:
+
+```json
+"politica": {
+  "painel": {
+    "por_etapa": {
+      "spec-feature": ["produto", "arquiteto", "seguranca", "dados?", "ux?", "operacao?"],
+      "spec-correcao": ["dev-dominio", "qa", "seguranca?", "dados?", "ux?", "operacao?"],
+      "plano": ["arquiteto", "dev-dominio", "dados?", "operacao?", "norma-dominio"],
+      "codigo": ["revisor", "arquiteto", "seguranca?"],
+      "sob-demanda": ["arquiteto", "seguranca"],
+      "qa": ["qa"]
+    }
+  }
+}
+```
+
+Esse mapa precisa acompanhar o preset: um papel que o preset ganhar depois não chega a um pack que
+declara o próprio `por_etapa`. `exige_pack` é regra de escopo e de opt-in, não controle de acesso: quem
+controla a config do workspace controla o pack; não use para decidir permissão ou envio de dado.
+
 ## CLI
 
 ```
