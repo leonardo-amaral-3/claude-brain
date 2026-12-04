@@ -1597,6 +1597,10 @@ class Condutor {
     const aberta = u.sessoes.some((x) => x.estacao === "implement" && x.task == null && !x.fim);
     const arquivos = pend.emendas.map((e) => e.arquivo);
     if (!aberta) {
+      // Uma unidade parada com proposta pendente pode ser retomada depois da retenção de 30 dias, que apaga os
+      // textos de unidade inativa: a sessão `--emenda` não recebe um caminho que já não existe.
+      const sumiu = arquivos.find((a) => !existsSync(a));
+      if (sumiu) return parar(`proposta de emenda removida pela retenção: ${sumiu}`, "c");
       for (const e of pend.emendas) {
         if (!e.paralela) {
           if (git(u.worktree, "status", "--porcelain").stdout.trim()) return parar("a worktree da unidade ficou suja depois do desvio", "c");

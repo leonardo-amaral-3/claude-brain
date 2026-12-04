@@ -1738,6 +1738,18 @@ console.log("#174: emenda repetida, teto por unidade e retomada");
   afirmar(u.resultado === "concluida" && em.length === 1 && segunda && segunda.ini >= em[0].fim, `na retomada a emenda vem antes da onda, e a unidade conclui (${u.motivo || u.resultado})`);
 }
 {
+  // A mesma onda mista, mas a proposta guardada sumiu (a retenção de 30 dias) antes da retomada.
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:1": { acao: "emenda", vezes: 1 }, "implement:5:2": { acao: "parada", motivo: "task 2 travou", vezes: 1 } } } });
+  mu.iniciar();
+  let u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  const proposta = u.emendasPendentes?.emendas?.[0]?.arquivo;
+  afirmar(u.motivo === "task 2 travou" && proposta && existsSync(proposta), `onda mista parada com a proposta guardada (${proposta})`);
+  rmSync(proposta, { force: true });
+  mu.iniciar(["--reabrir"]);
+  u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === `proposta de emenda removida pela retenção: ${proposta}` && sessoesDe(mu, "emenda").length === 0, `proposta apagada antes da retomada → caso c, sem sessão de emenda (${u.caso}: ${u.motivo})`);
+}
+{
   // Queda no meio da onda: a sessão da task 2 termina com o condutor caído; a retomada a adota e limpa a -t2
   // pela base gravada antes da queda.
   const mu = mundoEmenda({ claude: { duracaoMs: 2500, comportamento: { "implement:5:2": { acao: "emenda", vezes: 1 } } } });
