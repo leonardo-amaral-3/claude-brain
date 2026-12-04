@@ -196,8 +196,11 @@ nunca o repete. O resumo final vai na PR.
 ## O painel de papéis
 
 Um papel é um arquivo `plugins/gm/skills/_papeis/<id>.md` com o mandato dele: o que olha, o que conta como
-bloqueante e a pergunta que sempre faz. Hoje são seis: `produto`, `arquiteto`, `seguranca`, `qa`,
-`dev-dominio` e `revisor`. O painel roda **por etapa** (spec, plano, código, qa) e **sob demanda**: tudo
+bloqueante e a pergunta que sempre faz. São dez: `produto`, `arquiteto`, `seguranca`, `qa`,
+`dev-dominio` e `revisor`, mais quatro que só entram quando o artefato toca a área deles — `dados`
+(migration, consulta, volume e contagem que decide algo), `ux` (texto, estados e acessibilidade),
+`operacao` (deploy, rollback, verificação pós-deploy e ambiente) e `norma-dominio` (as regras e normas
+do domínio do workspace, que ele acha pelo cérebro). O painel roda **por etapa** (spec, plano, código, qa) e **sob demanda**: tudo
 o que a esteira está prestes a propor e que cria infraestrutura, tira dado da máquina, mexe em acesso ou
 credencial, tem custo recorrente ou é difícil de desfazer passa antes por `arquiteto` e `seguranca`,
 em paralelo, com contexto novo e só leitura — inclusive no meio da conversa.
@@ -214,6 +217,26 @@ severidade, `arquivo:linha`, evidência e sugestão. Antes da PR ele mora em
 revisado; depois da PR, no comentário `<!-- gm:parecer id=<id_parecer> -->`. Parecer `falhou` nunca vale
 como "sem achados". As etapas e os papéis de cada uma são config (`painel.por_etapa`), com a precedência
 padrão → preset → pack → workspace.
+
+**Papel condicional (`papel?`).** Na lista de uma etapa, `papel?` é um papel que entra sob condição, e a
+condição é a do próprio papel. Com `area` no frontmatter (`dados`, `ux`, `operacao`), ele entra quando a
+spec declara a área na seção `## Áreas tocadas` (uma linha por área: `- dados: sim|não — por quê`) **ou**
+quando o `sensibilidade.json` da spec aponta a categoria ligada à área (`dado`/`migration` → `dados`,
+`deploy` → `operacao`): o "não" do autor não basta para dispensar o revisor. Na dúvida, entra: sem a
+seção, sem a linha da área, com linhas que discordam, ou com o registro de sensibilidade ilegível,
+ausente ou de outra versão da spec, o papel roda, e a saída do painel diz por quê. Sem `area` (como o
+`seguranca?`), vale a regra de sempre: entra quando a spec é sensível. O preset põe `dados?`, `ux?` e
+`operacao?` nas etapas de spec, e `dados?` e `operacao?` no plano (que recebe a spec por `--spec`, porque o
+artefato dele mora fora da pasta dela); nenhum papel novo entra em `codigo`.
+
+**`norma-dominio` é opt-in pelo pack.** O papel leva `exige_pack: true`: só entra quando o `por_etapa`
+efetivo veio da camada **pack**. O preset não o lista, e um `por_etapa` de workspace ou de preset que o
+liste faz o painel sair com código `2`, dizendo que o papel só entra pela declaração do pack. Ele roda
+sempre com Claude, nunca com GPT. Como o `por_etapa` de uma camada substitui o mapa inteiro da anterior,
+o pack que declara o papel traz a lista toda **e precisa acompanhar o preset**: um papel que o preset
+ganhar depois não chega a ele sozinho. O exemplo completo está em [`pack.pt-BR.md`](pack.pt-BR.md).
+`exige_pack` é regra de escopo e de opt-in, não controle de acesso: quem controla a config do workspace
+controla o pack; não use para decidir permissão ou envio de dado.
 
 ## O portão de achados
 
