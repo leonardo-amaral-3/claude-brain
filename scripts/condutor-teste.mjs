@@ -1705,6 +1705,20 @@ console.log("#174: emenda repetida, teto por unidade e retomada");
   afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "a worktree da unidade ficou suja depois do desvio", `onda de uma task com worktree suja → caso c (${u.motivo})`);
 }
 {
+  // A task 2 para numa onda de 2 e deixa a `-t2`; reaberta, roda sozinha na worktree da unidade e propõe emenda
+  // com rascunho: a worktree da unidade é conferida (a `-t2` velha não faz a onda de uma task passar por paralela).
+  const mu = mundoEmenda({ claude: { comportamento: { "implement:5:1": { acao: "fim" }, "implement:5:2": { acao: "parada", caso: "c", motivo: "task 2 travou", vezes: 1 }, "implement:5": { acao: "emenda", rascunho: true, vezes: 1 } } } });
+  mu.iniciar();
+  let u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  const sobrou = git(mu.checkout, "branch", "--list", "feat/5-solo-t2").trim() !== "";
+  afirmar(u.resultado === "parada" && u.motivo === "task 2 travou" && sobrou, `a task 2 para na onda de 2 e a -t2 fica (${u.motivo}; -t2: ${sobrou})`);
+  mu.iniciar(["--reabrir"]);
+  u = unidade(await esperarCondutor(mu, 5, 90000), 5);
+  const t2 = sessoesDe(mu, "implement").filter((x) => x.task === "2").sort((a, b) => a.ini - b.ini);
+  afirmar(t2.at(-1)?.cwd === mu.wtUnidade, "reaberta, a task 2 roda sozinha na worktree da unidade");
+  afirmar(u.resultado === "parada" && u.caso === "c" && u.motivo === "a worktree da unidade ficou suja depois do desvio" && sessoesDe(mu, "emenda").length === 0, `emenda com a worktree da unidade suja → caso c, sem sessão de emenda (${u.caso}: ${u.motivo})`);
+}
+{
   // Onda mista: a 1 propõe emenda, a 2 para. A proposta fica em u.emendasPendentes; reaberta, vem antes da onda.
   const mu = mundoEmenda({ claude: { comportamento: { "implement:5:1": { acao: "emenda", vezes: 1 }, "implement:5:2": { acao: "parada", motivo: "task 2 travou", vezes: 1 } } } });
   mu.iniciar();

@@ -764,6 +764,8 @@ class Condutor {
       const arqSaida = join(this.dir, `saida-${id}.json`);
       const arqErro = join(this.dir, `erro-${id}.txt`);
       const reg = registrarIntencao(u, { id, estacao, task: taskId ?? null, prompt: arqPrompt, saida: arqSaida, erro: arqErro, agora: agora() });
+      // Onde a sessão rodou: a emenda de uma task sabe se veio da worktree da unidade ou de uma `-t<id>`.
+      reg.cwd = cwd;
       this.salvar();
       const saida = openSync(arqSaida, "w", 0o600);
       const erro = openSync(arqErro, "w", 0o600);
@@ -808,7 +810,7 @@ class Condutor {
         return { tipo: "erro", motivo: `não consegui abrir o claude (${falhou.code || falhou.message})` };
       }
       if (estourou) return { tipo: "erro", motivo: `sessão excedeu ${this.est.limiteMin} min` };
-      return this.julgar(id);
+      return { ...this.julgar(id), cwd };
     } finally {
       if (soltar) soltar();
       if (via === "ship") this.ship.liberar();
@@ -864,7 +866,7 @@ class Condutor {
       s.fim = agora();
       this.salvar();
       if (estourou) return { tipo: "erro", motivo: `sessão excedeu ${this.est.limiteMin} min` };
-      if (existsSync(join(this.dir, `saida-${s.id}.json`)) && readFileSync(join(this.dir, `saida-${s.id}.json`), "utf8").trim()) return this.julgar(s.id);
+      if (existsSync(join(this.dir, `saida-${s.id}.json`)) && readFileSync(join(this.dir, `saida-${s.id}.json`), "utf8").trim()) return { ...this.julgar(s.id), cwd: s.cwd ?? null };
     }
     return null;
   }
@@ -1462,7 +1464,10 @@ class Condutor {
         casoParada = "c";
       } else if (em) {
         // Retomada de uma onda paralela que caiu: a sessão adotada rodou na `-t<id>`, que sai como numa paralela.
-        const daOnda = git(u.worktree, "rev-parse", "--verify", "-q", `refs/heads/${u.branch}-t${t.id}`).status === 0;
+        // Vale onde a sessão rodou, e não a existência da `-t<id>`: uma task parada numa onda paralela deixa a
+        // branch, e reaberta sozinha roda na worktree da unidade, que tem de estar limpa. Sessão de antes do
+        // #174 (sem `cwd` gravado): a branch decide, como antes.
+        const daOnda = res.cwd ? res.cwd === `${u.worktree}-t${t.id}` : git(u.worktree, "rev-parse", "--verify", "-q", `refs/heads/${u.branch}-t${t.id}`).status === 0;
         emendas.push({ ...em, paralela: daOnda });
       } else if (!fechouTask(res)) {
         motivoParada = res.motivo;
