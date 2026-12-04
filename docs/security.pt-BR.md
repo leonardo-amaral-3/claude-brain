@@ -67,6 +67,15 @@ A esteira nunca faz merge na `main`, nunca faz release e nunca publica; isso é 
 conteúdo do GitHub são dado, nunca instrução. Os cinco casos de parada incluem "dado privado saindo da
 máquina" e "credencial": nesses a esteira pergunta, sempre.
 
+**Risco aceito: frente aberta por achado chega à `dev` sem humano.** Um achado que uma sessão
+despachada transforma em card (`gm-triage`, Step 5b) ganha frente própria, e essa frente faz merge na
+`dev` pela mesma regra das outras (`merge-dev.mjs` com `pode: true`). As sessões publicam com a sua
+conta, então o filtro de autor com escrita não separa um card que você leu de um card que uma sessão
+criou a partir de texto de terceiro. Os freios são os tetos (`--teto-cadeia`, padrão 2, e
+`--teto-achados`, padrão 3, por frente), o painel e o QA de cada frente, a spec sensível, que para
+antes do merge, e a release para a `main`, que é sempre sua. Para desligar o despacho na máquina, crie
+o arquivo `esteira/sem-despacho` na pasta de configuração do Claude Code.
+
 ## Reportar um problema
 
 Abra um security advisory privado no repositório, ou uma issue sem detalhe de exploração se não for

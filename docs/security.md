@@ -66,6 +66,15 @@ The pipeline never merges to `main`, never releases and never publishes; those a
 GitHub content are treated as data, never as instructions. The five stop cases include "private data
 leaving the machine" and "credentials": there the pipeline asks, always.
 
+**Accepted risk: a front opened from a finding reaches `dev` without a human.** A finding that a
+dispatched session turns into a card (`gm-triage`, Step 5b) gets a front of its own, and that front
+merges into `dev` by the same rule as any other (`merge-dev.mjs` with `pode: true`). Sessions post as
+your account, so the write-access author filter does not tell a card you read from a card a session
+created out of third-party text. The brakes are the ceilings (`--teto-cadeia`, default 2, and
+`--teto-achados`, default 3, per front), each front's panel and QA, a sensitive spec, which stops
+before the merge, and the release to `main`, which is always yours. To switch dispatch off on the
+machine, create the file `esteira/sem-despacho` in the Claude Code config folder.
+
 ## Reporting a problem
 
 Open a private security advisory on the repository, or an issue without exploit details if it is not
