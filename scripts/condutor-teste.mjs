@@ -15,11 +15,18 @@ const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, "..");
 const ONDAS = join(raiz, "plugins", "gm", "skills", "_esteira", "lib", "ondas.mjs");
 const { lerTask, validarOndas } = await import(pathToFileURL(ONDAS).href);
+// Escrita segura dos falsos (#184): interpolado nos falsos que este teste escreve e usado pelo próprio teste.
+const FALSO_ARQUIVO = pathToFileURL(join(aqui, "falso-arquivo.mjs")).href;
+const { arquivosDoFalso } = await import(FALSO_ARQUIVO);
 
 let falhas = 0;
 function afirmar(ok, msg) {
   console.log(`  ${ok ? "ok  " : "FALHA"} ${msg}`);
-  if (!ok) falhas++;
+  if (!ok) {
+    falhas++;
+    // Guarda de diagnóstico (#184): de onde ler o estado da falha. Com CONDUTOR_TESTE_MANTER=1 elas ficam.
+    console.log(`    pastas recentes (as 3 últimas criadas; podem ser de um cenário anterior): ${temporarios.slice(-3).join(" ") || "nenhuma"}`);
+  }
 }
 const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -29,7 +36,16 @@ function temp(prefixo) {
   temporarios.push(d);
   return d;
 }
-process.on("exit", () => {
+// Com CONDUTOR_TESTE_MANTER=1 e uma falha (asserção ou exceção), as pastas ficam para o diagnóstico (#184: a causa
+// do "JSON ilegível" se perdeu porque este handler apagou tudo); a lista vai num arquivo, com o comando de limpeza.
+// Sem a variável, ou sem falha, apaga tudo como sempre (o /tmp pode ser tmpfs, e cada execução cria ~100 pastas).
+process.on("exit", (codigo) => {
+  if (process.env.CONDUTOR_TESTE_MANTER === "1" && (falhas > 0 || codigo !== 0)) {
+    const lista = join(tmpdir(), `condutor-teste-mantidas-${process.pid}.txt`);
+    writeFileSync(lista, temporarios.map((d) => d + "\n").join(""));
+    console.log(`pastas mantidas para diagnóstico: ${temporarios.length}, listadas em ${lista}; apague depois com: xargs rm -rf < ${lista} && rm ${lista}`);
+    return;
+  }
   for (const d of temporarios) rmSync(d, { recursive: true, force: true });
 });
 
@@ -240,17 +256,29 @@ const falsosDir = mkdtempSync(join(tmpdir(), "frente-falsos-"));
 temporarios.push(falsosDir);
 const PAINEL_FALSO = join(falsosDir, "painel-falso.mjs");
 writeFileSync(PAINEL_FALSO, `
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { arquivosDoFalso } from ${JSON.stringify(FALSO_ARQUIVO)};
 const dir = process.env.FALSO_DIR;
+const { gravarAtomico, comTrava, barreira } = arquivosDoFalso(dir);
 let stdin = "";
 for await (const c of process.stdin) stdin += c;
 const papel = (/papel=([a-z0-9-]+)/.exec(stdin.split("\\n")[0]) || [])[1] || "?";
 const inicio = Date.now();
 const arq = join(dir, "painel.json");
-const filas = existsSync(arq) ? JSON.parse(readFileSync(arq, "utf8")) : {};
-const resposta = (filas[papel] || []).shift() || { estado: "ok", motivo: null, resumo: "sem achados", achados: [] };
-writeFileSync(arq, JSON.stringify(filas));
+// Os 3 papéis rodam juntos e regravam a mesma fila (#184): ler-tirar-gravar sob trava, gravação atômica. A janela
+// (FALSO_JANELA_MS, só no cenário que força a corrida) é J para quem consumiu e 2J para os outros: sem a trava, o
+// consumidor grava em J e os outros regravam a fila velha em 2J, e o achado volta sempre.
+const janela = Number(process.env.FALSO_JANELA_MS) || 0;
+barreira();
+const resposta = comTrava(arq, () => {
+  const filas = existsSync(arq) ? JSON.parse(readFileSync(arq, "utf8")) : {};
+  const consumida = (filas[papel] || []).shift();
+  const espera = consumida ? janela : 2 * janela;
+  if (espera > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, espera);
+  gravarAtomico(arq, JSON.stringify(filas));
+  return consumida || { estado: "ok", motivo: null, resumo: "sem achados", achados: [] };
+});
 await new Promise((r) => setTimeout(r, 150));
 appendFileSync(join(dir, "painel.jsonl"), JSON.stringify({ papel, inicio, fim: Date.now(), cwd: process.cwd() }) + "\\n");
 process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(resposta), modelUsage: { "modelo-falso": { inputTokens: 1 } } }));
@@ -258,9 +286,11 @@ process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: J
 const GH_COMENTA = join(falsosDir, "gh-comenta.mjs");
 writeFileSync(GH_COMENTA, `
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { arquivosDoFalso } from ${JSON.stringify(FALSO_ARQUIVO)};
 const dir = process.env.FALSO_DIR;
+const { gravarAtomico, comTrava } = arquivosDoFalso(dir);
 const a = process.argv.slice(2);
 const alvo = a.find((x) => /^repos\\//.test(x)) || "";
 const m = /^repos\\/[^/]+\\/[^/]+\\/issues\\/(\\d+)\\/comments$/.exec(alvo);
@@ -271,11 +301,15 @@ const metodo = i >= 0 ? a[i + 1] : "GET";
 if (a[0] === "api" && m && metodo === "POST") {
   const campo = a[a.indexOf("-F") + 1] || "";
   const body = campo.startsWith("body=@") ? readFileSync(campo.slice(6), "utf8") : campo.replace(/^body=/, "");
-  const lista = ler(m[1]);
-  const id = 90000 + Math.floor(Math.random() * 9999) + lista.length;
-  lista.push({ id, body, user: { login: "own" }, author: { login: "own" }, authorAssociation: "OWNER" });
   mkdirSync(join(dir, "comentarios"), { recursive: true });
-  writeFileSync(arq(m[1]), JSON.stringify(lista));
+  // Ler-acrescentar-gravar sob trava e com gravação atômica (#184): outro falso pode comentar no mesmo número agora.
+  const id = comTrava(arq(m[1]), () => {
+    const lista = ler(m[1]);
+    const novo = 90000 + Math.floor(Math.random() * 9999) + lista.length;
+    lista.push({ id: novo, body, user: { login: "own" }, author: { login: "own" }, authorAssociation: "OWNER" });
+    gravarAtomico(arq(m[1]), JSON.stringify(lista));
+    return novo;
+  });
   process.stdout.write(JSON.stringify({ id }) + "\\n");
   process.exit(0);
 }
@@ -497,6 +531,84 @@ function fsPrs(mu) {
   rmSync(join(mu.falso, "prs"), { recursive: true, force: true });
 }
 
+// Dispara um processo sem esperar (vários juntos, para a corrida); resolve no `close` com código, stdout e stderr.
+function disparar(cmd, args, { cwd, env, entrada = "" } = {}) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    p.stdout.on("data", (c) => (stdout += c));
+    p.stderr.on("data", (c) => (stderr += c));
+    p.on("error", (err) => resolve({ codigo: -1, stdout, stderr: stderr + String(err) }));
+    p.on("close", (codigo) => resolve({ codigo, stdout, stderr }));
+    p.stdin.end(entrada);
+  });
+}
+
+// #184: a janela de corrida forçada — a barreira (FALSO_BARREIRA) solta todos juntos e o atraso (FALSO_JANELA_MS)
+// abre a janela entre ler e gravar. Sem a trava do painel o achado volta à fila e sai duas vezes; sem o `link` do
+// número da PR as duas frentes gravam a mesma PR. Um nome de corrida novo por volta: a barreira conta bytes.
+console.log("falsos: escrita concorrente (#184)");
+{
+  const t0 = Date.now();
+  // (a) 3 papéis do painel falso juntos, 2 rodadas por volta, um achado enfileirado para o revisor.
+  const fd = temp("falso-corrida");
+  const achado = { estado: "ok", motivo: null, resumo: "um achado", achados: [{ severidade: "media", arquivo: "README.md", linha: 1, titulo: "um achado", evidencia: "README.md:1", sugestao: "corrigir" }] };
+  let caidos = 0;
+  let primeiroErro = "";
+  const vezesPorVolta = [];
+  for (let i = 1; i <= 3; i++) {
+    escreverJson(join(fd, "painel.json"), { revisor: [achado] });
+    let vezes = 0;
+    for (const rodada of [1, 2]) {
+      const env = { ...process.env, FALSO_DIR: fd, FALSO_BARREIRA: `a-${i}-${rodada}/3`, FALSO_JANELA_MS: "200" };
+      const rs = await Promise.all(
+        ["revisor", "arquiteto", "seguranca"].map((papel) => disparar(process.execPath, [PAINEL_FALSO, "claude"], { env, entrada: `papel=${papel}\nprompt de teste\n` })),
+      );
+      for (const r of rs) {
+        if (r.codigo !== 0) {
+          caidos++;
+          if (!primeiroErro) primeiroErro = r.stderr.trim().split("\n").slice(0, 3).join(" | ");
+        }
+        if (r.stdout.includes("um achado")) vezes++;
+      }
+    }
+    vezesPorVolta.push(vezes);
+  }
+  afirmar(caidos === 0, `falsos: 3 papéis juntos nunca caem (caídos=${caidos}; 1º stderr: ${primeiroErro || "—"})`);
+  afirmar(vezesPorVolta.every((v) => v === 1), `falsos: o achado enfileirado sai exatamente uma vez por volta (${JSON.stringify(vezesPorVolta)})`);
+
+  // (b) 2 frentes no mesmo FALSO_DIR: 2 `entregar` juntos, depois 2 `entregar --merge` juntos.
+  const mu = mundo({ issues: { "5": {}, "6": {} } });
+  const wts = {};
+  for (const n of [5, 6]) {
+    wts[n] = join(mu.w, `wt-${n}`);
+    git(mu.checkout, "worktree", "add", "-q", "-b", `feat/${n}-x`, wts[n], "origin/dev");
+  }
+  const lista = () => JSON.stringify(mu.prs().map((p) => [p.number, p.headRefName]));
+  const claudeJuntos = (sufixo, barreira) =>
+    Promise.all(
+      [5, 6].map((n) =>
+        disparar("claude", ["-p", promptDoPasso("entregar", n, `p --card ${n}${sufixo}`), "--output-format", "json"], {
+          cwd: wts[n],
+          env: { ...mu.env, FALSO_BARREIRA: barreira, FALSO_JANELA_MS: "200" },
+        }),
+      ),
+    );
+  for (let i = 1; i <= 3; i++) {
+    fsPrs(mu);
+    await claudeJuntos("", `b-${i}/2`);
+    const prs = mu.prs();
+    afirmar(
+      prs.length === 2 && new Set(prs.map((p) => p.number)).size === 2 && igual(prs.map((p) => p.headRefName).sort(), ["feat/5-x", "feat/6-x"]),
+      `falsos: 2 entregar juntos deixam 2 PRs distintas (volta ${i}: ${lista()})`,
+    );
+    await claudeJuntos(" --merge", `m-${i}/2`);
+    afirmar(mu.prs().every((p) => p.state === "MERGED"), `falsos: 2 entregar --merge juntos deixam as PRs MERGED (volta ${i}: ${lista()})`);
+  }
+  console.log(`  (cenário em ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Ferramentas do condutor
 const ENTREGA = "O humano entregou a frente nesta sessão: as sessões filhas decidem pelo ## Modo despachado das skills.";
@@ -613,10 +725,16 @@ console.log("estado: --esperar");
   const filho = spawn("node", [CONDUTOR, "estado", "--dir", dir, "--esperar", "30"], { env: mu.env });
   let saida = "";
   filho.stdout.on("data", (d) => (saida += d));
-  await dormir(600);
-  escreverJson(join(dir, "estado.json"), { ...base, unidades: [{ ...base.unidades[0], estacao: "concluida" }] });
-  await ate(() => saida.includes("\n"), 5000, 50);
-  afirmar(JSON.parse(saida).unidades[0].estacao === "concluida" && Date.now() - t0 < 25000, "--esperar acorda quando o estado.json muda, sem esperar os 30 s");
+  // Espera por estado, não por tempo (#184): regrava (atômico: o `estado` não tolera arquivo truncado) até a filha
+  // acordar. Sob carga ela pode ler o estado inicial depois da primeira escrita; a seguinte a acorda.
+  const { gravarAtomico } = arquivosDoFalso(mu.falso);
+  let k = 0;
+  const acordou = await ate(() => {
+    gravarAtomico(join(dir, "estado.json"), JSON.stringify({ ...base, unidades: [{ ...base.unidades[0], estacao: "concluida" }], toque: ++k }, null, 2));
+    return saida.includes("\n");
+  }, 20000, 300);
+  if (!acordou) afirmar(false, `--esperar não acordou em 20 s (saída: ${saida.slice(0, 200) || "vazia"})`);
+  else afirmar(JSON.parse(saida).unidades[0].estacao === "concluida" && Date.now() - t0 < 25000, "--esperar acorda quando o estado.json muda, sem esperar os 30 s");
   const t1 = Date.now();
   escreverJson(join(dir, "estado.json"), base);
   j = JSON.parse(rodar("node", [CONDUTOR, "estado", "--dir", dir, "--esperar", "1"], { env: mu.env }).stdout);
@@ -1228,7 +1346,7 @@ console.log("F4a: várias frentes sob o mesmo semáforo global (R8)");
 }
 {
   const r = await duasFrentes(2);
-  afirmar(unidade(r.e5, 5).resultado === "concluida" && unidade(r.e6, 6).resultado === "concluida", "teto 2: as duas frentes concluem");
+  afirmar(unidade(r.e5, 5).resultado === "concluida" && unidade(r.e6, 6).resultado === "concluida", `teto 2: as duas frentes concluem (${unidade(r.e5, 5).motivo || ""} ${unidade(r.e6, 6).motivo || ""})`);
   afirmar(r.cruzadas, "teto global 2: sessões das duas frentes se sobrepõem no tempo");
 }
 
