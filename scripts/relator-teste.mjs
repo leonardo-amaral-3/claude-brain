@@ -457,6 +457,26 @@ console.log("R3 / Âncora: adoção do gm:spec, critérios contra a âncora, tem
   const s5 = m.relatar(r5, { tema: "Spec", script: join(copia, "relator.mjs") });
   afirmar(s5.status === 3 && s5.saida?.toca_pedido === true, `relator.mjs roda de uma cópia só de _esteira/ (${s5.status} ${s5.stderr.trim().slice(0, 200)})`);
 
+  // A âncora apagada não renasce do gm:spec editado: o card já tem relatos que gravaram âncora → 2.
+  rmSync(m.ancora());
+  const r7 = m.rodada("spec-feature", { produto: [["baixa", "b"]] });
+  const s7 = m.relatar(r7, { tema: "Spec" });
+  afirmar(s7.status === 2 && /âncora ausente num card que já tem relato/.test(s7.stderr) && !existsSync(m.ancora()), `âncora apagada num card com relatos → 2, sem readotar o gm:spec atual (${s7.status} ${s7.stderr.trim().slice(0, 200)})`);
+  const c7 = m.rodar(["--conferir-emendas", "--card", CARD, "--spec", m.arqSpec]);
+  afirmar(c7.status === 2 && c7.saida?.sem_ancora !== true && !existsSync(m.ancora()), `a conferência também recusa readotar (2 sem sem_ancora: o condutor para com caso=c) (${c7.status})`);
+
+  // Card especificado depois do deploy cujo especificar não rodou o --ancorar: o relato de spec antes do gm:spec
+  // impede a adoção quando o gm:spec aparece.
+  const m3 = mundo();
+  const r8 = m3.rodada("spec-feature", { produto: [["baixa", "b"]] });
+  m3.casos({});
+  const s8 = m3.relatar(r8, { tema: "Spec" });
+  afirmar(s8.status === 0 && s8.saida?.ancora === null && !existsSync(m3.ancora()), `primeira especificação, antes do gm:spec: sem âncora, sem 7a (${s8.status} ${s8.stderr.trim().slice(0, 200)})`);
+  gravar(join(m3.gh, "comentarios", "7.json"), [{ id: 301, body: `<!-- gm:spec -->\n${SPEC(CRIT_A)}`, user: { login: OWNER }, author: { login: OWNER }, authorAssociation: "OWNER" }]);
+  const r9 = m3.rodada("spec-feature", { produto: [["baixa", "b"]] });
+  const s9 = m3.relatar(r9, { tema: "Emenda 2026-12-03-1 · troca" });
+  afirmar(s9.status === 2 && /âncora ausente num card que já tem relato/.test(s9.stderr) && !existsSync(m3.ancora()), `gm:spec publicado sem --ancorar num card com relato de spec → 2 (${s9.status} ${s9.stderr.trim().slice(0, 200)})`);
+
   // Emenda sem âncora possível → 2.
   const m2 = mundo();
   const r6 = m2.rodada("spec-feature", { produto: [["baixa", "b"]] });

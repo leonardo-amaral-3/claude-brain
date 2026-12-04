@@ -256,8 +256,32 @@ function lerAncoraDoArquivo(arquivo) {
 }
 
 /**
+ * Os relatos deste card que provam que ele já passou pela regra nova: um relato de etapa de spec (o card foi
+ * especificado depois do deploy, e o `especificar` tinha de rodar o `--ancorar`) ou um que gravou âncora.
+ */
+export function relatosQueImpedemAdocao(relatos, card) {
+  if (!existsSync(relatos)) return [];
+  const alvo = card.texto.toLowerCase();
+  const achados = [];
+  for (const f of readdirSync(relatos)) {
+    if (!f.endsWith(".json") || f.endsWith(".ancora.json")) continue;
+    let r;
+    try {
+      r = JSON.parse(readFileSync(join(relatos, f), "utf8"));
+    } catch {
+      continue;
+    }
+    if (String(r?.card ?? "").toLowerCase() !== alvo) continue;
+    if (ETAPAS_DE_SPEC.includes(r.etapa) || ehSha(r.ancora_sha256)) achados.push(f);
+  }
+  return achados.sort();
+}
+
+/**
  * A âncora do card: o arquivo; sem ele (card especificado antes deste deploy), criada uma vez a partir do corpo
- * atual do `gm:spec` de autor permitido (`origem: gm:spec-na-adocao`). Sem nenhum dos dois → null.
+ * atual do `gm:spec` de autor permitido (`origem: gm:spec-na-adocao`). Sem nenhum dos dois → null. A adoção
+ * só vale para card que nunca teve relato de spec nem âncora: sem o arquivo num card desses (apagado, ou o
+ * `--ancorar` que não rodou), → 2, e o `gm:spec` atual nunca vira âncora.
  */
 export function obterAncora({ card, relatos, gh, autores, agora, fase = true }) {
   const arquivo = arquivoDaAncora(relatos, card);
@@ -277,6 +301,10 @@ export function obterAncora({ card, relatos, gh, autores, agora, fase = true }) 
   const doSpec = specs[0];
   const sha = hashCriterios(doSpec.body);
   if (sha === null) return null;
+  const impedem = relatosQueImpedemAdocao(relatos, card);
+  if (impedem.length) {
+    throw new ErroDeUso(`âncora ausente num card que já tem relato de spec ou de âncora (${impedem.slice(0, 3).join(", ")}${impedem.length > 3 ? ", …" : ""}): o gm:spec atual não vira âncora; confira ${arquivoDaAncora(relatos, card)} ou rode --ancorar`);
+  }
   const ancora = { versao: 1, card: card.texto, criterios_sha256: sha, origem: "gm:spec-na-adocao", gravado_em: agora.toISOString(), comentario: { id: doSpec.id, updated_at: doSpec.updated_at ?? null } };
   try {
     gravarNovo(arquivo, ancora);
