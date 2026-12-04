@@ -538,15 +538,27 @@ async function executar(argv) {
 // "sim" de alguém: `autor` e `jev-sim` nunca entram (#177, decisão 2 da spec).
 export const FAIL_CLOSED = ["jev-indisponivel", "confianca-baixa"];
 
+// Os rótulos que a nota do merge (pública) pode levar: os motivos do contrato do cliente (`jev.js`) e os que
+// este módulo escreve. O que vier depois de " (" (detalhe) cai; o resto que não está aqui vira "outro".
+// (Numa string só: o teste estático do CA6 recusa o nome de módulo de rede entre aspas.)
+const ROTULOS_DO_JEV = new Set(
+  "desligado|sem_chave|timeout|http|rede|resposta_invalida|entrada_invalida|tempo esgotado|resposta inválida|erro do cliente|confiança baixa".split("|"),
+);
+const rotuloDoJev = (motivo) => {
+  const base = motivo.split(" (")[0].trim();
+  return ROTULOS_DO_JEV.has(base) ? base : "outro";
+};
+
 // O motivo do Jev na rodada (o que a nota do merge mostra, para quem ler saber que o classificador não
-// rodou): os motivos de indisponibilidade distintos, e "confiança baixa" quando ele respondeu "não" sem
-// certeza. Rodada sem o campo (registro antigo) → "desconhecido". Nunca lança.
+// rodou): os rótulos de indisponibilidade distintos, e "confiança baixa" quando ele respondeu "não" sem
+// certeza. Só rótulo da lista fechada: o registro é escrito pela sessão e a nota vai a um repo que pode ser
+// público (#177). Rodada sem o campo (registro antigo) → "desconhecido". Nunca lança.
 export function motivoDoJev(rodada) {
   const motivos = new Set();
   const categorias = rodada?.categorias !== null && typeof rodada?.categorias === "object" ? Object.values(rodada.categorias) : [];
   for (const c of categorias) {
     const jev = c?.jev;
-    if (jev?.estado === "indisponivel" && typeof jev.motivo === "string" && jev.motivo !== "") motivos.add(jev.motivo);
+    if (jev?.estado === "indisponivel" && typeof jev.motivo === "string" && jev.motivo !== "") motivos.add(rotuloDoJev(jev.motivo));
     else if (jev?.estado === "ok" && jev.resposta === "nao" && !(jev.confianca >= LIMIAR)) motivos.add("confiança baixa");
   }
   return motivos.size > 0 ? [...motivos].join(", ") : "desconhecido";

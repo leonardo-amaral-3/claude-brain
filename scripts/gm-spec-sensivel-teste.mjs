@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const aqui = dirname(fileURLToPath(import.meta.url));
 const caminhoModulo = join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "sensivel.mjs");
 const modulo = await import(pathToFileURL(caminhoModulo).href);
-const { carregarJev, politicaDaSpec, lerArgumentos, EXTENSO } = modulo;
+const { carregarJev, politicaDaSpec, lerArgumentos, EXTENSO, motivoDoJev } = modulo;
 
 // As categorias de hoje, com o preset e o pack de exemplo juntos: `dado`, a do pack (fictícia), `deploy`
 // e `migration`. O módulo não tem mais lista fixa; os casos abaixo passam a lista explícita, e estes
@@ -976,6 +976,15 @@ console.log("strings: deploy nas listas de categorias da Fase 4 e dos docs (CA7)
       afirmar(!velha.test(texto), `${nome} não tem mais a lista de três: ${velha}`);
     }
   }
+}
+
+console.log("motivoDoJev: só rótulo da lista fechada (#177)");
+{
+  const ind = (motivo) => ({ jev: { estado: "indisponivel", motivo } });
+  afirmar(motivoDoJev({ categorias: { a: ind("http (429)"), b: ind("desligado") } }) === "http, desligado", "o detalhe depois de \" (\" cai e os rótulos conhecidos passam");
+  afirmar(motivoDoJev({ categorias: { a: ind("/home/x/segredo.txt vazou"), b: ind("erro do cliente (TypeError)") } }) === "outro, erro do cliente", "texto fora da lista vira \"outro\"");
+  afirmar(motivoDoJev({ categorias: { a: { jev: { estado: "ok", resposta: "nao", confianca: 0.6 } } } }) === "confiança baixa", "\"não\" sem certeza → confiança baixa");
+  afirmar(motivoDoJev({}) === "desconhecido", "sem categorias → desconhecido");
 }
 
 console.log(falhas === 0 ? "\ntudo certo" : `\n${falhas} falha(s)`);
