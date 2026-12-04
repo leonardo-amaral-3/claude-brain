@@ -13,6 +13,11 @@
 //   que mora em arquivo na casa do usuário continua legível por eles — por isso só roda código já mergeado.
 // - a instalação é `spawn` assíncrono, nunca `spawnSync`: o batimento do condutor segue durante ela.
 //
+// CUSTO: o condutor chama isto para a worktree da unidade e para cada worktree de task, sempre com o checkout
+// principal como fonte. Com o lockfile do checkout diferente do da branch (checkout noutra branch, ou atrás da
+// base), nada liga: cada worktree roda a sua instalação, em série, e o disco gasto é N × a árvore (N = unidade +
+// tasks da onda). Não há teto de disco aqui; o mínimo de disco do item Ambiente do CLAUDE.md é o freio.
+//
 // ATENÇÃO: numa worktree com `node_modules` LIGADO nunca se roda instalador (`npm install`, `npm ci`, `yarn`,
 // `pnpm`): ele escreveria na árvore do checkout principal, que pode ser a da instalação viva. A ligação só confere
 // o lockfile contra o da fonte (o checkout), nunca contra `<base>`: com o checkout na mesma dependência nova, a
