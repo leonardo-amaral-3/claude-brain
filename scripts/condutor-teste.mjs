@@ -287,6 +287,17 @@ if (a[0] === "api" && m && metodo === "GET" && !issues[m[1]]) {
 const r = spawnSync(process.execPath, [${JSON.stringify(join(aqui, "gh-falso.mjs"))}, ...a], { stdio: "inherit" });
 process.exit(r.status ?? 1);
 `);
+// Notificador falso (#175): o `GM_ESTEIRA_NOTIFICADOR` de todo mundo, para nenhum teste abrir um
+// `notify-send` de verdade (P5). Registra `[titulo, corpo]` em `$FALSO_DIR/notificacoes.jsonl`.
+const NOTIFICADOR_JS = join(falsosDir, "notificador-falso.mjs");
+writeFileSync(NOTIFICADOR_JS, `
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+appendFileSync(join(process.env.FALSO_DIR, "notificacoes.jsonl"), JSON.stringify({ args: process.argv.slice(2), t: Date.now() }) + "\\n");
+`);
+const NOTIFICADOR_FALSO = join(falsosDir, "notificador-falso");
+writeFileSync(NOTIFICADOR_FALSO, `#!/bin/sh\nexec "${process.execPath}" "${NOTIFICADOR_JS}" "$@"\n`);
+chmodSync(NOTIFICADOR_FALSO, 0o755);
 const CLAUDE_CORRIGE = join(falsosDir, "claude-corrige.mjs");
 writeFileSync(CLAUDE_CORRIGE, `
 import { spawnSync } from "node:child_process";
@@ -384,11 +395,16 @@ function mundo({ issues, comentarios = {}, claude = {}, bloqueado = {}, claudeMd
     GIT_CONFIG_GLOBAL: "/dev/null",
     GM_FRENTE_ESPERA_MS: "200",
     GM_FRENTE_CI_POLL_MS: "200",
+    // #175: a espera do aviso curta (a suíte não ganha 60 s por parada) e o notificador falso.
+    GM_FRENTE_AVISO_ESPERA_MS: "300",
+    GM_FRENTE_AVISO_PASSO_MS: "100",
+    GM_ESTEIRA_NOTIFICADOR: NOTIFICADOR_FALSO,
   };
   const m = { w, origem, ws, checkout, cfg, falso, bin, env, passos };
   m.estadoDir = (n) => join(cfg, "gm-frente", `${OWNER}-${REPO}-${n}`);
   m.sessoes = () => (existsSync(join(falso, "sessoes.jsonl")) ? readFileSync(join(falso, "sessoes.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   m.prs = () => (existsSync(join(falso, "prs")) ? readdirSync(join(falso, "prs")).map((f) => lerJson(join(falso, "prs", f))) : []);
+  m.notificacoes = () => (existsSync(join(falso, "notificacoes.jsonl")) ? readFileSync(join(falso, "notificacoes.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   m.comentarios = (n) => (existsSync(join(falso, "comentarios", `${n}.json`)) ? lerJson(join(falso, "comentarios", `${n}.json`)) : []);
   return m;
 }
@@ -1571,6 +1587,78 @@ console.log("G4 da F4a: um condutor por frente, gm:tasks só de quem escreve, pa
   afirmar(!existsSync(join(dir, "condutor.trava")), "a trava do condutor sai com ele");
   afirmar((statSync(join(dir, "estado.json")).mode & 0o777) === 0o600 && (statSync(dir).mode & 0o777) === 0o700, "estado só do dono (pasta 0700, estado 0600)");
   try { process.kill(-orfa.pid, "SIGKILL"); } catch {}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #175, critério 1: toda parada avisa.
+const vigia = (mu, n, extras = []) => {
+  const filho = spawn("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(n), "--seguir", ...extras], { env: mu.env });
+  let out = "";
+  filho.stdout.on("data", (c) => (out += c));
+  const fim = new Promise((r) => filho.on("close", (codigo) => r({ codigo, linhas: out.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) })));
+  return { filho, fim };
+};
+const estadoJson = (mu, n) => JSON.parse(rodar("node", [CONDUTOR, "estado", "--dir", mu.estadoDir(n)], { env: mu.env }).stdout);
+
+console.log("#175 aviso: PARADA caso=b com o vigia rodando — notificado, entregue e visível no estado");
+{
+  const mu = mundoSolo({ claude: { comportamento: { "implement:5:1": { acao: "parada", motivo: "escolha de produto sem consenso", caso: "b" } } } });
+  mu.env = { ...mu.env, GM_FRENTE_AVISO_ESPERA_MS: "20000" };
+  const ini = mu.iniciar();
+  afirmar(ini.json && ini.json.vigia === `node ${CONDUTOR} avisos --dir ${mu.estadoDir(5)} --seguir`, `iniciar imprime vigia com o caminho absoluto (${ini.json && ini.json.vigia})`);
+  const t0 = Date.now();
+  const v = vigia(mu, 5);
+  const r = await Promise.race([v.fim, dormir(60000).then(() => null)]);
+  afirmar(r && r.codigo === 0 && Date.now() - t0 < 60000, `o vigia sai 0 em menos de 60 s (${r && r.codigo})`);
+  const linha = r && r.linhas[0];
+  afirmar(r && r.linhas.length === 1 && linha.aviso && linha.aviso.caso === "b" && linha.aviso.unidade === 5 && linha.aviso.card === `${OWNER}/${REPO}#5`, "o vigia imprime uma linha JSON com o aviso (card, unidade, caso b)");
+  afirmar(linha && linha.texto.includes("«escolha de produto sem consenso»") && linha.texto.includes("Saídas:"), "o texto leva o motivo entre aspas e as saídas");
+  const est = await esperarCondutor(mu, 5);
+  const viaEstado = estadoJson(mu, 5);
+  const a = viaEstado.avisos && viaEstado.avisos[0];
+  afirmar(viaEstado.avisos.length === 1 && a.id === linha.aviso.id && a.notificacao.ok === true && a.notificacao.via === "GM_ESTEIRA_NOTIFICADOR" && typeof a.sessao.entregue === "number", `estado mostra avisos[] com notificacao.ok e sessao.entregue (${JSON.stringify(a)})`);
+  afirmar(est.terminal === true, "o condutor sai terminal depois de conferir a entrega");
+  const notif = mu.notificacoes();
+  afirmar(notif.length === 1 && notif[0].args[0] === "esteira: #5 parou (caso b)" && notif[0].args[1].startsWith("escolha de produto sem consenso\nSaídas: "), `o notificador recebe [titulo, corpo] com o motivo e as saídas (${JSON.stringify(notif)})`);
+}
+
+console.log("#175 aviso: sem vigia, a parada sem entrega é erro do condutor; dois vigias entregam uma vez só");
+{
+  const mu = mundoSolo({ claude: { comportamento: { "implement:5:1": { acao: "parada", motivo: "ninguém ouviu" } } } });
+  mu.iniciar();
+  const est = await esperarCondutor(mu, 5);
+  const a = (est.avisos || [])[0];
+  afirmar(a && a.sessao && /nenhuma sessão recebeu o aviso/.test(a.sessao.erro) && !a.sessao.entregue, `sem vigia: sessao.erro no estado (${JSON.stringify(a && a.sessao)})`);
+  const log_ = readFileSync(join(mu.estadoDir(5), "frente.log"), "utf8");
+  afirmar(a && log_.includes(`erro do condutor: aviso ${a.id} sem entrega na sessão`), "e a linha `erro do condutor: aviso <id> sem entrega na sessão` no frente.log");
+  afirmar((statSync(join(mu.estadoDir(5), "avisos", `${a.id}.json`)).mode & 0o777) === 0o600, "o arquivo do aviso é 0600");
+  // Dois vigias ao mesmo tempo sobre o aviso que ninguém recebeu: um imprime, o outro não.
+  const dois = await Promise.all([0, 1].map(() => new Promise((res) => {
+    const f = spawn("node", [CONDUTOR, "avisos", "--dir", mu.estadoDir(5)], { env: mu.env });
+    let out = "";
+    f.stdout.on("data", (c) => (out += c));
+    f.on("close", (codigo) => res({ codigo, linhas: out.trim().split("\n").filter(Boolean) }));
+  })));
+  afirmar(dois.every((x) => x.codigo === 0) && dois.reduce((s, x) => s + x.linhas.length, 0) === 1, `dois vigias ao mesmo tempo → o aviso sai em um só (${dois.map((x) => x.linhas.length)})`);
+  const terminal = await vigia(mu, 5).fim;
+  afirmar(terminal.codigo === 0 && terminal.linhas.length === 1 && terminal.linhas[0].terminal === true && terminal.linhas[0].unidades[0].card === 5, "avisos --seguir com estado terminal e nada pendente → terminal, código 0");
+  afirmar(rodar("node", [CONDUTOR, "avisos"], { env: mu.env }).status === 2 && rodar("node", [CONDUTOR, "avisos", "--dir", join(mu.w, "nada")], { env: mu.env }).status === 2, "avisos sem --dir ou sem estado → 2");
+}
+
+console.log("#175 aviso: erro do condutor com duas unidades vira um aviso só");
+{
+  const mu = mundoDuasFases({ comportamento: { "implement:79:1": { acao: "parada", motivo: "para a 79" }, "implement:80:1": { acao: "parada", motivo: "para a 80" } } });
+  iniciarFrente(mu, 78);
+  const est1 = await esperarCondutor(mu, 78);
+  afirmar(unidade(est1, 79).resultado === "parada" && unidade(est1, 80).resultado === "parada" && (est1.avisos || []).length === 2, `duas paradas de sessão → dois avisos (${(est1.avisos || []).length})`);
+  // Sem origin, o fetch do começo falha: erro do condutor nas duas unidades reabertas.
+  rmSync(mu.origem, { recursive: true, force: true });
+  const n0 = mu.notificacoes().length;
+  iniciarFrente(mu, 78, ["--reabrir"]);
+  const est2 = await esperarCondutor(mu, 78);
+  const novos = (est2.avisos || []).slice(2);
+  afirmar(/^erro do condutor:/.test(unidade(est2, 79).motivo) && /^erro do condutor:/.test(unidade(est2, 80).motivo), "as duas unidades param com erro do condutor");
+  afirmar(novos.length === 1 && novos[0].unidade === 79 && novos[0].caso === "c" && mu.notificacoes().length === n0 + 1, `um aviso e uma notificação só, da primeira unidade (${JSON.stringify(novos.map((x) => x.unidade))})`);
 }
 
 console.log(falhas === 0 ? "\ntudo verde" : `\n${falhas} falha(s)`);

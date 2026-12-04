@@ -8,6 +8,7 @@
 //                              [--limite-min <m>] [--reabrir]
 //   node condutor.mjs conduzir --dir <pasta de estado>
 //   node condutor.mjs estado   --dir <pasta de estado> [--esperar <s>]
+//   node condutor.mjs avisos   --dir <pasta de estado> [--seguir] [--prazo <s>]
 //
 // Códigos: 0 ok · 2 argumento, leitura ou versão de estado desconhecida.
 // Estado: ${CLAUDE_CONFIG_DIR:-~/.claude}/gm-frente/<owner>-<repo>-<n>/estado.json (troca atômica, `lib/frente-estado.mjs`).
@@ -22,6 +23,16 @@
 //   - teto de vagas: `--paralelo` > `painel.teto_sessoes` da config efetiva > a linha `Paralelo` do
 //     `CLAUDE.md` do workspace > 3. Orçamento: `--orcamento` > `painel.orcamento_por_frente.sessoes` > 40.
 //   - `ESTEIRA_PASSOS_DIR` troca a pasta dos passos (os testes usam uma temporária).
+//
+// Aviso de parada (#175): toda parada de unidade passa por `parar()`, que grava `<dir>/avisos/<id>.json`
+// (`lib/aviso.mjs`) e chama o notificador do sistema na hora (`GM_ESTEIRA_NOTIFICADOR` sobrepõe). Um erro do
+// condutor que para várias unidades é um aviso só. A sessão orquestradora recebe o aviso pelo vigia — o
+// comando do campo `vigia` que o `iniciar` imprime, `avisos --dir <d> --seguir`, lançado em segundo plano —,
+// que reivindica cada aviso criando `<id>.entregue` com `wx` antes de imprimi-lo e sai: o fim do processo
+// reinvoca a sessão. Sem pendente, o vigia sai com `terminal`, `condutor: morto` ou `prazo` (padrão e teto
+// 7100 s). O condutor confere a entrega a cada batimento e, antes de sair, espera até
+// `GM_FRENTE_AVISO_ESPERA_MS` (60 s) renovando o batimento; aviso sem entrega no prazo vira `sessao.erro` e a
+// linha `erro do condutor: aviso <id> sem entrega na sessão` no `frente.log`. O `estado` mostra `avisos[]`.
 //
 // Reta final da unidade (task 7, E4, R10), depois das ondas e antes de cada `entregar`:
 //   - QA: o passo `qa` (F3) roda sempre, no head, antes do painel (#154, D1); sem `qa.superficie` na config
@@ -46,6 +57,7 @@ import { criarVagas, inicioDoProcesso, pastaDeVagas, processoVivo, TETO_PADRAO, 
 import {
   carregarEstado, devolverOrcamento, ORCAMENTO_PADRAO, reconciliar, registrarGasto, registrarIntencao, registrarPid, reservarOrcamentoGravando, salvarEstado, VERSAO,
 } from "./lib/frente-estado.mjs";
+import { entrega as entregaDoAviso, gravarAviso, marcarEntregue, notificar, pendentes, textoDoAviso } from "./lib/aviso.mjs";
 
 // Estação do condutor → passo do protocolo. `ship-merge` é o `entregar` com `--merge` no argumento.
 const PASSO_DA_ESTACAO = Object.freeze({
@@ -63,6 +75,11 @@ const VAGA_ESPERA_MS = Number(process.env.GM_FRENTE_VAGA_ESPERA_MS) || 24 * 60 *
 const VAGA_PASSO_MS = Number(process.env.GM_FRENTE_VAGA_PASSO_MS) || 250;
 const BATIMENTO_VIVO_MS = 90_000;
 const BATIMENTO_RENOVA_MS = 30_000;
+// Aviso de parada (#175): prazo para a sessão receber o aviso, e o passo da espera do `fim()` e do vigia.
+const AVISO_ESPERA_MS = Number(process.env.GM_FRENTE_AVISO_ESPERA_MS) || 60_000;
+const AVISO_PASSO_FIM_MS = Number(process.env.GM_FRENTE_AVISO_PASSO_MS) || 500;
+const AVISO_PASSO_VIGIA_MS = Number(process.env.GM_FRENTE_AVISO_PASSO_MS) || 1000;
+const VIGIA_PRAZO_MAX_S = 7100;
 const ESTE_ARQUIVO = fileURLToPath(import.meta.url);
 const FINAIS = new Set(["concluida", "parada", "pulada"]);
 const AUTORES_DE_ESCRITA = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
@@ -200,7 +217,7 @@ function iniciar(o) {
     return erroArg(e.message);
   }
   if (vivo(est)) {
-    console.log(JSON.stringify({ dir, pid: est.pid, retomada: true }));
+    console.log(JSON.stringify({ dir, pid: est.pid, retomada: true, vigia: comandoDoVigia(dir) }));
     return 0;
   }
 
@@ -244,11 +261,16 @@ function iniciar(o) {
   salvarEstado(dir, novo);
   filho.unref();
   closeSync(log_);
-  console.log(JSON.stringify({ dir, pid: filho.pid, retomada: false }));
+  console.log(JSON.stringify({ dir, pid: filho.pid, retomada: false, vigia: comandoDoVigia(dir) }));
   return 0;
 }
 
+// O comando que a sessão orquestradora lança em segundo plano logo depois do `iniciar` (#175).
+const comandoDoVigia = (dir) => `node ${ESTE_ARQUIVO} avisos --dir ${dir} --seguir`;
+
 // ── estado ──────────────────────────────────────────────────────────────────
+const resumoDasUnidades = (est) =>
+  (est.unidades || []).map((u) => ({ card: u.card, estacao: u.estacao, pr: u.pr ?? null, resultado: u.resultado ?? null, motivo: u.motivo ?? null, caso: u.caso ?? null }));
 async function estadoCmd(o) {
   if (!o.dir || o.dir === true) return erroArg("falta --dir");
   const resumo = () => {
@@ -292,10 +314,67 @@ async function estadoCmd(o) {
       terminal: Boolean(est.terminal),
       condutor: vivo(est) ? "vivo" : "morto",
       orcamento: est.orcamento ? { reservado: est.orcamento.reservado, teto: est.orcamento.teto } : null,
-      unidades: est.unidades.map((u) => ({ card: u.card, estacao: u.estacao, pr: u.pr ?? null, resultado: u.resultado ?? null, motivo: u.motivo ?? null, caso: u.caso ?? null })),
+      unidades: resumoDasUnidades(est),
+      avisos: (est.avisos || []).map(({ id, unidade, caso, em, notificacao, sessao }) => ({ id, unidade, caso, em, notificacao, sessao })),
     }),
   );
   return 0;
+}
+
+// ── avisos (o vigia, #175) ──────────────────────────────────────────────────
+// Reivindica antes de imprimir: só quem criou o `.entregue` imprime, e dois vigias da mesma frente nunca
+// entregam o mesmo aviso duas vezes. Devolve quantos este processo entregou.
+function entregarPendentes(dir) {
+  let n = 0;
+  for (const aviso of pendentes(dir)) {
+    if (!marcarEntregue(dir, aviso.id).criado) continue;
+    console.log(JSON.stringify({ aviso, texto: textoDoAviso(aviso) }));
+    n++;
+  }
+  return n;
+}
+
+async function avisosCmd(o) {
+  if (!o.dir || o.dir === true) return erroArg("falta --dir");
+  let est;
+  try {
+    est = carregarEstado(o.dir);
+  } catch (e) {
+    return erroArg(e.message);
+  }
+  if (!est) return erroArg(`sem estado em ${o.dir}`);
+  if (!o.seguir) {
+    entregarPendentes(o.dir);
+    return 0;
+  }
+  let prazoS = VIGIA_PRAZO_MAX_S;
+  if (o.prazo !== undefined) {
+    prazoS = Number(o.prazo);
+    if (!(prazoS > 0)) return erroArg(`--prazo inválido: ${o.prazo}`);
+    prazoS = Math.min(prazoS, VIGIA_PRAZO_MAX_S);
+  }
+  const limite = agora() + prazoS * 1000;
+  for (;;) {
+    if (entregarPendentes(o.dir) > 0) return 0;
+    try {
+      est = carregarEstado(o.dir) || est;
+    } catch {
+      // estado no meio de uma troca: vale o último lido
+    }
+    if (est.terminal) {
+      console.log(JSON.stringify({ terminal: true, unidades: resumoDasUnidades(est) }));
+      return 0;
+    }
+    if (!vivo(est)) {
+      console.log(JSON.stringify({ condutor: "morto" }));
+      return 0;
+    }
+    if (agora() >= limite) {
+      console.log(JSON.stringify({ prazo: true }));
+      return 0;
+    }
+    await dormir(Math.min(AVISO_PASSO_VIGIA_MS, Math.max(limite - agora(), 0)));
+  }
 }
 
 // ── conduzir ────────────────────────────────────────────────────────────────
@@ -633,7 +712,10 @@ class Condutor {
     est.pid = process.pid;
     est.terminal = false;
     this.salvar();
-    const bateu = setInterval(() => this.salvar(), BATIMENTO_RENOVA_MS);
+    const bateu = setInterval(() => {
+      this.conferirEntregas(agora());
+      this.salvar();
+    }, BATIMENTO_RENOVA_MS);
     try {
       await this.prepararLimites();
       this.salvar();
@@ -662,21 +744,59 @@ class Condutor {
       await Promise.all(ativas.map((u) => this.conduzirUnidade(u)));
     } catch (e) {
       log(`erro do condutor: ${e.stack || e.message}`);
-      for (const u of est.unidades) if (!FINAIS.has(u.resultado)) this.parar(u, `erro do condutor: ${e.message}`);
+      // Um erro do condutor é um aviso, não um por unidade (#175).
+      const paradas = est.unidades.filter((u) => !FINAIS.has(u.resultado));
+      for (const u of paradas) this.parar(u, `erro do condutor: ${e.message}`, null, { avisar: false });
+      if (paradas.length) {
+        this.avisar(paradas[0]);
+        this.salvar();
+      }
     } finally {
       clearInterval(bateu);
-      this.fim();
+      await this.fim();
     }
   }
 
   // R9 (#113, #163): parada de unidade nunca sai sem caso. Sem caso — erro do condutor, guarda, sessão sem linha,
-  // push que falhou — é `c`: o ambiente ou o condutor não seguem sozinhos.
-  parar(u, motivo, caso = null) {
+  // push que falhou — é `c`: o ambiente ou o condutor não seguem sozinhos. Toda parada avisa (#175).
+  parar(u, motivo, caso = null, { avisar = true } = {}) {
     u.resultado = "parada";
     u.motivo = motivo;
     u.caso = caso ?? "c";
     log(`unidade #${u.card} parou em ${u.estacao || "—"} (caso ${u.caso}${caso ? "" : ", padrão"}): ${motivo}`);
+    if (avisar) this.avisar(u);
     this.salvar();
+  }
+
+  // Grava o aviso da parada e chama o notificador do sistema (#175). Nunca lança: um aviso que falha não pode
+  // derrubar a parada que ele relata; a falha fica no estado e no log.
+  avisar(u) {
+    const em = agora();
+    this.est.avisos ||= [];
+    try {
+      const aviso = gravarAviso(this.dir, { card: this.est.card, unidade: u.card, estacao: u.estacao || "condutor", caso: u.caso, motivo: u.motivo, agora: em });
+      const n = notificar(aviso);
+      const notificacao = { ok: n.ok, via: n.via, em: n.em, ...(n.erro ? { erro: n.erro } : {}) };
+      this.est.avisos.push({ id: aviso.id, unidade: u.card, caso: u.caso, em: aviso.em, notificacao, sessao: null });
+      log(`aviso ${aviso.id}: notificação ${n.ok ? "ok" : `falhou: ${n.erro}`}`);
+    } catch (e) {
+      log(`erro do condutor: aviso de #${u.card} não gravado (${e.message})`);
+      this.est.avisos.push({ id: null, unidade: u.card, caso: u.caso, em, erro: e.message, sessao: { erro: "aviso não gravado" } });
+    }
+  }
+
+  // Confere quem recebeu cada aviso ainda em aberto: `<id>.entregue` → `sessao.entregue`; passou o prazo sem
+  // ele → `sessao.erro`, e a parada sem aviso entregue vira erro do condutor, visível no estado e no log.
+  conferirEntregas(agoraMs) {
+    for (const a of this.est.avisos || []) {
+      if (!a.id || a.sessao != null) continue;
+      const e = entregaDoAviso(this.dir, a.id);
+      if (e) a.sessao = { entregue: e.em };
+      else if (agoraMs - a.em >= AVISO_ESPERA_MS) {
+        a.sessao = { erro: `nenhuma sessão recebeu o aviso em ${AVISO_ESPERA_MS / 1000} s` };
+        log(`erro do condutor: aviso ${a.id} sem entrega na sessão`);
+      }
+    }
   }
 
   async conduzirUnidade(u) {
@@ -1585,8 +1705,17 @@ class Condutor {
     return true;
   }
 
-  fim() {
+  async fim() {
     const est = this.est;
+    // Antes de sair, a entrega de cada aviso é conferida (P3: sem isso, a parada da última unidade nunca teria
+    // a entrega registrada). O `salvar` a cada volta renova o batimento: o condutor segura a trava e não pode
+    // parecer morto ao vigia nem a outro `iniciar`. A conferência fecha por prazo.
+    for (;;) {
+      this.conferirEntregas(agora());
+      this.salvar();
+      if (!(est.avisos || []).some((a) => a.id && a.sessao == null)) break;
+      await dormir(AVISO_PASSO_FIM_MS);
+    }
     const todas = est.unidades.every((u) => FINAIS.has(u.resultado));
     this.soltarTravas();
     if (todas) {
@@ -1665,6 +1794,7 @@ export async function principal(argv) {
   const o = lerOpcoes(resto);
   if (cmd === "iniciar") return iniciar(o);
   if (cmd === "estado") return estadoCmd(o);
+  if (cmd === "avisos") return avisosCmd(o);
   if (cmd === "conduzir") {
     if (!o.dir || o.dir === true) return erroArg("falta --dir");
     let c;
@@ -1676,7 +1806,7 @@ export async function principal(argv) {
     await c.conduzir();
     return 0;
   }
-  return erroArg("uso: condutor.mjs iniciar|conduzir|estado …");
+  return erroArg("uso: condutor.mjs iniciar|conduzir|estado|avisos …");
 }
 
 // Só roda como comando; importado (pelos testes) não. realpath dos dois lados.

@@ -151,6 +151,9 @@ function mundo(nome, { cards, claude = {}, ordem = [] }) {
     GM_FRENTE_VAGA_PASSO_MS: "50",
     GM_FRENTE_ESPERA_MS: "200",
     GM_FRENTE_CI_POLL_MS: "200",
+    // #175: espera do aviso curta e um notificador que não faz nada (o ensaio nunca abre notificação de verdade).
+    GM_FRENTE_AVISO_ESPERA_MS: "300",
+    GM_ESTEIRA_NOTIFICADOR: "true",
     FALSO_DIR: falso,
     GIT_AUTHOR_NAME: "ensaio",
     GIT_AUTHOR_EMAIL: "ensaio@ensaio",
