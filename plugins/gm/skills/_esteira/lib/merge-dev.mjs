@@ -269,6 +269,34 @@ export function validarElos({ elos, ctx, linhasDe }) {
   return { pendentes, semTratamento, citadas };
 }
 
+const ETAPAS_DE_CODIGO = new Set(["codigo", "codigo-delta"]);
+
+/**
+ * O id do primeiro `alta` do `seguranca` em qualquer rodada de código do card (#177): os `elos` da cadeia, os
+ * `pareceres` publicados na PR e os `locais` cujo `card` é `card` (`<owner>/<repo>#<n>`; null = nenhum local conta).
+ * Devolve null quando não há.
+ */
+export function altaDeSegurancaDoCard({ elos = [], pareceres = [], locais = [], card = null }) {
+  const doCodigo = (p) => p?.estado === "ok" && p.papel === "seguranca" && ETAPAS_DE_CODIGO.has(p.etapa) && Array.isArray(p.achados);
+  const achados = [
+    ...elos.flatMap((e) => e.achados ?? []).filter((x) => x.papel === "seguranca"),
+    ...pareceres.filter(doCodigo).flatMap((p) => p.achados),
+    ...(card === null ? [] : locais.filter((p) => doCodigo(p) && p.card === card).flatMap((p) => p.achados)),
+  ];
+  return achados.find((x) => x?.severidade === "alta")?.id ?? null;
+}
+
+// Os pareceres locais do `<git-common-dir>` (sem a pasta, nenhum: os da PR e a cadeia continuam contando).
+function pareceresLocaisDoCodigo(git) {
+  let dir;
+  try {
+    dir = git.dirDePareceres();
+  } catch {
+    return [];
+  }
+  return lerPareceresLocais({ dir }).filter((l) => l.parecer).map((l) => l.parecer);
+}
+
 // O portão da F2 aplicado à PR (R3, R5, R6, R11), só com o que o `gh pr view` já trouxe, o git e, para o
 // QA, os `--criterios` e o log de falas da máquina. Devolve a forma que `avaliar` espera em `g4Novo`.
 function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base, cwd }) {
@@ -282,10 +310,14 @@ function avaliarPortaoNovo({ a, config, pr, comentarios, autores, sensivel, base
   // delta vale com a cadeia até uma inteira.
   const rodada = escolherRodada({ pareceres, papeis, head: pr.headRefOid, ehAncestral: git.ehAncestral, diffVazio: git.diffVazio, base: refBase, git });
   falhas.push(...rodada.motivos.map((m) => `pareceres: ${m}`));
-  // `seguranca` sem `alta` em nenhuma rodada da cadeia. Um `alta` tratado conta igual: a dispensa pede que ele
-  // não exista.
+  // `seguranca` sem `alta` em nenhuma rodada de código do card (decisão 15 da spec do #177): a cadeia, todo
+  // `gm:parecer` de código da PR e os pareceres locais do card. Uma rodada inteira nova encerra a cadeia, mas não
+  // apaga o `alta` de uma anterior. Um `alta` tratado conta igual: a dispensa pede que ele não exista.
   const elos = rodada.rodada ? (rodada.cadeia?.length ? rodada.cadeia : [rodada]) : [];
-  const altaDeSegurancaNoCodigo = elos.flatMap((e) => e.achados ?? []).find((x) => x.papel === "seguranca" && x.severidade === "alta")?.id ?? null;
+  const cardDaPr = cardDaPrConferido(pr.body, pr.headRefName);
+  const altaDeSegurancaNoCodigo = altaDeSegurancaDoCard({
+    elos, pareceres, card: cardDaPr === null ? null : `${a.repo}#${cardDaPr}`, locais: pareceresLocaisDoCodigo(git),
+  });
   let portaoVerdeEm = null;
   if (rodada.rodada) {
     const ctx = {

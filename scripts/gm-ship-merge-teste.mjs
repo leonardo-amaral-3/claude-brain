@@ -554,6 +554,20 @@ try {
     saida = pr177({ comentarios: comAlta });
     afirmar(saida?.condicoes.g4 === true && saida.condicoes.sensivel === false && saida.acao === "parar" && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${R1}/seguranca-1)`)), "`alta` do seguranca refutado na rodada 1 e rodada 2 delta limpa → recusa (a cadeia inteira conta)");
 
+    // Rodada inteira nova depois da que teve o `alta`: a cadeia termina nela, mas o `alta` anterior ainda conta,
+    // publicado na PR ou só nos pareceres locais do card (achado seguranca-1 da rodada de código do #177).
+    const R3 = "codigo-ffffffffffff-20261204T140000";
+    const rodada3 = () => papeis3.map((p) => cp(pc(R3, p, hy)));
+    saida = pr177({ comentarios: [...comAlta.slice(0, 4), ...rodada3(), g4r(R3)] });
+    afirmar(saida?.condicoes.g4 === true && saida.condicoes.sensivel === false && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${R1}/seguranca-1)`)), "`alta` do seguranca numa rodada inteira anterior, fora da cadeia, publicada → recusa");
+    mkdirSync(join(dirPareceres, R1), { recursive: true });
+    writeFileSync(join(dirPareceres, R1, "seguranca.json"), JSON.stringify({ ...pc(R1, "seguranca", corrigido, { achados: [alta1] }), card: "o/r#81" }));
+    saida = pr177({ comentarios: [...rodada3(), g4r(R3)] });
+    afirmar(saida?.condicoes.sensivel === false && saida.falhas.some((f) => f.includes(`alta do seguranca no código (${R1}/seguranca-1)`)), "`alta` do seguranca só num parecer local do card → recusa");
+    writeFileSync(join(dirPareceres, R1, "seguranca.json"), JSON.stringify({ ...pc(R1, "seguranca", corrigido, { achados: [alta1] }), card: "o/r#82" }));
+    afirmar(pr177({ comentarios: [...rodada3(), g4r(R3)] })?.pode === true, "`alta` local de outro card não conta");
+    rmSync(join(dirPareceres, R1), { recursive: true, force: true });
+
     // `já refutado em` pelos comentários: só de autor permitido.
     const media2 = { id: `${R2}/revisor-1`, severidade: "media", arquivo: "feature.txt", linha: 4, titulo: "T", evidencia: "e", sugestao: "s" };
     const jaRef = (g4De1) => [...rodada1({ revisor: { achados: [media1] } }), g4De1, ...rodada2({ revisor: { achados: [media2] } }), g4r(R2, `${R2}/revisor-1: refutado: já refutado em ${R1}/revisor-1`)];
