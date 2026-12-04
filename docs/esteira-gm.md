@@ -109,9 +109,24 @@ existente) vira uma linha de `## Premissas medidas`, com a prova rodada na próp
 ambiente que a spec nomeia; premissa só provada no papel é ponto aberto. Um épico vindo da triagem é
 fatiado pelos seus `## Pontos`, qualquer que seja o tamanho.
 
-É **spec viva**: emenda aprovada durante a implementação atualiza o `spec.md` *e* o comentário, com
-nota datada. A spec publicada nunca vira mentira histórica. Desvio que muda contrato com outra fase
-é `PARADA caso=b`.
+É **spec viva**: emenda aprovada durante a implementação atualiza o `spec.md` *e* o comentário. A
+emenda **reescreve no corpo** cada seção que ela muda e registra, numa seção `## Emendas` no fim, a
+data, o que mudou e quais seções reescreveu; nunca é só uma nota anexada que contradiz o corpo. A spec
+publicada nunca vira mentira histórica. Desvio que muda contrato com outra fase é `PARADA caso=b`.
+
+**Sensível só pelo fail-closed.** Quando o autor disse "não" nas quatro categorias e a spec só ficou
+sensível porque o Jev não rodou ou não teve certeza (motivos `jev-indisponivel` e `confianca-baixa`), o
+`sensivel.mjs --consultar` diz `soFailClosed: true`. Num repo cujo `CLAUDE.md` em `origin/<base>`
+declara `- **Segundo humano**: não`, essa spec não segura o merge na `dev`: o `merge-dev.mjs` dispensa
+a condição `sensivel` quando o portão é o novo (com `gm:parecer`) e o `seguranca` não deixou achado
+`alta` em rodada nenhuma do código nem na rodada do painel da spec que revisou a versão atual (casada
+pelo `sha256_corpo`, a spec sem a seção `## Pareceres do painel`). A dispensa vai em `notas`, com a
+fonte (rótulo, nunca caminho), a rodada usada e o motivo do Jev, e a sessão a copia no comentário do
+merge e no `lembrar`. A linha `Segundo humano` só é lida da base, nunca da árvore da PR nem do
+`CLAUDE.md` do workspace (que a própria sessão edita); sem a linha, vale `sim`. Toda PR que muda essa
+linha em qualquer `CLAUDE.md` para (condição `segundo-humano`). `autor` ou `jev-sim`, `alta` do
+`seguranca` ou a regra antiga: para como antes. A dispensa vale só para a `dev`; a `main` e a
+instalação viva continuam do mantenedor.
 
 ### A política do workspace
 
@@ -139,7 +154,11 @@ os comentários `gm:*`, as tasks na worktree e a PR, e a primeira linha que casa
 unidade concluída; PR aberta → espera o CI e abre `entregar --merge`; sem spec → `especificar`; spec e
 sem tasks → `planejar`; task `❌` → as ondas; todas `✅` → `qa` (quando a config do repo tem `qa`), o
 painel `codigo` e `entregar`. Sessão que fecha em `PARADA` deixa **aquela unidade** parada e as outras
-seguem.
+seguem. A exceção é a volta do `entregar`: quando ele fecha em `PROXIMO: passo:implementar …`, o condutor
+lê o passo. Com `--criterio <k>` (um critério registrado no QA do head) despacha uma sessão de correção
+do `implementar` na worktree da unidade; com um arquivo de task pendente da pasta da unidade, deixa as
+ondas o pegarem; e volta pelo QA, pelo painel e pelo `entregar`. No máximo duas voltas por unidade; a
+terceira, ou um argumento que não é nem critério registrado nem task da pasta, é `PARADA caso=c`.
 
 **Frentes em paralelo (R8).** Cada condutor roda uma frente, todos sob o **mesmo semáforo global de
 vagas** (`<CLAUDE_HOME>/esteira/vagas/`), que vale para todos os condutores da máquina. O teto é, nesta
@@ -166,8 +185,28 @@ e reiniciar o condutor não zera o que já foi reservado.
 máquina, `versao: 1`, troca atômica), `entrega.txt` e, por sessão, `prompt-*.txt`, `saida-*.json` e
 `erro-*.txt`. “Condutor vivo” é um batimento de menos de 90 s, não um `pid`, que o sistema reaproveita.
 Condutor morto → `iniciar` de novo: sessão com `pid` vivo é esperada, task `✅` não é reaberta, unidade
-`parada` continua parada (a menos de `--reabrir`). A sessão filha é julgada pelo JSON que escreveu,
-nunca pelo código de saída; passou de `--limite-min` (120), leva `SIGTERM` e a unidade para.
+`parada` continua parada (a menos de `--reabrir`). A sessão filha é julgada pela linha `result` que
+escreveu, nunca pelo código de saída; passou de `--limite-min` (120), leva `SIGTERM` e a unidade para.
+
+**O vigia: sessão sem progresso.** A sessão escreve em `stream-json` (com as mensagens parciais), então
+a saída cresce enquanto ela trabalha. A cada minuto o condutor mede o tamanho de `saida-<id>.json` e
+`erro-<id>.txt` e a CPU da árvore da sessão (pelo `/proc`: os descendentes pelo `ppid` e as sessões do
+Bash deles, que abrem grupo próprio). Sem nenhum byte novo por `painel.sem_progresso_min` minutos
+(padrão 20) **e** com menos de 25 % de um núcleo de CPU nesse tempo, a sessão travou: o condutor mata o
+conjunto (`SIGTERM`, `SIGKILL` 30 s depois, conferindo o instante de início de cada pid para não
+acertar pid reaproveitado), registra a trava em `u.travas` e no `frente.log` e relança a mesma estação
+**uma** vez, com a lista das alterações não commitadas que ficaram na worktree no argumento (como dado).
+A segunda trava da mesma estação, task e volta é `PARADA caso=c`. Sessão que não escreve mas gasta CPU
+(um teste longo) não é morta. `sem_progresso_min: 0` desliga o vigia; sem `/proc` (fora do Linux) ele
+fica desligado e o `frente.log` diz isso, e vale só o `--limite-min`.
+
+**`saida-*` e `erro-*` podem ter dado sensível até serem reduzidos.** O `stream-json --verbose` traz a
+saída das ferramentas da sessão. Os dois arquivos nascem com modo `0600`; depois de julgada a sessão, o
+`saida-<id>.json` é reescrito só com a linha `result` (num temporário e `rename`) e o `erro-<id>.txt` é
+truncado; sessão travada ou morta pelo limite tem o arquivo truncado; e o condutor, ao subir, reduz os
+de toda sessão encerrada da pasta da frente. Enquanto a sessão corre, e se o condutor cair antes de
+reduzir, eles ficam inteiros na pasta da frente. `condutor.mjs estado` mostra `travas` e `avisos` de
+cada unidade, e o resumo final no card conta travas, voltas `entregar`→`implementar` e avisos.
 
 **O protocolo de despacho.** O prompt de cada sessão é o cabeçalho
 `[esteira passo=<id> card=<repo>#<n> fase=<k>]`, o arquivo do passo e uma linha final `Argumento:`.
@@ -182,7 +221,8 @@ Passo sem arquivo é erro do condutor, não uma sessão vazia. A forma `PROXIMO:
 
 **Onde a frente termina.** Na `dev`, com a PR mergeada e o card em 🧪 Validação em Dev. Ela não faz
 merge na `main`, tag nem release: isso é o `gm-release`. Spec sensível também termina em `PARADA
-caso=c` (o merge na `dev` espera o humano), porque o merge sozinho só vale para spec não sensível.
+caso=c` (o merge na `dev` espera o humano), salvo a sensível **só pelo fail-closed** num repo que
+declara não ter segundo humano, que o `merge-dev.mjs` dispensa (`### Especificação, por dentro`).
 A `dev` recebe o que já rodou no local: os critérios passaram pelo passo `qa` no head da PR, e o corpo
 traz `## Validação local`. Na 🧪 Validação em Dev fica só o que um humano valida (`[humano]`); os itens
 `[comando]` de `## Validação em dev` continuam lá como rechecagem de integração, que o trem do
@@ -215,6 +255,22 @@ revisado; depois da PR, no comentário `<!-- gm:parecer id=<id_parecer> -->`. Pa
 como "sem achados". As etapas e os papéis de cada uma são config (`painel.por_etapa`), com a precedência
 padrão → preset → pack → workspace.
 
+**Painel por delta.** A primeira rodada `codigo` de uma unidade revisa a branch inteira
+(`origin/<base>..HEAD`). Da segunda em diante o condutor roda a etapa `codigo-delta` (os papéis são os de
+`codigo`), com `--range <head da rodada anterior ok>..HEAD` e `--base-ref origin/<base>`; o parecer grava
+o `range.base_sha`. O portão só aceita uma rodada delta com a **cadeia** até uma rodada inteira (cada
+elo com todos os papéis `ok` e tratamento válido, no máximo 10 elos), e o `--publicar` publica todos os
+elos, para o `merge-dev`, que só lê comentários, fechar a mesma cadeia. Código antigo ignora a etapa
+`codigo-delta` e pede rodada inteira: falha fechado.
+
+**O que o prompt de cada papel leva a mais.** Os achados já refutados no card
+(`refutados_anteriores`: id, papel, severidade, título, arquivo e linha, lidos do histórico
+`<git-common-dir>/esteira/card/<n>/rodadas/`; nunca o texto da refutação, que a sessão autora escreveu),
+com o pedido de não levantá-los de novo, salvo com evidência nova e o título começando por
+`[retoma <id>]`. A nota de que a emenda vale sobre o corpo, quando a spec tem `## Emendas` ou
+`## Emenda …`. E, na rodada delta, a frase de que ela revisa só o delta; os merges da base no meio que
+não passam na herança vão ao envelope como código do card (`merges_com_conteudo_proprio`).
+
 ## O portão de achados
 
 Nenhuma PR abre nem é mergeada com achado sem tratamento. Todo achado do painel sai de uma de quatro
@@ -240,7 +296,29 @@ script pode ser o status check.
 Depois de aberta a PR, o `portao-pr.mjs --publicar` publica os pareceres e o tratamento (os mesmos bytes
 que o `--local` julgou) e reexecuta o check `portao` quando a execução dele é anterior a esses
 comentários. O tratamento e os critérios que o `--local` recebe moram por card, em
-`<git-common-dir>/esteira/card/<card>/` (`tratamento.md` e `criterios.json`), a pasta que o hook lê.
+`<git-common-dir>/esteira/card/<card>/` (`tratamento.md` e `criterios.json`), a pasta que o hook lê. Cada
+tratamento que o `--local` julga válido é copiado, nos mesmos bytes, para `rodadas/<rodada>.md` na mesma
+pasta: é o histórico de onde saem os `refutados_anteriores` e contra o qual a cadeia é validada antes da PR.
+
+**Achado que repete um refutado.** `refutado: já refutado em <id anterior>` vale quando o achado
+corresponde ao refutado (mesmo papel, mesmo arquivo, linha a até 10 de distância e título igual depois de
+normalizado), a refutação anterior foi válida e o título não começa por `[retoma `; num `alta`, ainda
+exige o `concorda:` da rodada atual. O `merge-dev` confere pelos comentários de autor permitido, e o
+`--publicar` publica também a rodada citada.
+
+**Só `alta` reabre o ciclo.** Da segunda rodada `codigo` da unidade em diante, o passo `entregar` só faz
+commit de correção para achado `alta`; `media` e `baixa` vão para **um** card de follow-up da unidade
+(que cita a PR, com só título, papel, severidade e `arquivo:linha` de cada achado) ou, se `baixa`, são
+`aceito`. Achado do `seguranca` nunca vai ao follow-up: é corrigido ou refutado. O condutor não trava um
+commit depois de rodada sem `alta`; registra o aviso em `u.avisos`.
+
+**Merge da `dev` não invalida a revisão.** Um head H que só acrescenta ao head revisado R merges da base
+que não mudam os arquivos do card (e não trazem, fora deles, nada diferente da base) **herda** de R a
+rodada do painel e o registro do QA (`herdaRevisao`, com a nota `qa: registro herdado do head <R>`). A
+suíte não herda: o `Portão local: verde em <H>` roda de novo em H, porque a `dev` nova pode quebrar o
+card sem tocar nos arquivos dele. Conflito resolvido em arquivo do card, ou merge que traz conteúdo
+próprio, não herda: rodada nova. Por isso o `atualizar` do `merge-dev` é merge da `dev`, a suíte e o
+`--publicar`, sem rodada nova.
 
 **Sem validação local verde no head, a PR do card não abre.** Com `--card` e sinal de esteira (o
 `--exigir-qa`, que o passo `entregar` sempre passa, ou as pastas `<git-common-dir>/esteira/pareceres/` ou
@@ -429,7 +507,8 @@ perguntado.
 A tabela do bloco tem três colunas por ponto de decisão. *Decide*: aprovar artefato do próprio card
 (depois da crítica que o passo exige), escolher entre os caminhos que a skill oferece, commit e push na
 branch do card com a verificação verde, o **merge na `dev` da PR do próprio card** (só quando o
-`merge-dev.mjs` devolve `pode: true`: G4 de autor com escrita no repo, QA e painel verdes), a base `dev`
+`merge-dev.mjs` devolve `pode: true`: G4 de autor com escrita no repo, QA e painel verdes; inclusive spec
+sensível só pelo fail-closed num repo que declara não ter segundo humano, dispensa dita em `notas`), a base `dev`
 da PR (outra só com `Motivo da base:` na spec) e remover, sem `--force`, a worktree e a branch de task
 que a frente criou depois de juntá-la. *Para*: o segundo revisor de spec sensível (a única parada que o
 argumento pode abrir, nomeando-a), alvo ambíguo, escolha de produto que nada registrado responde, desvio

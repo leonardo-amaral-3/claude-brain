@@ -11,6 +11,9 @@ The argument names the task file (relative to the repo root), either alone or as
 `--branch <b>`. No human is in the session: the dispatch hands the front over, so `## Modo despachado` decides the
 commit and the artifacts of the card, and stops only at the cases of R9 (`gm:parada`).
 
+An argument `<pasta> --card <n> --criterio <k>` is the **criterion correction** mode (`## Correção de critério`
+below): no task file, one acceptance criterion that the QA left `reprovado` or `inconclusivo`.
+
 ## Entrada
 
 1. **Branch.** `git branch --show-current` must equal the card's branch (`<b>` when given). Different → stop,
@@ -20,7 +23,7 @@ commit and the artifacts of the card, and stops only at the cases of R9 (`gm:par
    `## Execution`, else `PARADA caso=c: base <b> sem Motivo da base: na spec`) and say the path once.
 2. **Spec and task.** Read `spec.md` (`## Execution`, `## Requisitos & critérios de aceite`, `## Plano de testes`) and
    the task file **from inside the worktree**: its copy is the authoritative one, the main checkout's is stale.
-3. **Which task.** The argument's. No argument → the lowest-numbered task whose first line is `❌ Status: Not Started`
+3. **Which task.** The argument's (none in the criterion correction mode: skip steps 3 and 4). No argument → the lowest-numbered task whose first line is `❌ Status: Not Started`
    (sub-tasks `3a`, `3b` sort before `4`); a lower-numbered task not `✅` → `PARADA caso=c: a task <id> vem antes e não está ✅`.
    No `❌` left → *Fim da fila* below.
 4. **Dependencies.** Each id in `Depende de:` must have a task file whose first line is `✅` (the dispatcher already
@@ -66,6 +69,12 @@ case, a better path that changes a decision). Stop implementing that part. The d
 spec: `PARADA caso=b: desvio da spec — <o que a spec decidiu · o que o código mostrou · a emenda proposta>`. Never
 deviate silently: the spec must never become historical fiction.
 
+**An amendment rewrites the body.** Whoever writes an approved amendment (never the dispatched session on its own)
+rewrites in the body of `spec.md` every section it changes, and records, in a `## Emendas` section at the end, the
+date, what changed and which sections were rewritten. Never only append a note that contradicts the body: the panel
+is told that an amendment prevails over the body, but a reader of the body must not find the old decision there. The
+`gm:spec` comment on the card gets the same text.
+
 **Slicing protocol — the spec is right, the task is too big.** The scope holds 2+ independent parts, each with its own
 test; or the diff is growing into something nobody can review as one unit. Stop **before** writing more code. The spec
 did not change, only its slicing, so this is not an emenda: write the sub-tasks as suffixed files (`3-x.md` becomes
@@ -88,6 +97,26 @@ never saw. Do not fix it, not even "já que estou aqui". Sort it:
   `gm-triage` shape (o que é · evidência `arquivo:linha` · impacto · origem = "achado durante a task N do card #<n>") and
   open it through the `gm-triage` entry; it enters 📥 Triagem like any other demand. Link it under `## Fora do escopo` of
   the current card body (or as a comment if the section does not exist), then carry on with the task.
+
+## Correção de critério
+
+Argument `<pasta> --card <n> --criterio <k>`, dispatched by the conductor when `entregar` closed with it (a criterion
+`reprovado` or `inconclusivo` in the QA record). It works in the **unit's worktree** (the card's branch), never in a
+task worktree.
+
+1. Read the QA record of the head, `<git-common-dir>/esteira/qa/<n>/<head>.json`, and criterion `k` in it: its state,
+   the command that checks it and what the evidence showed. Read criterion `k` in the spec too. No record for the
+   head, or no criterion `k` in it → `PARADA caso=c: sem registro de QA do critério <k> no head <sha12>`.
+2. Fix it on the card's branch, inside the spec. A fix that needs a decision the spec does not have is the deviation
+   protocol above; a finding that is not this criterion is the findings protocol.
+3. Run the suite the diff touches (the test gate of the workspace `CLAUDE.md`), then `## Commit e push` (no task file
+   to flip, no checkbox to tick; the commit says which criterion it fixes and keeps the `Card: #<n>` trailer).
+4. Close with `PROXIMO: passo:qa <repo>#<n> --fase <fase>`: the conductor runs the QA, the panel and `entregar` again
+   on the new head.
+
+Nothing to fix in the card's code (the criterion fails because of another card's test, the machine, the network) →
+`PARADA caso=c: critério <k> inconclusivo por causa alheia — <evidência>`. It is a real stop: the QA does not run
+green, and dispensing a criterion without a human is not this step's.
 
 ## Fim da fila
 
@@ -119,6 +148,7 @@ The last line of the final answer is the protocol line of `## Convenções de sa
 
 - `PROXIMO: passo:implementar <próxima task>` — tasks remain (one task per session; the next one gets its own);
 - `PROXIMO: passo:entregar <pasta> --card <n>` — every task is `✅`: the next step opens the PR;
+- `PROXIMO: passo:qa <repo>#<n> --fase <fase>` — the criterion correction mode committed its fix;
 - `PARADA caso=<a-e>: <motivo em uma frase>` — with the `<!-- gm:parada caso=<a-e> -->` marker in the card comment;
 - `FIM: <resumo>` — only when there is nothing left to deliver, and never in task mode.
 
@@ -242,7 +272,7 @@ the rest of the step runs as written. The argument may add stops; it never turns
 | Escolha de produto que card, spec, argumento e decisões registradas não respondem | qualquer | **para** |
 | Desvio da spec, decisão que caiu, emenda | passos `implementar` e `entregar` | **para** |
 | Teste vermelho, ambiente quebrado, `CLAUDE.md` que não declara o que a skill exige | qualquer | **para**, com a saída que prova |
-| Merge na dev da PR do próprio card | passo `entregar` · `Merge dev` | **decide** quando o `merge-dev.mjs` devolve `pode: true` (G4 de autor com escrita no repo, QA e painel verdes); spec sensível ou condição falhando: **para** com `caso=c`, dizendo qual |
+| Merge na dev da PR do próprio card | passo `entregar` · `Merge dev` | **decide** quando o `merge-dev.mjs` devolve `pode: true` (G4 de autor com escrita no repo, QA e painel verdes) — inclusive com spec sensível **só pelo fail-closed** (o autor disse "não" nas quatro categorias; o classificador não rodou ou não teve certeza) num repo cujo `CLAUDE.md` em `origin/<base>` declara `Segundo humano: não`: o `merge-dev` dispensa a condição `sensivel` quando o `seguranca` não deixou `alta` no painel da spec nem em rodada nenhuma do código, e diz isso em `notas`, que vão ao comentário do merge e ao registro da decisão; spec sensível sem essa dispensa ou condição falhando: **para** com `caso=c`, dizendo qual |
 | Base da PR em branch de outro card | passos `implementar` e `entregar` | **decide**: base `dev`; outra só com `Motivo da base:` na spec |
 | Remover worktree e branch de task que a frente criou, depois de juntá-la | o condutor | **decide**: `git worktree remove` sem `--force`, `git branch -d` |
 | Merge na `main`, tag, release, deploy, produção, instalação viva, apagar | `gm-release` inteira (e o hotfix, que é o modo S1 dela); qualquer | **para**, sempre |
