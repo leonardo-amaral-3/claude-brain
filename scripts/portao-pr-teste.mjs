@@ -806,6 +806,130 @@ try {
     afirmar(blocoRuim.r.status === 1 && !existsSync(arquivo(R3)) && blocoRuim.saida.falhas.some((f) => f.includes(`(rodada ${R3})`)), "bloco do elo anterior inválido → 1, e não é arquivado");
   }
 
+  console.log("--publicar: sem caminho de máquina (#193)");
+  {
+    const { caminhosDeMaquina } = await import(join(aqui, "..", "plugins", "gm", "skills", "_esteira", "lib", "sem-caminho.mjs"));
+    const { corpoDoParecer } = await import(script);
+    const jsonDoCorpo = (corpo) => JSON.parse(corpo.match(/```json\s*([\s\S]*?)```/)[1]);
+    const chamadas = () => (existsSync(estado + ".chamadas") ? readFileSync(estado + ".chamadas", "utf8").split("\n").filter(Boolean) : []);
+    const escritasDesde = (n) => chamadas().slice(n).filter((c) => c.startsWith("pr comment") || c.startsWith("api -X PATCH"));
+    const A2 = `${RODADA}/revisor-2`;
+    const CAM = "/home/fulano/ws/planning/193-x/spec.md";
+    const arqRevisor = join(comum, "pareceres", RODADA, "revisor.json");
+    const gravarComCaminho = () => {
+      gravarPareceres(head, ["media", "baixa"]);
+      const rev = JSON.parse(readFileSync(arqRevisor, "utf8"));
+      rev.artefato = { caminho: CAM, sha256: "a".repeat(64), sha256_corpo: "b".repeat(64) };
+      rev.achados[0].evidencia = `ver ${CAM}:3`;
+      rev.achados[1].evidencia = "veio de /home/outra/coisa";
+      rev.achados[1].sugestao = `abrir ${clone}/feature.txt`;
+      writeFileSync(arqRevisor, JSON.stringify(rev));
+      return rev;
+    };
+    const tratar = (texto) => {
+      writeFileSync(tratamentoArq, texto);
+      const l = local(["--tratamento", tratamentoArq]);
+      if (l.r.status !== 0) throw new Error(`--local de preparo: ${l.r.stdout}${l.r.stderr}`);
+    };
+    const pub = () => rodar(["--publicar", ...base, "--pr", "7", "--tratamento", tratamentoArq]);
+    const limpo = `${A1}: corrigido em ${correcao.slice(0, 9)}\n${A2}: aceito: impacto baixo\n`;
+
+    // Critério 1: o parecer sai na cópia publicável; o disco não muda.
+    const rev = gravarComCaminho();
+    tratar(limpo);
+    novoEstado();
+    const p1 = pub();
+    const doRevisor = lerEstado().pr.comments.find((c) => c.body.startsWith(`<!-- gm:parecer id=${RODADA}/revisor -->`));
+    const j = doRevisor ? jsonDoCorpo(doRevisor.body) : null;
+    afirmar(p1.r.status === 0 && p1.saida.publicados.length === 2 && j?.artefato?.caminho === "planning/193-x/spec.md", "parecer com artefato.caminho absoluto → publicado com planning/193-x/spec.md");
+    afirmar(j?.achados?.[0]?.evidencia === "ver planning/193-x/spec.md:3", "achado que cita o caminho do artefato → cita o caminho publicável");
+    afirmar(j?.achados?.[1]?.evidencia === "veio de ‹caminho local›", "achado com outro caminho de máquina → ‹caminho local›");
+    afirmar(j?.achados?.[1]?.sugestao === "abrir feature.txt", "raiz da worktree (git worktree list) sai do texto");
+    afirmar(doRevisor && caminhosDeMaquina(doRevisor.body).length === 0 && !doRevisor.body.includes(clone), "nenhum caminho de máquina sobra no corpo publicado");
+    afirmar(j?.artefato?.sha256 === rev.artefato.sha256 && j?.artefato?.sha256_corpo === rev.artefato.sha256_corpo, "sha256 e sha256_corpo iguais aos do disco");
+    afirmar(JSON.parse(readFileSync(arqRevisor, "utf8")).artefato.caminho === CAM, "o parecer em disco segue com o caminho absoluto");
+
+    // Parecer já publicado (com caminho, de antes do #193) e um novo limpo: só o novo sai.
+    const original = JSON.parse(readFileSync(arqRevisor, "utf8"));
+    novoEstado({ pr: { comments: [{ author: { login: "dono" }, authorAssociation: "OWNER", body: corpoDoParecer(original), url: "https://github.com/o/r/pull/7#issuecomment-900", createdAt: "2026-12-03T10:00:00Z" }] } });
+    const p2 = pub();
+    afirmar(p2.r.status === 0 && p2.saida.publicados.length === 1 && p2.saida.publicados[0] === `${RODADA}/arquiteto`, "parecer já publicado com caminho não trava: publica só o novo");
+
+    // Critério 2: tratamento com caminho → recusa antes de qualquer escrita.
+    const comCaminho = `${A1}: corrigido em ${correcao.slice(0, 9)}\n${A2}: aceito: visto em /home/fulano/x\n`;
+    tratar(comCaminho);
+    novoEstado();
+    let n = chamadas().length;
+    const t1 = pub();
+    afirmar(t1.r.status === 1 && t1.saida.falhas.includes(`caminho de máquina no corpo de tratamento ${RODADA} (/home/): nada publicado; reescreva o arquivo de --tratamento sem o caminho e rode --local de novo`), "tratamento com /home/fulano/x → 1, a falha nomeia o corpo, o padrão e o remédio");
+    afirmar(escritasDesde(n).length === 0 && lerEstado().pr.comments.length === 0, "zero pr comment e zero PATCH (nenhum parecer sai também)");
+    afirmar(!t1.saida.falhas.some((f) => f.includes("/home/fulano")), "a falha nunca traz o caminho casado");
+
+    // O mesmo tratamento, já publicado igual por autor permitido → não é conferido.
+    const g4Igual = { author: { login: "dono" }, authorAssociation: "OWNER", body: corpoG4(comCaminho.trimEnd()), url: "https://github.com/o/r/pull/7#issuecomment-901", createdAt: "2026-12-03T10:00:00Z" };
+    novoEstado({ pr: { comments: [g4Igual] } });
+    const t2 = pub();
+    afirmar(t2.r.status === 0 && t2.saida.tratamento === "igual", "tratamento com caminho já publicado igual (gm:g4 rodada= de autor permitido) → não conferido, 0");
+
+    // Publicado com corpo diferente: viraria PATCH ou comentário novo → é conferido e recusado.
+    novoEstado({ pr: { comments: [{ ...g4Igual, body: corpoG4("x: y") }] } });
+    n = chamadas().length;
+    const t3 = pub();
+    afirmar(t3.r.status === 1 && t3.saida.falhas.some((f) => f.startsWith(`caminho de máquina no corpo de tratamento ${RODADA} (/home/)`)) && escritasDesde(n).length === 0 && (lerEstado().patches ?? []).length === 0, "gm:g4 permitido com corpo diferente e caminho no local → 1, zero pr comment e zero PATCH");
+
+    // Tratamento arquivado de uma rodada extra (elo da cadeia) com ~/x.
+    const c4 = join(raiz, "clone4");
+    git(raiz, "clone", "-q", "-b", "dev", origin, c4);
+    git(c4, "checkout", "-q", "-b", "feat/193-w");
+    const commitar4 = (texto) => {
+      writeFileSync(join(c4, "w.txt"), texto);
+      git(c4, "add", "-A");
+      git(c4, "commit", "-q", "-m", "w");
+      return git(c4, "rev-parse", "HEAD");
+    };
+    const dirGit4 = join(c4, ".git");
+    const S1 = "codigo-555555555555-20261204T100000";
+    const S2 = "codigo-666666666666-20261204T110000";
+    const p4 = (rodada, papel, h, { achados = 0, delta = null } = {}) => {
+      const p = {
+        versao: 1, rodada, id_parecer: `${rodada}/${papel}`, papel, etapa: delta ? "codigo-delta" : "codigo", executor: "claude", executor_pedido: "claude",
+        modelo: "m", head_revisado: h, estado: "ok", motivo: null, envio_sha256: null, divergencias: [], resumo: "r", ms: 1,
+        ...(delta ? { range: { base: delta, head: h, base_sha: delta } } : {}),
+        achados: Array.from({ length: achados }, (_, i) => ({ id: `${rodada}/${papel}-${i + 1}`, severidade: "media", arquivo: "w.txt", linha: 1, titulo: "T", evidencia: "e", sugestao: "s" })),
+      };
+      mkdirSync(join(dirGit4, "esteira", "pareceres", rodada), { recursive: true });
+      writeFileSync(join(dirGit4, "esteira", "pareceres", rodada, `${papel}.json`), JSON.stringify(p));
+    };
+    const ws4 = join(raiz, "ws4");
+    mkdirSync(ws4, { recursive: true });
+    writeFileSync(join(ws4, "ev.txt"), "ok");
+    const t4 = join(raiz, "tratamento-193.md");
+    const l4 = () => rodar(["--local", ...base, "--cwd", c4, "--card", "193", "--tratamento", t4]);
+    const w1 = commitar4("um\n");
+    p4(S1, "revisor", w1, { achados: 1 });
+    p4(S1, "arquiteto", w1);
+    gravarRegistro(dirGit4, { card: 193, head: w1, base: ws4, criterios: [verificado(1, w1, "ev.txt", "ok")] });
+    writeFileSync(t4, `${S1}/revisor-1: refutado: w.txt:1 já trata o caso, como em ~/x\n`);
+    const l41 = l4();
+    const w2 = commitar4("um\ndois\n");
+    p4(S2, "revisor", w2, { delta: w1 });
+    p4(S2, "arquiteto", w2, { delta: w1 });
+    gravarRegistro(dirGit4, { card: 193, head: w2, base: ws4, criterios: [verificado(1, w2, "ev.txt", "ok")] });
+    writeFileSync(t4, `<!-- gm:g4 rodada=${S2} -->\nPortão local: verde em ${w2}\n`);
+    const l42 = l4();
+    afirmar(l41.r.status === 0 && l42.r.status === 0 && l42.saida.rodada === S2, "preparo: rodada inteira com tratamento arquivado e delta verde no --local");
+    const pub4 = () => rodar(["--publicar", ...base, "--cwd", c4, "--pr", "7", "--card", "193", "--tratamento", t4]);
+    const estado4 = (comments = []) => novoEstado({ pr: { headRefOid: w2, headRefName: "feat/193-w", body: "Card: #193\nx", comments } });
+    estado4();
+    n = chamadas().length;
+    const e1 = pub4();
+    afirmar(e1.r.status === 1 && e1.saida.falhas.includes(`caminho de máquina no tratamento arquivado da rodada ${S1} (~/): nada publicado; reescreva o arquivo dessa rodada em rodadas/ do card e rode --local de novo`) && escritasDesde(n).length === 0 && lerEstado().pr.comments.length === 0, "tratamento arquivado de rodada extra com ~/x → 1 com o remédio da rodada, zero escritas");
+    const arquivado = readFileSync(join(dirGit4, "esteira", "card", "193", "rodadas", `${S1}.md`), "utf8");
+    estado4([{ author: { login: "dono" }, authorAssociation: "OWNER", body: arquivado, url: "https://github.com/o/r/pull/7#issuecomment-902", createdAt: "2026-12-03T10:00:00Z" }]);
+    const e2 = pub4();
+    afirmar(e2.r.status === 0 && e2.saida.tratamentos?.[S1] === "igual", "o mesmo tratamento arquivado já publicado igual → não conferido, 0");
+  }
+
   console.log("uso");
   {
     afirmar(rodar([]).r.status === 2, "sem modo → código 2");
